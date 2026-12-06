@@ -25,6 +25,8 @@ const KIND_GLYPHS: Record<string, keyof typeof ICONS> = {
   folder: "folder",
   compose: "compose",
   laravel: "laravel",
+  "laravel-rust": "laravel",
+  "laravel-go": "laravel",
   statamic: "php",
   symfony: "php",
   wordpress: "php",

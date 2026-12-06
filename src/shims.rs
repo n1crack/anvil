@@ -347,7 +347,24 @@ fn resolve_for(
                 Some(s) => crate::project::php_version(pinned, &s.path, &installed, None),
                 None => pinned,
             };
-            let v = php_version(pinned, cfg, &installed)?;
+            // The user's own Laravel installer or Forge CLI, past these shims: the Laravel CLI
+            // (~/.laravel/bin) or their Composer's.
+            let own = || {
+                let shims = h.join("shims");
+                let path = std::env::join_paths(
+                    std::env::split_paths(&crate::env_path()).filter(|d| *d != shims),
+                )
+                .ok()?;
+                runtimes::which(tool, &path.to_string_lossy())
+            };
+            let v = match php_version(pinned, cfg, &installed) {
+                Ok(v) => v,
+                // The Laravel CLI also makes and runs Rust and Go apps: no PHP of Anvil's needed.
+                Err(e) => match own().filter(|_| tool == "laravel") {
+                    Some(own) => return Ok((own, vec![], vec![])),
+                    None => return Err(e),
+                },
+            };
             let php_dir = crate::php_dir(&v);
             let php = crate::php_bin(&v);
             // What PHP-FPM loads (OPcache, the version's extensions), so CLI and web agree,
@@ -367,14 +384,10 @@ fn resolve_for(
                 return Ok((php, vec![phar.display().to_string()], env));
             }
             let composer_home = h.join("composer");
-            // The Laravel installer and Forge's CLI: the user's own (their Composer's) when
-            // they have one, run with the app's PHP; else the one Settings › PHP installs.
+            // The Laravel installer and Forge's CLI: the user's own when they have one, run
+            // with the app's PHP; else the one Settings › PHP installs.
             // Never installed behind the user's back: one they removed stays removed.
-            let shims = h.join("shims");
-            let path = std::env::join_paths(
-                std::env::split_paths(&crate::env_path()).filter(|d| *d != shims),
-            )?;
-            if let Some(own) = runtimes::which(tool, &path.to_string_lossy()) {
+            if let Some(own) = own() {
                 return Ok((own, vec![], env));
             }
             let program = composer_home.join("vendor/bin").join(tool);
@@ -756,6 +769,38 @@ mod tests {
         assert!(!forced("0", &["install"]));
         assert!(!forced("1", &["install", "--no-ansi"]));
         assert!(!ansi_forced(&args(&["install"])));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn the_laravel_cli_runs_without_a_php_of_anvils() {
+        let _env = crate::lock(&crate::ENV_LOCK);
+        let d = tmp("laravel-cli");
+        let (shims, bin) = (d.join("shims"), d.join("bin"));
+        for dir in [&shims, &bin] {
+            fs::create_dir_all(dir).unwrap();
+            for tool in ["laravel", "forge"] {
+                fs::write(dir.join(tool), "#!/bin/sh\n").unwrap();
+                crate::platform::set_mode(&dir.join(tool), 0o755).unwrap();
+            }
+        }
+        let old = crate::env_path();
+        // SAFETY: every test that sets ANVIL_HOME or PATH holds ENV_LOCK.
+        unsafe {
+            std::env::set_var("ANVIL_HOME", &d);
+            std::env::set_var(
+                "PATH",
+                format!("{}:{}:{old}", shims.display(), bin.display()),
+            );
+        }
+        // No PHP in this home: `laravel new --rust` still reaches the user's Laravel CLI.
+        let laravel = resolve_with("laravel", &d, &Config::default(), false);
+        let forge = resolve_with("forge", &d, &Config::default(), false);
+        unsafe { std::env::set_var("PATH", old) };
+        assert_eq!(laravel.unwrap().0, bin.join("laravel"));
+        // Forge's CLI is PHP: it still needs one.
+        assert!(format!("{:#}", forge.unwrap_err()).contains("No PHP installed"));
+        fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

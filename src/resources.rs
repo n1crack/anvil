@@ -199,6 +199,34 @@ fn rules(kind: &str) -> Vec<Rule> {
             Rebuild,
             "cargo rebuilds it (the first build is slow)",
         )],
+        "laravel-rust" | "laravel-go" => {
+            let mut v = vec![
+                (
+                    "public/build",
+                    "Built assets",
+                    "Build",
+                    Rebuild,
+                    "npm run build recreates them",
+                ),
+                (
+                    "storage/app",
+                    "Uploaded and stored files",
+                    "Data",
+                    Keep,
+                    "Your application's files",
+                ),
+            ];
+            if kind == "laravel-rust" {
+                v.push((
+                    "target",
+                    "Compiled build",
+                    "Build",
+                    Rebuild,
+                    "cargo rebuilds it (the first build is slow)",
+                ));
+            }
+            v
+        }
         "go" => vec![(
             "vendor",
             "Vendored modules",

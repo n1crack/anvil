@@ -1346,6 +1346,8 @@ const RUNTIME = {
   nuxt: "Node.js",
   vite: "Node.js",
   node: "Node.js",
+  "laravel-rust": "Rust",
+  "laravel-go": "Go",
   rust: "Rust",
   go: "Go",
   dotnet: ".NET",
@@ -1861,7 +1863,7 @@ export function renderSite() {
 
   // Overview: the type and what runs it in one line, e.g. "Laravel on PHP 8.4".
   const engine = process
-    ? `${RUNTIME[s.kind]}${s.runtime_version && s.kind !== "dotnet" && s.kind !== "rust" ? ` ${s.runtime_version}` : ""}${s.runtime_version ? "" : " (not installed)"}`
+    ? `${RUNTIME[s.kind]}${s.runtime_version && !["dotnet", "rust", "laravel-rust"].includes(s.kind) ? ` ${s.runtime_version}` : ""}${s.runtime_version ? "" : " (not installed)"}`
     : s.php
       ? `PHP ${s.php}${s.php_pinned ? "" : fromFile(s, "php") === s.php ? " (.anvil.toml)" : " (default)"}`
       : PHP_KINDS.has(s.kind)
@@ -1869,7 +1871,14 @@ export function renderSite() {
         : null;
   const kind = s.kind === "static" ? "Static files" : kindLabel(s.kind);
   const runs =
-    s.kind === "compose" ? "Docker Compose" : !engine || kind === engine.split(" ")[0] ? (engine ?? kind) : `${kind} on ${engine}`;
+    // "Laravel Rust", not "Laravel Rust on Rust".
+    s.kind === "compose"
+      ? "Docker Compose"
+      : !engine || kind === engine.split(" ")[0]
+        ? (engine ?? kind)
+        : kind.endsWith(` ${engine}`)
+          ? kind
+          : `${kind} on ${engine}`;
   $('[data-field="runtime"]', root).textContent = s.kind === s.kind_detected ? runs : `${runs} (type set by you)`;
   // A plain folder runs on nothing; its path says what it is.
   if (s.kind === "folder") $('[data-field="runtime"]', root).closest(".fact")?.remove();
@@ -2855,7 +2864,20 @@ function cleanItems(name, items, box: HTMLElement) {
 }
 
 export const PHP_KINDS = new Set(["laravel", "statamic", "symfony", "wordpress", "php"]);
-export const PROCESS_KINDS = new Set(["next", "nuxt", "vite", "node", "rust", "go", "dotnet", "django", "fastapi", "flask"]);
+export const PROCESS_KINDS = new Set([
+  "next",
+  "nuxt",
+  "vite",
+  "node",
+  "laravel-rust",
+  "laravel-go",
+  "rust",
+  "go",
+  "dotnet",
+  "django",
+  "fastapi",
+  "flask",
+]);
 
 /** The run error: safe to redraw while the user types elsewhere. The run box is
  * the Overview's (processes.js), for every process of the app. */
@@ -2878,6 +2900,8 @@ function renderRunSettings(s, root) {
     nuxt: "node",
     vite: "node",
     node: "node",
+    "laravel-rust": "rust",
+    "laravel-go": "go",
     rust: "rust",
     go: "go",
     dotnet: "dotnet",

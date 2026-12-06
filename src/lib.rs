@@ -3483,7 +3483,10 @@ impl Server {
         ensure_caddy()?;
         let sites = sites(cfg);
         // A dev server that ended with an earlier Anvil may have left its address behind.
-        for site in sites.iter().filter(|s| apps::is_php(&s.kind)) {
+        for site in sites
+            .iter()
+            .filter(|s| apps::is_php(&s.kind) || apps::is_laravel_native(&s.kind))
+        {
             apps::clear_vite_hot(&site.path);
         }
         let versions = php_versions(cfg, &sites);

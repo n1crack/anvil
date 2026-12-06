@@ -12,7 +12,7 @@ use std::process::{Child, Stdio};
 use std::time::Duration;
 
 /// Every kind Anvil knows, in detection order.
-pub const KINDS: [&str; 18] = [
+pub const KINDS: [&str; 20] = [
     "laravel",
     "statamic",
     "symfony",
@@ -22,6 +22,8 @@ pub const KINDS: [&str; 18] = [
     "nuxt",
     "vite",
     "node",
+    "laravel-rust",
+    "laravel-go",
     "rust",
     "go",
     "dotnet",
@@ -44,6 +46,8 @@ pub fn label(kind: &str) -> &'static str {
         "nuxt" => "Nuxt",
         "vite" => "Vite",
         "node" => "Node.js",
+        "laravel-rust" => "Laravel Rust",
+        "laravel-go" => "Laravel Go",
         "rust" => "Rust",
         "go" => "Go",
         "dotnet" => ".NET",
@@ -100,11 +104,24 @@ pub fn detect(dir: &Path) -> &'static str {
     if has("composer.json") || has("index.php") || has("public/index.php") {
         return "php";
     }
+    // Laravel for Rust and Go by their dependency on the framework; its own repositories
+    // (`name = "laravel-rust"`, `module go.laravel.com`) are plain Rust and Go.
     if has("Cargo.toml") {
-        return "rust";
+        let laravel = read(&dir.join("Cargo.toml")).lines().any(|l| {
+            let l = l.trim();
+            l == "[dependencies.laravel-rust]"
+                || l.strip_prefix("laravel-rust")
+                    .is_some_and(|r| r.trim_start().starts_with(['=', '.']))
+        });
+        return if laravel { "laravel-rust" } else { "rust" };
     }
     if has("go.mod") {
-        return "go";
+        let laravel = read(&dir.join("go.mod")).lines().any(|l| {
+            let l = l.trim();
+            let l = l.strip_prefix("require").map_or(l, str::trim_start);
+            l.starts_with("go.laravel.com ") || l.starts_with("go.laravel.com/")
+        });
+        return if laravel { "laravel-go" } else { "go" };
     }
     let dotnet = fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
         let n = e.file_name().to_string_lossy().into_owned();
@@ -198,12 +215,26 @@ pub fn runs_process(kind: &str) -> bool {
 pub fn runtime(kind: &str) -> Option<&'static str> {
     match kind {
         "next" | "nuxt" | "vite" | "node" => Some("node"),
-        "rust" => Some("rust"),
-        "go" => Some("go"),
+        "rust" | "laravel-rust" => Some("rust"),
+        "go" | "laravel-go" => Some("go"),
         "dotnet" => Some("dotnet"),
         "django" | "fastapi" | "flask" => Some("python"),
         _ => None,
     }
+}
+
+/// Laravel for Rust and Go: their own server behind the proxy, run as `laravel dev` runs them.
+pub fn is_laravel_native(kind: &str) -> bool {
+    matches!(kind, "laravel-rust" | "laravel-go")
+}
+
+/// What `laravel dev` starts in a Laravel Rust or Go app: package.json's `dev`, a
+/// `concurrently` of `server`, `queue` and `vite`, as (name, command).
+pub fn laravel_dev(dir: &Path) -> Vec<(String, String)> {
+    crate::processes::script_texts(dir)
+        .get("dev")
+        .and_then(|s| crate::processes::concurrently(s))
+        .unwrap_or_default()
 }
 
 pub fn is_php(kind: &str) -> bool {
@@ -344,6 +375,19 @@ pub fn default_command(kind: &str, dir: &Path) -> Option<String> {
                 npm("start")
             }
         }
+        // `laravel dev`'s server: it rebuilds and restarts on a change (nodemon or air).
+        "laravel-rust" | "laravel-go" => laravel_dev(dir)
+            .into_iter()
+            .find(|(n, _)| n == "server")
+            .map(|(_, c)| c)
+            .unwrap_or_else(|| {
+                if kind == "laravel-rust" {
+                    "cargo run"
+                } else {
+                    "go run ."
+                }
+                .into()
+            }),
         "rust" => "cargo run".into(),
         "go" => "go run .".into(),
         "dotnet" => "dotnet run --urls http://127.0.0.1:$PORT".into(),
@@ -854,6 +898,19 @@ impl Apps {
         if site.kind == "nuxt" {
             env.push(("PORTLESS_URL".into(), crate::site_url(cfg, site)));
         }
+        // Laravel for Rust and Go listen where these say (127.0.0.1:8000 otherwise); the
+        // process's variables win over .env.
+        if is_laravel_native(&site.kind) {
+            env.push(("SERVER_HOST".into(), "127.0.0.1".into()));
+            env.push(("SERVER_PORT".into(), port.to_string()));
+        }
+        // A package script (`npm run dev:server`) needs Node.js beside the app's language.
+        if runtime != "node"
+            && runs_package_script(&command)
+            && let Some(v) = runtime_version("node", &site.path)
+        {
+            with_runtime(&mut env, "node", &v);
+        }
         self.spawn(&site.name, &site.path, &command, env, false)
     }
 
@@ -1065,6 +1122,24 @@ pub(crate) fn process_env(
     Ok(env)
 }
 
+/// `id`'s toolchain added to `env`: its variables, and its bin folder first on `env`'s PATH.
+pub(crate) fn with_runtime(env: &mut Vec<(String, String)>, id: &str, version: &str) {
+    for (k, v) in runtimes::env(id, version) {
+        if k != "PATH" {
+            env.push((k, v));
+            continue;
+        }
+        // runtimes::env's PATH is the toolchain's bin folder, then Anvil's own PATH.
+        let Some(bin) = std::env::split_paths(&v).next() else {
+            continue;
+        };
+        match env.iter_mut().find(|(k, _)| k == "PATH") {
+            Some((_, path)) => *path = crate::prepend_path(&bin, path),
+            None => env.push((k, v)),
+        }
+    }
+}
+
 /// The runtime's environment for one app. Python leaves the version to the
 /// project (`.python-version`, `requires-python`) unless it is pinned in Anvil,
 /// and keeps uv's environment out of the project, so an existing `.venv` stays.
@@ -1268,7 +1343,7 @@ mod tests {
 
     #[test]
     fn detects_kinds() {
-        let cases: [(&[(&str, &str)], &str); 30] = [
+        let cases: [(&[(&str, &str)], &str); 35] = [
             (
                 &[("artisan", ""), ("package.json", "{\"vite\":1}")],
                 "laravel",
@@ -1307,6 +1382,33 @@ mod tests {
             ),
             (&[("Cargo.toml", "")], "rust"),
             (&[("go.mod", "")], "go"),
+            (
+                &[(
+                    "Cargo.toml",
+                    "[dependencies]\nlaravel-rust = { version = \"0.2\", features = [\"redis\"] }\n",
+                )],
+                "laravel-rust",
+            ),
+            (
+                &[(
+                    "Cargo.toml",
+                    "[dependencies.laravel-rust]\nversion = \"0.2\"\n",
+                )],
+                "laravel-rust",
+            ),
+            // The framework's own repositories are no Laravel apps.
+            (
+                &[("Cargo.toml", "[package]\nname = \"laravel-rust\"\n")],
+                "rust",
+            ),
+            (
+                &[(
+                    "go.mod",
+                    "module app\n\ngo 1.27\n\nrequire go.laravel.com v0.2.0\n",
+                )],
+                "laravel-go",
+            ),
+            (&[("go.mod", "module go.laravel.com\n\ngo 1.27\n")], "go"),
             (&[("Api.csproj", "")], "dotnet"),
             (
                 &[("package.json", "{\"dependencies\":{\"next\":\"15\"}}")],
@@ -1421,6 +1523,25 @@ mod tests {
                 .contains("--port $PORT")
         );
         assert!(default_command("laravel", Path::new("/")).is_none());
+        // Laravel Rust and Go: `laravel dev`'s server, else the plain build-and-run.
+        let lr = tempfile::tempdir().unwrap();
+        assert_eq!(
+            default_command("laravel-rust", lr.path()).as_deref(),
+            Some("cargo run")
+        );
+        assert_eq!(
+            default_command("laravel-go", lr.path()).as_deref(),
+            Some("go run .")
+        );
+        fs::write(
+            lr.path().join("package.json"),
+            r#"{"scripts":{"dev":"concurrently --kill-others --names server,queue,vite \"npm run dev:server\" \"npm run dev:queue\" \"npm run dev:vite\"","dev:server":"nodemon --exec \"cargo run\""}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            default_command("laravel-rust", lr.path()).as_deref(),
+            Some("npm run dev:server")
+        );
         assert!(
             default_command("next", Path::new("/"))
                 .unwrap()

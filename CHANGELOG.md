@@ -7,6 +7,15 @@ contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- Laravel Rust and Laravel Go apps: recognized, served at their address with rebuild on save, and their queue worker and Vite as processes.
+
+### Fixed
+
+- The `laravel` command reaches the Laravel CLI even when Anvil has no PHP installed.
+- A Rust or Go app's other processes build with the app's own toolchain instead of a second copy.
+
 ## [0.4.4] - 2026-11-12
 
 ### Fixed

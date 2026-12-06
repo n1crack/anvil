@@ -464,6 +464,20 @@ fn detect_base(site: &Site, php: &Path, cache: &Path, cfg: Option<&crate::Config
             })
             .collect();
     }
+    // Laravel for Rust and Go: `laravel dev`'s queue worker and Vite; its server is the app's own row.
+    if apps::is_laravel_native(&site.kind) {
+        return apps::laravel_dev(&site.path)
+            .into_iter()
+            .filter(|(name, _)| name != "server" && valid_name(name))
+            .map(|(name, command)| Process {
+                id: name.clone(),
+                name,
+                command,
+                source: "package.json",
+                ..Default::default()
+            })
+            .collect();
+    }
     // Apps with their own server already run their dev command; the rest of their
     // dev servers (a docs site) are rows of their own.
     if !apps::is_php(&site.kind) {
@@ -672,7 +686,11 @@ fn rows(cfg: &crate::Config, site: &Site) -> Vec<(Process, ServerRow)> {
 fn all_rows(cfg: &crate::Config, site: &Site) -> Vec<(Process, ServerRow)> {
     // `.anvil.toml`'s processes replace everything detected.
     let own = crate::project::load(&site.path);
-    if !apps::runs_process(&site.kind) || own.is_some_and(|f| !f.processes.is_empty()) {
+    // Laravel's Vite (Rust, Go) serves the app's pages their assets: no address of its own.
+    if !apps::runs_process(&site.kind)
+        || apps::is_laravel_native(&site.kind)
+        || own.is_some_and(|f| !f.processes.is_empty())
+    {
         return vec![];
     }
     let mut taken = taken_ports(cfg, site);
@@ -1289,6 +1307,16 @@ pub fn env(cfg: &crate::Config, site: &Site, test: bool) -> anyhow::Result<Vec<(
     if let Some(v) = &site.php {
         path = crate::prepend_path(&crate::php_dir(v), &path);
         env.extend(crate::phpext::scan_env(cfg, v, Some(site))?);
+    }
+    // A Rust or Go app's rows (Laravel's queue worker) build with the app's toolchain: with
+    // another CARGO_HOME or GOCACHE they would build everything a second time.
+    if let (Some(rt @ ("rust" | "go")), Some(v)) =
+        (apps::runtime(&site.kind), &site.runtime_version)
+    {
+        let mut own = vec![("PATH".to_string(), path)];
+        apps::with_runtime(&mut own, rt, v);
+        path = own.remove(0).1;
+        env.extend(own);
     }
     env.push((
         "PATH".into(),
@@ -2428,6 +2456,54 @@ echo '{DEV_JSON}'
         ] {
             assert_eq!(ansi(same), same);
         }
+    }
+
+    #[test]
+    fn laravel_rust_and_go_rows_are_laravel_devs_queue_and_vite() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("package.json"),
+            r#"{"scripts":{"dev":"concurrently --kill-others --names server,queue,vite --prefix-colors blue,green,magenta \"npm run dev:server\" \"npm run dev:queue\" \"npm run dev:vite\"","dev:server":"nodemon --exec \"cargo run\"","dev:queue":"nodemon --exec \"cargo run --quiet -- queue:work\"","dev:vite":"vp dev","build":"vp build"}}"#,
+        )
+        .unwrap();
+        for kind in ["laravel-rust", "laravel-go"] {
+            let s = site(dir.path(), kind);
+            let rows: Vec<(String, String)> = detect_with(&s, Some(&crate::Config::default()))
+                .into_iter()
+                .map(|p| (p.id, p.command))
+                .collect();
+            assert_eq!(
+                rows,
+                [
+                    ("queue".to_string(), "npm run dev:queue".to_string()),
+                    ("vite".to_string(), "npm run dev:vite".to_string())
+                ],
+                "{kind}: the server is the app's own row"
+            );
+            // Laravel's Vite gives the app's pages their assets: no address of its own.
+            assert!(server_rows(&crate::Config::default(), &s).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_rust_apps_rows_build_with_its_toolchain() {
+        let mut s = site(Path::new("/s"), "laravel-rust");
+        s.php = None;
+        s.runtime_version = Some("stable".into());
+        let env = env(&crate::Config::default(), &s, false).unwrap();
+        let get = |k: &str| {
+            env.iter()
+                .rev()
+                .find(|(n, _)| n == k)
+                .map(|(_, v)| v.clone())
+        };
+        let cargo = crate::home().join("runtimes").join("rust").join("cargo");
+        assert_eq!(get("CARGO_HOME"), Some(cargo.display().to_string()));
+        assert!(
+            get("PATH")
+                .unwrap()
+                .starts_with(&*cargo.join("bin").display().to_string())
+        );
     }
 
     #[test]
