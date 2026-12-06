@@ -10,14 +10,14 @@ const SHEETS = [
 const THREADS = 56;
 const BAND = 150; // css px the waves are laid out in, whatever the header's height
 const STEP = 8; // css px between points along a thread
-const FRAME = 1000 / 30; // ponytail: fixed 30 fps cap; tune if Activity Monitor shows a cost
+const FRAME = 1000 / 30; // 30 fps: a third of a core in WebKit while drawing (measured 2026-12-06)
 
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 // One canvas for the app's life: every render clones a fresh header, and a fresh canvas would
 // start blank; this one moves into it with its last frame still drawn.
 let mine: HTMLCanvasElement | null = null;
 let raf = 0;
-let last = 0;
+let timer = 0;
 let look: { colors: string[]; k: number; blend: GlobalCompositeOperation } | null = null;
 
 function readLook(cv: HTMLCanvasElement) {
@@ -79,22 +79,22 @@ function tick(now: number) {
   if (!slot || document.hidden) return;
   if (mine && slot !== mine) slot.replaceWith(mine);
   else mine = slot;
-  const cv = mine;
-  if (now - last >= FRAME) {
-    last = now;
-    draw(cv, now);
-  }
-  if (!still.matches) raf = requestAnimationFrame(tick);
+  draw(mine, now);
+  // The next frame a frame's time later, not on every screen refresh; none while the window is
+  // in the background, where the threads hold still.
+  if (!still.matches && document.hasFocus()) timer = window.setTimeout(() => (raf = requestAnimationFrame(tick)), FRAME);
 }
 
 /** Starts or stops the threads to match the header: they move while an app is shown, the window is
- * visible and motion is allowed (otherwise one still frame). */
+ * visible and focused and motion is allowed (otherwise one still frame). */
 export function silkSync() {
-  if (raf) cancelAnimationFrame(raf);
-  raf = 0;
-  last = 0;
+  cancelAnimationFrame(raf);
+  clearTimeout(timer);
+  raf = timer = 0;
   tick(performance.now());
 }
 
 document.addEventListener("visibilitychange", silkSync);
+window.addEventListener("focus", silkSync);
+window.addEventListener("blur", silkSync);
 still.addEventListener("change", silkSync);
