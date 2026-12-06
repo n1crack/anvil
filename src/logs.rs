@@ -561,7 +561,10 @@ fn iso_time(line: &str) -> (Option<String>, String) {
         && (b[10] == b'T' || b[10] == b' ')
         && b[13] == b':'
         && b[16] == b':'
-        && b[..4].iter().all(u8::is_ascii_digit);
+        // Digits where they go, so byte 19 starts a char (`15:40:… waiting` isn't a time).
+        && [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18]
+            .iter()
+            .all(|&i| b[i].is_ascii_digit());
     if !shape {
         return (None, line.trim_end().to_string());
     }
@@ -746,6 +749,17 @@ pub fn retention(home: &Path, apps: bool, sites: &[PathBuf], now: std::time::Sys
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_line_shaped_almost_like_a_time_is_plain_text() {
+        let (time, text) = super::iso_time("2026-12-06 15:40:… waiting");
+        assert_eq!((time, text.as_str()), (None, "2026-12-06 15:40:… waiting"));
+        let (time, text) = super::iso_time("[2026-12-06T15:40:12.5Z] up");
+        assert_eq!(
+            (time.as_deref(), text.as_str()),
+            (Some("2026-12-06T15:40:12.5Z"), "up")
+        );
+    }
+
     #[test]
     fn last_line_reads_only_the_tail() {
         let f = std::env::temp_dir().join(format!("anvil-last-{}.log", std::process::id()));

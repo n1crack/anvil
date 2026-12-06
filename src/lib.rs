@@ -3328,8 +3328,11 @@ pub(crate) fn terminate_all(children: &mut [Child], grace: std::time::Duration) 
     let deadline = std::time::Instant::now() + grace;
     let mut exited = vec![false; children.len()];
     while exited.contains(&false) && std::time::Instant::now() < deadline {
-        for (c, e) in children.iter_mut().zip(&mut exited) {
-            *e = *e || matches!(c.try_wait(), Ok(Some(_)));
+        // A group is done once all of it is gone: its `sh` ends at once on SIGTERM, while
+        // the `npm run dev` under it may take its time to shut down cleanly.
+        for ((c, e), g) in children.iter_mut().zip(&mut exited).zip(&groups) {
+            *e = *e
+                || (matches!(c.try_wait(), Ok(Some(_))) && !(*g && platform::group_alive(c.id())));
         }
         if exited.contains(&false) {
             std::thread::sleep(std::time::Duration::from_millis(50));
@@ -3968,6 +3971,26 @@ mod tests {
         assert_eq!(composer_php_too_low(dir.path(), "8.1"), None);
         fs::remove_file(dir.path().join("composer.json")).unwrap();
         assert_eq!(composer_php_too_low(dir.path(), "8.1"), None);
+    }
+
+    /// A compound command's `sh` ends at once on SIGTERM; what runs under it still gets
+    /// its time to shut down cleanly (a queue worker finishing its job).
+    #[test]
+    #[cfg(unix)]
+    fn terminate_waits_for_the_whole_group() {
+        use crate::platform::OwnGroup;
+        let dir = tempfile::tempdir().unwrap();
+        let done = dir.path().join("clean-exit");
+        let script = format!(
+            "{{ true; }} && sh -c 'trap \"sleep 0.5; touch {}; exit 0\" TERM; sleep 60 & wait'",
+            done.display()
+        );
+        let mut cmd = crate::platform::shell(&script, Some("anvil:/tmp/test:grace"));
+        cmd.own_group();
+        let mut child = cmd.spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        terminate(&mut child, std::time::Duration::from_secs(5));
+        assert!(done.exists(), "the worker was killed before its clean exit");
     }
 
     /// A group leader is stopped with its group (a grandchild that ignores nothing
