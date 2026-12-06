@@ -346,8 +346,9 @@ pub fn clear_vite_hot(dir: &Path) {
 /// runs a package script and they are missing, so the install shows in its log.
 /// It stops if the install fails, so its error is the last thing in the log.
 /// An app's rows start together (Laravel Rust and Go: server, queue, Vite): one installs
-/// under a lock while the others wait for it, then find node_modules there.
-pub fn with_js_install(dir: &Path, command: &str, shared: bool) -> String {
+/// under a lock in `run` (Anvil's own, never a shared /tmp another account could hold)
+/// while the others wait for it, then find node_modules there.
+pub fn with_js_install(dir: &Path, command: &str, shared: bool, run: &Path) -> String {
     if !runs_package_script(command) || !dir.join("package.json").exists() {
         return command.to_string();
     }
@@ -357,8 +358,8 @@ pub fn with_js_install(dir: &Path, command: &str, shared: bool) -> String {
         return format!("(if not exist node_modules {install}) && {command}");
     }
     let once = crate::shims::sh_quote(&format!("[ -d node_modules ] || {install}"));
-    let lock = std::env::temp_dir().join(format!(
-        "anvil-install-{:x}.lock",
+    let lock = run.join(format!(
+        "install-{:x}.lock",
         crate::stable_hash(&dir.display().to_string())
     ));
     let lock = crate::shims::sh_quote(&lock.display().to_string());
@@ -984,7 +985,7 @@ impl Apps {
         // crashed Anvil's leftovers can be recognised and cleaned up (above).
         // The app's "Shared dependencies" came with its env (`shared_env`).
         let shared = env.iter().any(|(k, _)| k == SHARED_VAR);
-        let command = with_js_install(dir, &command, shared);
+        let command = with_js_install(dir, &command, shared, &self.home.join("run"));
         if command.contains("pnpm") {
             runtimes::pnpm_ready(&env)?;
         }
@@ -1590,13 +1591,13 @@ mod tests {
         }
         let dir = project(&[("package.json", "{}")]);
         assert_eq!(js_manager(&dir), "npm");
-        let cmd = with_js_install(&dir, "npm run dev", false);
+        let cmd = with_js_install(&dir, "npm run dev", false, &dir);
         assert!(
             cmd.contains("'[ -d node_modules ] || npm install'"),
             "{cmd}"
         );
         assert!(cmd.ends_with(" && npm run dev"), "{cmd}");
-        assert_eq!(with_js_install(&dir, "cargo run", false), "cargo run");
+        assert_eq!(with_js_install(&dir, "cargo run", false, &dir), "cargo run");
         for (lock, manager) in [
             ("pnpm-lock.yaml", "pnpm"),
             ("yarn.lock", "yarn"),
@@ -1605,12 +1606,18 @@ mod tests {
         ] {
             fs::write(dir.join(lock), "").unwrap();
             assert_eq!(js_manager(&dir), manager);
-            assert!(with_js_install(&dir, "npx vite", false).contains(&js_install(manager, false)));
+            assert!(
+                with_js_install(&dir, "npx vite", false, &dir)
+                    .contains(&js_install(manager, false))
+            );
             fs::remove_file(dir.join(lock)).unwrap();
         }
         // Without a package.json there is nothing to install.
         fs::remove_file(dir.join("package.json")).unwrap();
-        assert_eq!(with_js_install(&dir, "npm run dev", false), "npm run dev");
+        assert_eq!(
+            with_js_install(&dir, "npm run dev", false, &dir),
+            "npm run dev"
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1633,7 +1640,7 @@ mod tests {
             .map(|i| {
                 std::thread::sleep(Duration::from_millis(if i == 0 { 0 } else { 150 }));
                 std::process::Command::new("sh")
-                    .args(["-c", &with_js_install(&dir, "npm run dev", false)])
+                    .args(["-c", &with_js_install(&dir, "npm run dev", false, &dir)])
                     .current_dir(&dir)
                     .env("PATH", &path)
                     .spawn()
