@@ -1057,7 +1057,9 @@ pub(crate) fn curl(args: &[&str], url: &str) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn fetch_text(url: &str) -> Result<String> {
-    Ok(String::from_utf8_lossy(&curl(&["-fsSL"], url)?).into_owned())
+    // A stalled answer can't hold up what waits on it (a Quit, a start) for good.
+    let args = ["-fsSL", "--connect-timeout", "15", "--max-time", "60"];
+    Ok(String::from_utf8_lossy(&curl(&args, url)?).into_owned())
 }
 
 /// `fetch_text` of a JSON document.
@@ -1166,7 +1168,9 @@ pub(crate) fn download(url: &str, sum: Option<&str>) -> Result<PathBuf> {
     let tmp = build.join(name);
     *lock(&DOWNLOADING) = Some(tmp.clone());
     let fetched = run(crate::platform::command("curl")
-        .args(["-fL#", "-o"])
+        // Slow is fine (a big PHP or MySQL on a weak line); stalled for a minute is given up.
+        .args(["-fL#", "--connect-timeout", "30", "--speed-limit", "1024"])
+        .args(["--speed-time", "60", "-o"])
         .arg(&tmp)
         .arg(url));
     *lock(&DOWNLOADING) = None;

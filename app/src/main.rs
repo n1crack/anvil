@@ -687,6 +687,8 @@ fn sites_changed(handle: &AppHandle, app: &App, cfg: &Config) {
 fn start_app(app: &App, cfg: &Config, name: &str) {
     let result = site_in(cfg, name).and_then(|site| {
         prepare(app, &site).map_err(err)?;
+        anvil::apps::pnpm_first(&site, site.command.as_deref().unwrap_or_default(), cfg)
+            .map_err(err)?;
         let started = anvil::lock(&app.apps).start(&site, cfg);
         started.map_err(err)
     });
@@ -1455,6 +1457,7 @@ fn command_run(
         .find(|c| c.id == id)
         .ok_or_else(|| format!("{site} has no script {id}"))?;
     prepare(&app, &s).map_err(err)?;
+    anvil::apps::pnpm_first(&s, &script.run, &cfg).map_err(err)?;
     anvil::lock(&app.apps)
         .run_once(&s, &script, &cfg)
         .map_err(err)?;
@@ -1567,6 +1570,7 @@ fn prepare(app: &App, site: &Site) -> anyhow::Result<()> {
 fn start_process(app: &App, cfg: &Config, site: &Site, p: &anvil::processes::Process) {
     let started = prepare(app, site)
         .and_then(|()| anvil::octane::prepare(site, p))
+        .and_then(|()| anvil::apps::pnpm_first(site, &p.command, cfg))
         .and_then(|()| anvil::lock(&app.apps).start_process(site, p, cfg));
     if let Err(e) = started {
         let key = anvil::processes::key(&site.name, &p.id);
@@ -4397,6 +4401,7 @@ fn package_run(
         .ok_or_else(|| format!("{site} has no package command {id}"))?;
     script.run = anvil::packages::run_command(&cfg, &s, &id).map_err(err)?;
     prepare(&app, &s).map_err(err)?;
+    anvil::apps::pnpm_first(&s, &script.run, &cfg).map_err(err)?;
     anvil::lock(&app.apps)
         .run_once(&s, &script, &cfg)
         .map_err(err)?;

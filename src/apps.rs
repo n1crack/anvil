@@ -1140,6 +1140,18 @@ pub(crate) fn process_env(
     Ok(env)
 }
 
+/// Anvil's pnpm downloaded for `command` before `Apps` is locked: a download under that
+/// lock holds up every poll, and Quit, for its whole length. `spawn`'s check then finds it.
+pub fn pnpm_first(site: &Site, command: &str, cfg: &Config) -> Result<()> {
+    let installs = runs_package_script(command)
+        && site.path.join("package.json").exists()
+        && js_manager(&site.path) == "pnpm";
+    if command.contains("pnpm") || installs {
+        runtimes::pnpm_ready(&crate::processes::env(cfg, site, false)?)?;
+    }
+    Ok(())
+}
+
 /// `id`'s toolchain added to `env`: its variables, and its bin folder first on `env`'s PATH.
 pub(crate) fn with_runtime(env: &mut Vec<(String, String)>, id: &str, version: &str) {
     for (k, v) in runtimes::env(id, version) {
