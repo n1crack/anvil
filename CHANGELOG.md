@@ -15,6 +15,7 @@ contain breaking changes.
 
 - The `laravel` command reaches the Laravel CLI even when Anvil has no PHP installed.
 - A Rust or Go app's other processes build with the app's own toolchain instead of a second copy.
+- Processes of one app starting together install its node_modules once instead of each at the same time.
 
 ## [0.4.4] - 2026-11-12
 

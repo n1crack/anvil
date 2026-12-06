@@ -313,9 +313,6 @@ fn runs_package_script(command: &str) -> bool {
     })
 }
 
-/// `command`, first installing node_modules with the lockfile's manager when it
-/// runs a package script and they are missing, so the install shows in its log.
-/// It stops if the install fails, so its error is the last thing in the log.
 /// Remove `public/hot` once the dev server it names is gone. Laravel's Vite plugin writes
 /// it on start and removes it when told to stop; one that ended any other way (crashed,
 /// or ended on Windows, which can't tell a windowless process to stop) leaves it, and
@@ -345,16 +342,36 @@ pub fn clear_vite_hot(dir: &Path) {
     }
 }
 
+/// `command`, first installing node_modules with the lockfile's manager when it
+/// runs a package script and they are missing, so the install shows in its log.
+/// It stops if the install fails, so its error is the last thing in the log.
+/// An app's rows start together (Laravel Rust and Go: server, queue, Vite): one installs
+/// under a lock while the others wait for it, then find node_modules there.
 pub fn with_js_install(dir: &Path, command: &str, shared: bool) -> String {
     if !runs_package_script(command) || !dir.join("package.json").exists() {
         return command.to_string();
     }
     let install = js_install(js_manager(dir), shared);
     if cfg!(windows) {
-        format!("(if not exist node_modules {install}) && {command}")
-    } else {
-        format!("{{ [ -d node_modules ] || {install}; }} && {command}")
+        // ponytail: rows starting together each install on Windows; lock it there when it bites.
+        return format!("(if not exist node_modules {install}) && {command}");
     }
+    let once = crate::shims::sh_quote(&format!("[ -d node_modules ] || {install}"));
+    let lock = std::env::temp_dir().join(format!(
+        "anvil-install-{:x}.lock",
+        crate::stable_hash(&dir.display().to_string())
+    ));
+    let lock = crate::shims::sh_quote(&lock.display().to_string());
+    // macOS has lockf, Linux util-linux's flock; both let go when the holder ends.
+    let locked = if cfg!(target_os = "macos") {
+        format!("lockf -k {lock} sh -c {once}")
+    } else {
+        format!(
+            "if command -v flock >/dev/null; then flock {lock} sh -c {once}; else sh -c {once}; fi"
+        )
+    };
+    // Always through the lock: a row starting mid-install sees node_modules half made.
+    format!("{locked} && {command}")
 }
 
 /// The command Anvil runs when the app has no custom one. `$PORT` is set.
@@ -1573,10 +1590,12 @@ mod tests {
         }
         let dir = project(&[("package.json", "{}")]);
         assert_eq!(js_manager(&dir), "npm");
-        assert_eq!(
-            with_js_install(&dir, "npm run dev", false),
-            "{ [ -d node_modules ] || npm install; } && npm run dev"
+        let cmd = with_js_install(&dir, "npm run dev", false);
+        assert!(
+            cmd.contains("'[ -d node_modules ] || npm install'"),
+            "{cmd}"
         );
+        assert!(cmd.ends_with(" && npm run dev"), "{cmd}");
         assert_eq!(with_js_install(&dir, "cargo run", false), "cargo run");
         for (lock, manager) in [
             ("pnpm-lock.yaml", "pnpm"),
@@ -1592,6 +1611,42 @@ mod tests {
         // Without a package.json there is nothing to install.
         fs::remove_file(dir.join("package.json")).unwrap();
         assert_eq!(with_js_install(&dir, "npm run dev", false), "npm run dev");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn rows_starting_together_install_node_modules_once() {
+        let dir = project(&[("package.json", "{}")]);
+        let bin = dir.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        // An npm whose install is slow and counted; its `run` checks node_modules is whole.
+        fs::write(
+            bin.join("npm"),
+            "#!/bin/sh\nif [ \"$1\" = install ]; then echo x >> installs; mkdir node_modules; sleep 0.5; touch node_modules/done; else [ -e node_modules/done ]; fi\n",
+        )
+        .unwrap();
+        crate::platform::set_mode(&bin.join("npm"), 0o755).unwrap();
+        let path = format!("{}:{}", bin.display(), crate::env_path());
+        // The later two start while the first is installing, node_modules half made.
+        let rows: Vec<_> = (0..3)
+            .map(|i| {
+                std::thread::sleep(Duration::from_millis(if i == 0 { 0 } else { 150 }));
+                std::process::Command::new("sh")
+                    .args(["-c", &with_js_install(&dir, "npm run dev", false)])
+                    .current_dir(&dir)
+                    .env("PATH", &path)
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        for mut r in rows {
+            assert!(
+                r.wait().unwrap().success(),
+                "each row found node_modules whole"
+            );
+        }
+        assert_eq!(fs::read_to_string(dir.join("installs")).unwrap(), "x\n");
         fs::remove_dir_all(dir).unwrap();
     }
 
