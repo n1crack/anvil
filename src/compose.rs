@@ -216,7 +216,7 @@ fn containers_with(docker: &Path, dir: &Path) -> Result<Vec<Container>> {
     let services = services_with(docker, dir)?;
     // The project's containers, from the `docker ps` every poll shares; not `compose run`'s.
     let real = crate::platform::canonicalize(dir).ok();
-    let ps: Vec<Container> = listed_with(docker, TICK)?
+    let ps: Vec<Container> = listed_with(docker, poll_age())?
         .into_iter()
         .filter(|(d, c)| {
             !c.oneoff

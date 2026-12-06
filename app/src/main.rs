@@ -902,7 +902,7 @@ fn overview(app: &App, cfg: &Config, site: &Site) -> Overview {
             // A file that can't be read (unset variables) may still have containers up.
             Err(e) => {
                 let real = anvil::platform::canonicalize(&site.path).ok();
-                let up: Vec<_> = anvil::compose::running(anvil::compose::TICK)
+                let up: Vec<_> = anvil::compose::running(anvil::compose::poll_age())
                     .unwrap_or_default()
                     .into_iter()
                     .filter(|(dir, _)| {
@@ -1001,8 +1001,10 @@ type Scan = (std::time::Instant, String, std::sync::Arc<Vec<Site>>);
 static SITES: Mutex<Option<Scan>> = Mutex::new(None);
 
 /// How long a scan answers for the same config: what it reads from the apps' folders
-/// (their kind, a new worktree) can change without Anvil.
-const SITES_FOR: std::time::Duration = std::time::Duration::from_secs(2);
+/// (their kind, a new worktree) can change without Anvil. Longer than the polls (2 s, Dev's
+/// 500 ms), which would otherwise each scan every app again (9 ms for 93 apps, measured);
+/// the app list rescans on every change itself (`snapshot`, `changed`).
+const SITES_FOR: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// `anvil::sites(cfg)`, from the last scan when it is recent and of the same config.
 fn sites_of(cfg: &Config) -> std::sync::Arc<Vec<Site>> {
@@ -2388,8 +2390,12 @@ async fn with_site<T: Send + 'static>(
     .map_err(|e| e.to_string())?
 }
 
-/// A log path, only if it is one of the app's own sources.
+/// A log path, only if it is one of the app's own sources. Process output, polled most,
+/// straight from its id (`logs::output_file`).
 fn log_path(s: &Site, source: &str) -> anyhow::Result<std::path::PathBuf> {
+    if let Some(path) = anvil::logs::output_file(s, source) {
+        return Ok(path);
+    }
     Ok(std::path::PathBuf::from(anvil::logs::find(s, source)?.path))
 }
 

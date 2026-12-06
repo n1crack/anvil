@@ -141,6 +141,21 @@ fn inside(path: &Path, root: &Path) -> bool {
     }
 }
 
+/// The file of the app's own output (`app`) or a process's or script's (`proc:<id>`,
+/// `once:<id>`), straight from its id when it has written something: the Dev tab polls each
+/// row every 500 ms, and listing every source to find one costs 50× reading it (measured).
+/// Ids are process ids, so the file stays the app's own in Anvil's log folder.
+pub fn output_file(site: &Site, id: &str) -> Option<PathBuf> {
+    let own = |x: &str| !x.is_empty() && crate::processes::process_id(x) == x;
+    let path = match id.split_once(':') {
+        None if id == "app" && apps::runs_process(&site.kind) => apps::log_file(&site.name),
+        Some(("proc", p)) if own(p) => crate::processes::log_file(&site.name, p),
+        Some(("once", x)) if own(x) => apps::log_file(&crate::processes::once_key(&site.name, x)),
+        _ => return None,
+    };
+    source(id, id, &path).map(|_| path)
+}
+
 /// One of the app's sources by id or label; anything else is refused.
 pub fn find(site: &Site, id: &str) -> Result<LogSource> {
     sources(site)
@@ -934,6 +949,65 @@ mod tests {
         let (id, path) = process_log("shop", &p);
         assert_eq!(id, "proc:docs-dev");
         assert_eq!(path.file_name().unwrap(), "app-shop@docs-dev.log");
+    }
+
+    #[test]
+    fn output_files_come_straight_from_their_ids() {
+        let _env = crate::lock(&crate::ENV_LOCK);
+        let dir = tempfile::tempdir().unwrap();
+        // SAFETY: every test that sets ANVIL_HOME holds ENV_LOCK.
+        unsafe { std::env::set_var("ANVIL_HOME", dir.path()) };
+        let site = Site {
+            name: "shop".into(),
+            host: String::new(),
+            secure: false,
+            path: dir.path().into(),
+            root: dir.path().into(),
+            root_custom: None,
+            root_detected: ".".into(),
+            php: None,
+            php_pinned: false,
+            ext: vec![],
+            own_master: false,
+            octane_ports: None,
+            ini: Default::default(),
+            linked: false,
+            parked_in: None,
+            modified: 0,
+            kind: "laravel-go".into(),
+            kind_detected: "laravel-go".into(),
+            command: None,
+            command_custom: false,
+            port: None,
+            autostart: false,
+            runtime_version: None,
+            runtime_pinned: false,
+            browser: false,
+            packages_pinned: None,
+            shared_deps: None,
+            worktree_of: None,
+            branch: None,
+            aliases: vec![],
+        };
+        let (_, path) = once_log("shop", "docs:dev");
+        let found = |id: &str| output_file(&site, id);
+        // Nothing written yet: nothing to read.
+        assert_eq!(found("once:docs-dev"), None);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "x").unwrap();
+        assert_eq!(found("once:docs-dev"), Some(path.clone()));
+        // Only ids: no way out of the app's own files.
+        for id in [
+            "once:../x",
+            "proc:a/b",
+            "proc:",
+            "storage.log",
+            "once:docs:dev",
+        ] {
+            assert_eq!(found(id), None, "{id}");
+        }
+        assert_eq!(found("app"), None, "no output yet");
+        unsafe { std::env::remove_var("ANVIL_HOME") };
     }
 
     #[test]
