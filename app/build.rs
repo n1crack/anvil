@@ -109,6 +109,8 @@ const COMMANDS: &[&str] = &[
     "composer_global_require",
     "composer_global_remove",
     "browser_status",
+    "dumps",
+    "browser_events",
     "mail_list",
     "mail_read",
     "mail_source",

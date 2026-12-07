@@ -4517,6 +4517,49 @@ async fn browser_status(site: String) -> Res<anvil::browser::Status> {
     .map_err(|e| e.to_string())?
 }
 
+/// An app's dump log from byte `from`, for the Debug tab.
+#[tauri::command]
+async fn dumps(site: String, from: u64) -> Res<serde_json::Value> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let cfg = anvil::load().map_err(err)?;
+        let s = anvil::sites(&cfg)
+            .into_iter()
+            .find(|s| s.name == site)
+            .ok_or_else(|| format!("No app named {site}"))?;
+        let page = anvil::dumps::read(&anvil::dumps::file(&site), from).map_err(err)?;
+        Ok(serde_json::json!({
+            "on": anvil::dumps::on(&s),
+            "dumps": page.dumps,
+            "end": page.end,
+            "reset": page.reset,
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// An app's browser events for the Debug tab; `None` while the bridge is off or the log is
+/// as long as `seen` (nothing new).
+#[tauri::command]
+async fn browser_events(site: String, seen: Option<u64>) -> Res<Option<anvil::browser::Report>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let cfg = anvil::load().map_err(err)?;
+        let s = anvil::sites(&cfg)
+            .into_iter()
+            .find(|s| s.name == site)
+            .ok_or_else(|| format!("No app named {site}"))?;
+        let file = anvil::browser::file(&site);
+        if !anvil::browser::on(&s)
+            || seen.is_some_and(|n| std::fs::metadata(&file).is_ok_and(|m| m.len() == n))
+        {
+            return Ok(None);
+        }
+        anvil::browser::read(&file, 0).map(Some).map_err(err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// An inbox's folder: an app's, or `_other` (Settings › Features › Mail catcher).
 fn inbox(name: &str) -> Res<std::path::PathBuf> {
     anvil::mail::inbox(&anvil::mail::root(), name).ok_or_else(|| format!("No inbox {name}"))
@@ -5746,6 +5789,8 @@ fn main() {
             composer_global_require,
             composer_global_remove,
             browser_status,
+            dumps,
+            browser_events,
             mail_list,
             mail_read,
             mail_source,

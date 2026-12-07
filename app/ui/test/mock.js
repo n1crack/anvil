@@ -1262,6 +1262,54 @@ const mockHandle = (cmd, a) => {
     }
     case "browser_status":
       return window.mockBrowser ?? { on: true, errors: 0, since: null, blocked: false };
+    case "dumps":
+      return a.from === 0 && a.site === "shop"
+        ? {
+            on: true,
+            dumps: [
+              {
+                t: 1796640000.5,
+                kind: "dump",
+                file: "app/Http/Controllers/CheckoutController.php",
+                line: 42,
+                method: "POST",
+                url: "/checkout",
+                text: 'array:2 [\n  "total" => 4200\n  "currency" => "EUR"\n]',
+              },
+              { t: 1796640003.2, kind: "dd", file: "routes/web.php", line: 18, method: "GET", url: "/cart", text: '"cart is empty"' },
+            ],
+            end: 512,
+            reset: false,
+          }
+        : { on: true, dumps: [], end: 512, reset: false };
+    case "browser_events":
+      return {
+        groups: [
+          {
+            level: "error",
+            message: "TypeError: Cannot read properties of undefined (reading 'total')",
+            source: "http://shop.test/build/app.js:12:34",
+            page: "/checkout",
+            count: 3,
+            first: 1796640001,
+            last: 1796640005,
+            frames: [],
+            kind: "error",
+          },
+          {
+            level: "warning",
+            message: "Deprecated: unload event listeners are deprecated",
+            page: "/cart",
+            count: 1,
+            first: 1796640002,
+            last: 1796640002,
+            frames: [],
+            kind: "deprecation",
+          },
+        ],
+        loads: [],
+        end: 2048,
+      };
     case "mail_list":
       return [...(window.mockMails[a.inbox] ?? [])];
     case "mail_read":
