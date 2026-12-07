@@ -498,6 +498,19 @@ describe("versions", () => {
       }
     }));
 
+  test("a language page shows what is installed before the version lists come from the network", async () => {
+    w.mockDelay.runtimes = 200;
+    $(`[data-page="python"]`).click();
+    await wait(300);
+    expect(text("#python .ver-label")).toEqual(["Python 3.13"]);
+    expect(text("#python .versions .muted")).toContain("Loading versions…");
+    await wait(250);
+    delete w.mockDelay.runtimes;
+    expect(text("#python .ver-label")).toEqual(["Python 3.14", "Python 3.13", "Python 3.12", "Python 3.11"]);
+    expect(text("#python .versions .muted")).not.toContain("Loading versions…");
+    expect(w.mockCalls.filter(([c]) => c === "runtimes").map(([, a]) => a)).toEqual([{ available: false }, undefined]);
+  });
+
   test("Node.js: every version the backend offers, installed ones without a made-up default", async () => {
     await open("node");
     const rows = $$("#node .ver");

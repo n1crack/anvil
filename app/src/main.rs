@@ -2592,11 +2592,13 @@ async fn clean_all_safe() -> Res<(u64, Vec<String>)> {
     .map_err(|e| e.to_string())?
 }
 
+/// Every runtime; with `available` false only what is installed (a folder read), so
+/// Settings shows it before the version lists come from the network.
 #[tauri::command]
-async fn runtimes() -> Res<Vec<anvil::runtimes::RuntimeInfo>> {
-    tauri::async_runtime::spawn_blocking(|| {
+async fn runtimes(available: Option<bool>) -> Res<Vec<anvil::runtimes::RuntimeInfo>> {
+    tauri::async_runtime::spawn_blocking(move || {
         let cfg = anvil::load().map_err(err)?;
-        Ok(anvil::runtimes::infos(true)
+        Ok(anvil::runtimes::infos(available.unwrap_or(true))
             .into_iter()
             .map(|mut info| {
                 info.pinned_by = info

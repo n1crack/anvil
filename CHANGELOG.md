@@ -35,7 +35,7 @@ contain breaking changes.
 - A service's linked application can be opened from the keyboard.
 - Settings › About shows a library's full name and licence when they are cut off.
 - `php`, `composer`, `laravel` and `anvil` start sooner in a terminal (about 16 ms for the PHP ones).
-- Settings' language pages and `anvil runtime list` load about a third faster.
+- Settings' language pages show the installed versions at once and the others about a third sooner; `anvil runtime list` is faster too.
 
 ## [0.4.4] - 2026-11-12
 

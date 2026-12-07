@@ -1355,8 +1355,8 @@ const mockHandle = (cmd, a) => {
       ];
       return { total: items.reduce((s, i) => s + i.bytes, 0), items };
     }
-    case "runtimes":
-      return [
+    case "runtimes": {
+      const all = [
         {
           id: "node",
           name: "Node.js",
@@ -1372,6 +1372,9 @@ const mockHandle = (cmd, a) => {
         { id: "dotnet", name: ".NET", installed: ["10.0"], available: ["10.0", "9.0", "8.0"] },
         { id: "python", name: "Python", installed: ["3.13"], available: ["3.14", "3.13", "3.12", "3.11"] },
       ];
+      // As runtimes::infos(false): only what is installed.
+      return a?.available === false ? all.map((r) => ({ ...r, available: [], unsupported: {} })) : all;
+    }
     case "package_managers":
       // As runtimes::package_managers: for apps, and for the terminal when it differs.
       return [

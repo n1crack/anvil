@@ -212,13 +212,23 @@ async function phpAct(version: string, cmd: string) {
   render();
 }
 
+/** Whether `runtimes` has the versions to install too (from the network). */
+let runtimesFull = false;
+
+/** What is installed at once (a folder read), then what can be (the network, which
+ * can take a while). */
 async function loadRuntimes() {
   try {
+    if (!runtimes) {
+      runtimes = await invoke("runtimes", { available: false });
+      renderLanguages();
+    }
     runtimes = await invoke("runtimes");
     showError(null, "runtimes");
   } catch (e) {
     showError(String(e), "runtimes");
   }
+  runtimesFull = true;
   renderLanguages();
 }
 
@@ -244,7 +254,9 @@ function renderLanguages() {
         ),
       ),
     );
-    if (!all.length) list.innerHTML = `<div class="row"><span class="muted">No versions found. Check the internet connection.</span></div>`;
+    if (!runtimesFull) list.insertAdjacentHTML("beforeend", `<div class="row"><span class="muted">Loading versions…</span></div>`);
+    else if (!all.length)
+      list.innerHTML = `<div class="row"><span class="muted">No versions found. Check the internet connection.</span></div>`;
   }
 }
 
