@@ -672,18 +672,28 @@ pub fn strip_ansi(s: &str) -> String {
 /// program is the one Settings found for the name (`zeditor`, a Flatpak id), and an
 /// editor that takes no line gets the file alone.
 pub fn editor_command(editor: &str, file: &Path, line: u32) -> (String, Vec<String>) {
+    let user = crate::user_home().join("Applications");
+    let dirs = [
+        Path::new("/Applications"),
+        user.as_path(),
+        Path::new("/Applications/Utilities"),
+    ];
+    editor_command_in(editor, file, line, &dirs)
+}
+
+/// `editor_command` with the folders the macOS apps are looked for in.
+fn editor_command_in(
+    editor: &str,
+    file: &Path,
+    line: u32,
+    dirs: &[&Path],
+) -> (String, Vec<String>) {
     let f = file.display().to_string();
     let at = format!("{f}:{line}");
-    if cfg!(target_os = "macos") {
-        let user = crate::user_home().join("Applications");
-        let dirs = [
-            Path::new("/Applications"),
-            user.as_path(),
-            Path::new("/Applications/Utilities"),
-        ];
-        if let Some(c) = bundle_command(editor, file, line, &dirs) {
-            return c;
-        }
+    if cfg!(target_os = "macos")
+        && let Some(c) = bundle_command(editor, file, line, dirs)
+    {
+        return c;
     }
     let (cli, args) = match editor {
         "Zed" => ("zed", vec![at]),
@@ -1009,27 +1019,47 @@ mod tests {
     fn editor_commands_take_the_line() {
         let f = Path::new("/a/app/X.php");
         // The program is the one found here on Linux; the arguments are the same.
-        assert_eq!(editor_command("Zed", f, 7).1, ["/a/app/X.php:7"]);
+        assert_eq!(editor_command_in("Zed", f, 7, &[]).1, ["/a/app/X.php:7"]);
         assert_eq!(
-            editor_command("Visual Studio Code", f, 7).1,
+            editor_command_in("Visual Studio Code", f, 7, &[]).1,
             ["-g", "/a/app/X.php:7"]
         );
         assert_eq!(
-            editor_command("PhpStorm", f, 7).1,
+            editor_command_in("PhpStorm", f, 7, &[]).1,
             ["--line", "7", "/a/app/X.php"]
         );
         if cfg!(target_os = "linux") {
-            assert_eq!(editor_command("Kate", f, 7).1, ["-l", "7", "/a/app/X.php"]);
-            assert_eq!(editor_command("Cursor", f, 7).1, ["-g", "/a/app/X.php:7"]);
-            assert_eq!(editor_command("Nova", f, 7).1, ["/a/app/X.php"]);
+            assert_eq!(
+                editor_command_in("Kate", f, 7, &[]).1,
+                ["-l", "7", "/a/app/X.php"]
+            );
+            assert_eq!(
+                editor_command_in("Cursor", f, 7, &[]).1,
+                ["-g", "/a/app/X.php:7"]
+            );
+            assert_eq!(editor_command_in("Nova", f, 7, &[]).1, ["/a/app/X.php"]);
         } else {
             assert_eq!(
-                editor_command("Nova", f, 7),
+                editor_command_in("Nova", f, 7, &[]),
                 (
                     "open".into(),
                     vec!["-a".into(), "Nova".into(), "/a/app/X.php".into()]
                 )
             );
+        }
+    }
+
+    #[test]
+    fn installed_apps_change_the_editor_command_only_on_a_mac() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("PhpStorm.app")).unwrap();
+        let f = Path::new("/a/app/X.php");
+        let (bin, args) = editor_command_in("PhpStorm", f, 7, &[dir.path()]);
+        if cfg!(target_os = "macos") {
+            assert_eq!(bin, "open");
+            assert_eq!(args[0], "-na");
+        } else {
+            assert_eq!(args, ["--line", "7", "/a/app/X.php"]);
         }
     }
 
