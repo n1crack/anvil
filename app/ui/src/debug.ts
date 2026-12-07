@@ -1,4 +1,4 @@
-import { $, ago, el, invoke, seg, selected, showTab, snap, tab } from "./app";
+import { $, ago, dumpsOn, el, invoke, seg, selected, showTab, snap, tab } from "./app";
 import { appFile, fileLabel } from "./logs";
 import { copy } from "./services";
 import { shown } from "./live";
@@ -78,7 +78,7 @@ async function load() {
   v.busy = true;
   try {
     const [d, b] = await Promise.all([
-      invoke("dumps", { site: v.site, from: v.dEnd }).catch(() => null),
+      dumpsOn(s) ? invoke("dumps", { site: v.site, from: v.dEnd }).catch(() => null) : null,
       s.browser ? invoke("browser_events", { site: v.site, seen: v.bEnd }).catch(() => null) : null,
     ]);
     if (view !== v) return;
@@ -173,7 +173,7 @@ function emptyState(s) {
   const box = el("div", "logs");
   const e = el("div", "dbg-empty");
   e.append(el("h3", null, "Nothing caught yet"));
-  if (s.dumps) {
+  if (dumpsOn(s)) {
     const p = el("p");
     p.append(
       el("code", null, "dump()"),

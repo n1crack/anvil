@@ -487,7 +487,7 @@ fn dumps(cfg: &Config, args: &Value) -> Result<Value> {
     let s = site(cfg, args)?;
     if !crate::dumps::on(&s) {
         bail!(
-            "{} has no dumps: Anvil copies dump() and dd() of PHP apps with symfony/var-dumper (Laravel, Symfony) while the app's Dumps switch (Settings tab) is on",
+            "{} has no dumps: Anvil copies dump() and dd() of PHP apps with symfony/var-dumper (Laravel, Symfony) served by PHP-FPM, not Octane, while the app's Dumps switch (Settings tab) is on",
             s.name
         );
     }

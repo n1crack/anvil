@@ -215,8 +215,8 @@ pub struct SiteConfig {
     /// (`browser`). Off unless turned on; a worktree's unset follows its app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser: Option<bool>,
-    /// The Settings tab's "Dumps": dump() and dd() copied to Anvil (`dumps`). On unless turned
-    /// off; a worktree's unset follows its app.
+    /// The Settings tab's "Dumps": dump() and dd() copied to Anvil (`dumps`). Unset is on for
+    /// Laravel, Statamic and Symfony only (`dumps::default_on`); a worktree's follows its app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dumps: Option<bool>,
     /// The Packages tab's badges, by package name (or PHP, Node…); unset is the detected
@@ -352,6 +352,8 @@ pub struct Site {
     pub browser: bool,
     /// Its Settings tab's "Dumps" switch (`dumps`); a worktree's unset is its app's.
     pub dumps: bool,
+    /// Its dump() and dd() can be copied, so its Settings tab has the switch (`dumps::can`).
+    pub can_dump: bool,
     /// Its Packages tab's badges (`SiteConfig::packages_pinned`); `None` is the defaults.
     pub packages_pinned: Option<Vec<String>>,
     /// A pnpm app's "Shared dependencies" in effect (`apps::shared_deps`); `None` for an
@@ -714,6 +716,9 @@ pub fn sites(cfg: &Config) -> Vec<Site> {
     sites.sort_by(|a, b| a.name.cmp(&b.name));
     apps::assign_ports(cfg, &mut sites);
     processes::assign_octane_ports(cfg, &mut sites);
+    for s in &mut sites {
+        s.can_dump = dumps::can(s);
+    }
     mark_own_masters(&mut sites);
     sites
 }
@@ -837,6 +842,9 @@ fn site_at(
         .join("pnpm-lock.yaml")
         .is_file()
         .then(|| apps::shared_deps(&kind, own.and_then(|s| s.shared_deps), false));
+    let dumps = own
+        .and_then(|s| s.dumps)
+        .unwrap_or_else(|| dumps::default_on(&kind));
     Site {
         host,
         secure: own
@@ -857,7 +865,8 @@ fn site_at(
         autostart: own.is_some_and(|s| s.autostart),
         runtime_pinned,
         browser: own.and_then(|s| s.browser).unwrap_or(false),
-        dumps: own.and_then(|s| s.dumps).unwrap_or(true),
+        dumps,
+        can_dump: false, // `sites`, once its Octane ports are known
         packages_pinned: own.and_then(|s| s.packages_pinned.clone()),
         shared_deps,
         worktree_of: None,
@@ -4313,6 +4322,7 @@ mod tests {
             runtime_pinned: false,
             browser: false,
             dumps: false,
+            can_dump: false,
             packages_pinned: None,
             shared_deps: None,
             worktree_of: None,
@@ -4598,7 +4608,7 @@ mod tests {
     }
 
     #[test]
-    fn the_dumps_switch_is_stored_as_unset_for_an_app_and_kept_for_a_worktree() {
+    fn the_dumps_switch_is_stored_as_unset_at_the_kinds_default_and_kept_for_a_worktree() {
         let root = crate::worktrees::tests::tmp("dumps-set");
         let shop = root.join("sites/shop");
         app_repo(&shop);
@@ -4613,6 +4623,13 @@ mod tests {
             err.contains("Dumps works for PHP apps; plain is a"),
             "{err}"
         );
+        // A plain PHP app: off unless turned on.
+        dumps::set(&mut cfg, "shop", true).unwrap();
+        assert_eq!(cfg.sites["shop"].dumps, Some(true));
+        dumps::set(&mut cfg, "shop", false).unwrap();
+        assert_eq!(cfg.sites["shop"].dumps, None);
+        // A Laravel app: on unless turned off.
+        cfg.sites.get_mut("shop").unwrap().kind = Some("laravel".into());
         dumps::set(&mut cfg, "shop", false).unwrap();
         assert_eq!(cfg.sites["shop"].dumps, Some(false));
         dumps::set(&mut cfg, "shop", true).unwrap();
@@ -4623,7 +4640,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unset_dumps_switch_is_on_and_a_worktree_follows_its_app() {
+    fn an_unset_dumps_switch_is_on_for_laravel_and_symfony_only_and_a_worktree_follows_its_app() {
         let (root, mut cfg) = parked_worktree("dumps-default");
         for d in ["shop", "shop--x"] {
             fs::create_dir_all(root.join("sites").join(d).join("vendor/symfony/var-dumper"))
@@ -4635,10 +4652,20 @@ mod tests {
             let get = |n: &str| dumps::on(all.iter().find(|s| s.name == n).unwrap());
             (get("shop"), get("shop--x"))
         };
+        // A plain PHP app's own dump() would clash with Anvil's: off while unset, and the
+        // snapshot says it can be turned on.
         assert_eq!(cfg.sites["shop"].dumps, None);
-        assert_eq!(on(&cfg), (true, true));
-        cfg.sites.get_mut("shop").unwrap().dumps = Some(false);
         assert_eq!(on(&cfg), (false, false));
+        assert!(sites(&cfg).iter().all(|s| s.can_dump));
+        cfg.sites.get_mut("shop").unwrap().dumps = Some(true);
+        assert_eq!(on(&cfg), (true, true));
+        for kind in ["laravel", "statamic", "symfony"] {
+            let shop = cfg.sites.get_mut("shop").unwrap();
+            (shop.kind, shop.dumps) = (Some(kind.into()), None);
+            assert_eq!(on(&cfg), (true, true), "{kind}");
+            cfg.sites.get_mut("shop").unwrap().dumps = Some(false);
+            assert_eq!(on(&cfg), (false, false), "{kind}");
+        }
         fs::remove_dir_all(root).unwrap();
     }
 

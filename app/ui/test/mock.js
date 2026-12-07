@@ -27,6 +27,7 @@ const mockSite = (name, kind, extra = {}) => ({
   runtime_pinned: false,
   browser: false,
   dumps: true,
+  can_dump: kind === "laravel",
   packages_pinned: null,
   worktree_of: null,
   branch: null,

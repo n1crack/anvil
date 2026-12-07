@@ -4458,12 +4458,49 @@ describe("dumps", () => {
     expect(box().checked).toBe(true);
   });
 
+  test("a PHP app without var-dumper: no switch, and no Debug tab or dumps until Browser errors is on", async () => {
+    const shop = w.mockSnap.sites.find((x: any) => x.name === "shop");
+    shop.can_dump = false;
+    shop.browser = false;
+    await (await import("../src/app")).call("state");
+    await select("notes");
+    const n = calls("dumps").length;
+    await select("shop");
+    expect($("#app-dumps")).toBeNull();
+    expect($('.tabs [data-tab="debug"]').hidden).toBe(true);
+    expect($('[data-panel="overview"] .browser-line').hidden).toBe(true);
+    const bridge = $("#app-browser") as HTMLInputElement;
+    bridge.checked = true;
+    bridge.dispatchEvent(new Event("change"));
+    await wait(80);
+    // At once, without a restart or a probe of the dump log.
+    expect($('.tabs [data-tab="debug"]').hidden).toBe(false);
+    $('.tabs [data-tab="debug"]').click();
+    await wait(80);
+    $$('[data-panel="debug"] .logs-bar button')
+      .find((b) => b.textContent === "Clear")!
+      .click();
+    expect($('[data-panel="debug"] .dbg-empty').textContent).not.toContain("dump()");
+    expect(calls("dumps")).toHaveLength(n);
+    $('.tabs [data-tab="overview"]').click();
+    localStorage.setItem("debug-cleared:shop", "0");
+    shop.can_dump = true;
+    shop.browser = false;
+    await (await import("../src/app")).call("state");
+  });
+
   test("unchecking sends set_dumps off", async () => {
     await select("shop");
     box().checked = false;
     box().dispatchEvent(new Event("change"));
     await wait(80);
     expect(calls("set_dumps").at(-1)![1]).toEqual({ site: "shop", on: false });
+    // The Debug tab follows it (the bridge is off).
+    expect($('.tabs [data-tab="debug"]').hidden).toBe(true);
+    box().checked = true;
+    box().dispatchEvent(new Event("change"));
+    await wait(80);
+    expect($('.tabs [data-tab="debug"]').hidden).toBe(false);
   });
 });
 
@@ -4813,8 +4850,8 @@ describe("debug", () => {
   test("switching apps clears the last app's rows at once, even while its answer is slow", async () => {
     await open();
     expect(rows()).toHaveLength(4);
-    // shop's next answer is still on its way when the app changes
-    w.mockDelay = { dumps: 300 };
+    // shop's next answer is still on its way when the app changes, and so is vuefinder's
+    w.mockDelay = { dumps: 300, browser_events: 300 };
     $('.tabs [data-tab="overview"]').click();
     $('.tabs [data-tab="debug"]').click();
     const other = w.mockSnap.sites.find((x: any) => x.name === "vuefinder");
@@ -4826,7 +4863,9 @@ describe("debug", () => {
     expect(rows()).toHaveLength(0);
     expect($$('[data-panel="debug"] button')).toHaveLength(0);
     await wait(700);
-    expect(calls("dumps").some(([, a]) => a.site === "vuefinder")).toBe(true);
+    expect(calls("browser_events").some(([, a]) => a.site === "vuefinder")).toBe(true);
+    // A dev server has no dump log to ask for.
+    expect(calls("dumps").some(([, a]) => a.site === "vuefinder")).toBe(false);
     w.mockDelay = undefined;
     other.browser = false;
   });

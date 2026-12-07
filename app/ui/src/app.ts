@@ -1574,11 +1574,15 @@ function drawHttps(s) {
 const bridgeSeen = new Map<string, { at: number; st: { errors: number; since: number | null; blocked: boolean } }>();
 const HM = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 
-/** The Settings tab's "Dumps" switch (PHP apps). */
+/** An app's dumps are copied (`dumps::on`): its switch is on and it can (`can_dump`). */
+export const dumpsOn = (s) => !!(s.dumps && s.can_dump);
+
+/** The Settings tab's "Dumps" switch, for apps that can copy dumps: PHP apps with
+ * var-dumper, served by PHP-FPM (`dumps::can`). */
 function dumpsSwitch(s, root) {
   const row = $(".dumps-row", root);
   if (!row) return;
-  if (!(PHP_KINDS.has(s.kind) && s.php)) {
+  if (!s.can_dump) {
     row.remove();
     return;
   }
@@ -1628,7 +1632,7 @@ const dumpsSeen = new Map<string, { at: number; end: number; ts: number[]; busy:
 function debugLine(s, root) {
   const line = $('[data-panel="overview"] .browser-line', root);
   if (!line) return;
-  const phpDumps = PHP_KINDS.has(s.kind) && s.php && s.dumps;
+  const phpDumps = dumpsOn(s);
   const st = s.browser ? bridgeSeen.get(s.name)?.st : null;
   const cut = Number(localStorage.getItem(`debug-cleared:${s.name}`) ?? 0);
   const n = phpDumps ? (dumpsSeen.get(s.name)?.ts.filter((t) => t > cut).length ?? 0) : 0;
@@ -1759,10 +1763,8 @@ function hideEmptyTabs(s, root) {
   const key = `${s.name}:${snap.app_states[s.name] ?? ""}`;
   const logs = $('.tabs [data-tab="logs"]', root);
   const pkgs = $('.tabs [data-tab="packages"]', root);
-  // Debug: dumps (PHP apps) or the browser bridge; hidden if the first answer says neither is on.
-  const dbg = $('.tabs [data-tab="debug"]', root);
-  const dbgWant = !!(s.browser || (PHP_KINDS.has(s.kind) && s.php && s.dumps));
-  dbg.hidden = !dbgWant || dbgOff.has(s.name);
+  // Debug: while the app's dumps or its browser bridge are on.
+  $('.tabs [data-tab="debug"]', root).hidden = !(s.browser || dumpsOn(s));
   if (key === tabsAsked) {
     // A redraw: keep what was found.
     logs.hidden = s.kind !== "compose" && tabsHad.logs === false;
@@ -1778,13 +1780,6 @@ function hideEmptyTabs(s, root) {
         if (selected === s.name) $('#site .tabs [data-tab="logs"]').hidden = !tabsHad.logs;
       })
       .catch(() => {});
-  if (dbgWant && !s.browser)
-    invoke("dumps", { site: s.name, from: 0 })
-      .then((d: any) => {
-        dbgOff[d.on ? "delete" : "add"](s.name);
-        if (selected === s.name) $('#site .tabs [data-tab="debug"]').hidden = !d.on;
-      })
-      .catch(() => {});
   invoke("packages", { site: s.name })
     .then((p: any) => {
       tabsHad.pkgs = p.ecosystems.length > 0;
@@ -1793,7 +1788,6 @@ function hideEmptyTabs(s, root) {
     .catch(() => {});
 }
 let tabsHad: { logs?: boolean; pkgs?: boolean } = {};
-const dbgOff = new Set<string>(); // apps whose dumps are off and whose bridge is too
 
 /** Overview › Aliases: a group of its own under the app's lines, one row per address with
  * Open, and the app's with Remove (after a confirm) and Add Alias. A worktree's are derived

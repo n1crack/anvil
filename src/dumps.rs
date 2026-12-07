@@ -24,15 +24,30 @@ pub fn file(site: &str) -> PathBuf {
         .join(format!("{site}.log"))
 }
 
-/// A PHP app with var-dumper installed and the switch on.
-pub fn on(site: &Site) -> bool {
-    site.dumps
-        && apps::is_php(&site.kind)
+/// Whether an app's unset switch is on: Laravel's, Statamic's and Symfony's dump() is
+/// var-dumper's. Another PHP app may define its own before its autoloader, which would then
+/// clash with Anvil's ("Cannot redeclare dump()").
+pub fn default_on(kind: &str) -> bool {
+    matches!(kind, "laravel" | "statamic" | "symfony")
+}
+
+/// A PHP app with var-dumper installed, served by PHP-FPM: one whose switch can copy its dumps.
+/// Octane's workers get no env from Caddy.
+// ponytail: an app with laravel/octane counts as Octane even with its row hidden or while Octane is stopped (PHP-FPM answers then); `processes::octane_row` knows, at a project file read per app
+pub fn can(site: &Site) -> bool {
+    apps::is_php(&site.kind)
         && site.php.is_some()
+        && site.octane_ports.is_none()
         && site.path.join("vendor/symfony/var-dumper").is_dir()
 }
 
-/// Turn an app's switch on or off. A worktree keeps its own choice; an app's on is unset.
+/// `can`, with the switch on.
+pub fn on(site: &Site) -> bool {
+    site.dumps && can(site)
+}
+
+/// Turn an app's switch on or off. A worktree keeps its own choice; an app's at its kind's
+/// default is unset.
 pub fn set(cfg: &mut crate::Config, site: &str, on: bool) -> anyhow::Result<()> {
     let name = crate::site_name(site);
     let Some(s) = crate::sites(cfg).into_iter().find(|s| s.name == name) else {
@@ -44,8 +59,8 @@ pub fn set(cfg: &mut crate::Config, site: &str, on: bool) -> anyhow::Result<()> 
             apps::label(&s.kind)
         );
     }
-    let worktree = s.worktree_of.is_some();
-    cfg.sites.entry(name).or_default().dumps = (!on || worktree).then_some(on);
+    let keep = s.worktree_of.is_some() || on != default_on(&s.kind);
+    cfg.sites.entry(name).or_default().dumps = keep.then_some(on);
     Ok(())
 }
 
@@ -225,7 +240,7 @@ mod tests {
     }
 
     #[test]
-    fn on_needs_the_switch_var_dumper_and_a_php_app_with_a_version() {
+    fn on_needs_the_switch_var_dumper_a_php_app_with_a_version_and_no_octane() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = dumps_site(dir.path());
         assert!(on(&s) && any(&[s.clone()]));
@@ -238,8 +253,15 @@ mod tests {
         s.php = None;
         assert!(!on(&s));
         s.php = Some("8.4".into());
+        // Octane's workers get no env from Caddy: nothing to copy to.
+        s.octane_ports = Some((8100, 8101));
+        assert!(!on(&s) && !can(&s));
+        s.octane_ports = None;
+        s.dumps = false;
+        assert!(can(&s), "the switch can be turned on");
+        s.dumps = true;
         std::fs::remove_dir_all(dir.path().join("vendor")).unwrap();
-        assert!(!on(&s));
+        assert!(!on(&s) && !can(&s));
     }
 
     #[test]

@@ -4517,22 +4517,12 @@ async fn browser_status(site: String) -> Res<anvil::browser::Status> {
     .map_err(|e| e.to_string())?
 }
 
-/// An app's dump log from byte `from`, for the Debug tab.
+/// An app's dump log from byte `from`, for the Debug tab and the Overview (twice a second).
 #[tauri::command]
-async fn dumps(site: String, from: u64) -> Res<serde_json::Value> {
+async fn dumps(site: String, from: u64) -> Res<anvil::dumps::Page> {
     tauri::async_runtime::spawn_blocking(move || {
-        let cfg = anvil::load().map_err(err)?;
-        let s = anvil::sites(&cfg)
-            .into_iter()
-            .find(|s| s.name == site)
-            .ok_or_else(|| format!("No app named {site}"))?;
-        let page = anvil::dumps::read(&anvil::dumps::file(&site), from).map_err(err)?;
-        Ok(serde_json::json!({
-            "on": anvil::dumps::on(&s),
-            "dumps": page.dumps,
-            "end": page.end,
-            "reset": page.reset,
-        }))
+        find_site(&site)?;
+        anvil::dumps::read(&anvil::dumps::file(&site), from).map_err(err)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -4543,11 +4533,7 @@ async fn dumps(site: String, from: u64) -> Res<serde_json::Value> {
 #[tauri::command]
 async fn browser_events(site: String, seen: Option<u64>) -> Res<Option<anvil::browser::Report>> {
     tauri::async_runtime::spawn_blocking(move || {
-        let cfg = anvil::load().map_err(err)?;
-        let s = anvil::sites(&cfg)
-            .into_iter()
-            .find(|s| s.name == site)
-            .ok_or_else(|| format!("No app named {site}"))?;
+        let s = find_site(&site)?;
         let file = anvil::browser::file(&site);
         if !anvil::browser::on(&s)
             || seen.is_some_and(|n| std::fs::metadata(&file).is_ok_and(|m| m.len() == n))
@@ -6168,6 +6154,7 @@ mod tests {
             runtime_pinned: false,
             browser: false,
             dumps: false,
+            can_dump: false,
             packages_pinned: None,
             shared_deps: None,
             worktree_of: None,
