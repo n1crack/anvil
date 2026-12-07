@@ -65,12 +65,14 @@ let snapAsked = 0; // numbers each request for a snapshot…
 let snapShown = 0; // …and this one's is in `snap`
 
 /** A snapshot from `cmd`, unless one asked for later already came: true when it is newest. */
-async function askSnap(cmd: string, args?: Record<string, unknown>) {
+let snapSame = false; // the newest snapshot read is what `snap` already holds (see `call`'s skipSame)
+async function askSnap(cmd: string, args?: Record<string, unknown>, skipSame = false) {
   const n = ++snapAsked;
   const next = await invoke(cmd, args);
   if (!next) return true;
   if (n < snapShown) return false;
   snapShown = n;
+  snapSame = skipSame && !!snap && JSON.stringify(next) === JSON.stringify(snap);
   snap = next;
   snapAt = Date.now();
   return true;
@@ -79,14 +81,23 @@ async function askSnap(cmd: string, args?: Record<string, unknown>) {
 // An app's last failed action, by app: said in its header, under its name.
 export const actionErrors = new Map<string, string>();
 
-export async function call(cmd: string, args?: Record<string, unknown>) {
+/** Run `cmd`, show the snapshot it answers. `settled` runs once the answer is in, right before
+ * the draw; `skipSame` leaves the list as it is when the answer is what it shows. */
+export async function call(
+  cmd: string,
+  args?: Record<string, unknown>,
+  { settled, skipSame }: { settled?: () => void; skipSame?: boolean } = {},
+) {
   const site = typeof args?.site === "string" ? args.site : null;
   try {
-    if (!(await askSnap(cmd, args))) return;
+    const newest = await askSnap(cmd, args, skipSame);
+    settled?.();
+    if (!newest) return;
     showError(null, cmd);
     if (site) actionErrors.delete(site);
-    render();
+    render(snapSame && drawnIcons === iconCount());
   } catch (e) {
+    settled?.();
     actionFailed(site, cmd, e);
   }
 }
@@ -127,7 +138,7 @@ window.refresh = () => {
   // A command's own answer already carries the new state; the "changed" signal
   // that follows it doesn't need a second read.
   // ponytail: a Settings change landing within 0.5 s of a click here waits for the next refresh.
-  const asked = Date.now() - snapAt > 500 ? call("state") : null;
+  const asked = Date.now() - snapAt > 500 ? call("state", undefined, { skipSame: true }) : null;
   window.loadServices?.();
   loadSetup();
   return asked;
@@ -248,7 +259,8 @@ async function loadSetup(busy?: string) {
   else if (was !== addressesReady()) drawMeta();
 }
 
-export function render() {
+/** `listSame`: nothing the rows show changed since they were drawn, so they stay as they are. */
+export function render(listSame = false) {
   showError(snap.error, "snapshot");
 
   const power = $("#power");
@@ -259,7 +271,10 @@ export function render() {
   $("#power-label").textContent = snap.running ? "Serving" : "Stopped";
 
   if (!snap.sites.some((s) => s.name === selected)) selected = snap.sites[0]?.name;
-  renderMain();
+  if (listSame && mode === "apps") {
+    renderFilter();
+    renderSite();
+  } else renderMain();
 }
 
 export function renderMain() {
@@ -274,6 +289,8 @@ export function renderMain() {
 }
 
 export const icons = new Map<string, string | null>(); // site name -> data URL or null
+const iconCount = () => [...icons.values()].filter(Boolean).length;
+let drawnIcons = -1; // icons the rows were drawn with
 
 export function mark(s) {
   const m = document.createElement("span");
@@ -534,7 +551,7 @@ export function row(s, { child = false, kids = 0, path = true, kind: showKind = 
     e.preventDefault();
     hideCard();
     cardMuted = s.name;
-    select(s.name);
+    if (s.name !== selected) select(s.name);
     siteMenu(s);
   };
   b.onmouseenter = (e) => {
@@ -783,6 +800,8 @@ function parkedNoteEl() {
   return note;
 }
 
+const byName = new Intl.Collator().compare; // `localeCompare` makes one per call
+
 function renderList() {
   const list: HTMLElement = $("#list");
   // WebKit drops the scroll to the top the moment the list empties: it goes back once redrawn.
@@ -816,7 +835,7 @@ function renderList() {
   for (const s of snap.sites) if (s.worktree_of && !orphan(s)) wts.set(s.worktree_of, [...(wts.get(s.worktree_of) ?? []), s]);
   const linked = snap.sites.filter((s) => (s.linked && !s.worktree_of && !alias.has(s.name)) || (orphan(s) && !s.parked_in));
 
-  const order = sortBy === "modified" ? (a, b) => b.modified - a.modified : (a, b) => a.name.localeCompare(b.name);
+  const order = sortBy === "modified" ? (a, b) => b.modified - a.modified : (a, b) => byName(a.name, b.name);
 
   const q = filter.toLowerCase();
   const f = filterOf("apps");
@@ -919,6 +938,7 @@ function renderList() {
     });
   }
   list.scrollTop = top;
+  drawnIcons = iconCount();
   placeSel(list);
 }
 let listDrawn = false;
@@ -975,11 +995,14 @@ async function setSecure(s) {
   renderList();
   drawMeta();
   try {
-    await call("set_secure", { site: s.name, on: !s.secure });
+    // The answer's draw is the one that ends the spinner.
+    await call("set_secure", { site: s.name, on: !s.secure }, { settled: () => securing.delete(s.name) });
   } finally {
-    securing.delete(s.name);
-    renderList();
-    drawMeta();
+    // An answer older than one already shown draws nothing: the spinner still goes.
+    if (securing.delete(s.name)) {
+      renderList();
+      drawMeta();
+    }
   }
 }
 
@@ -3016,12 +3039,25 @@ export function focusRow(row: HTMLElement | null) {
   row?.scrollIntoView?.({ block: "nearest" });
 }
 
+/** Move `aria-current` to `name`'s row and the highlight with it; false when it has no row. */
+function moveCurrent(name: string) {
+  const rows = [...document.querySelectorAll<HTMLElement>("#list .item")];
+  if (!rows.some((r) => r.dataset.name === name)) return false;
+  for (const r of rows) {
+    const now = String(r.dataset.name === name);
+    if (r.getAttribute("aria-current") !== now) r.setAttribute("aria-current", now);
+  }
+  placeSel($("#list"));
+  return true;
+}
+
 export function select(name) {
   const changed = name !== selected;
   if (changed) actionErrors.clear();
   selected = name;
   localStorage.setItem("selected", name);
-  renderList();
+  // Whatever the rows show changed through a draw of its own: only the highlight moves.
+  if (!moveCurrent(name)) renderList();
   renderSite();
   // Another app eases in: its header and the shown tab.
   if (changed)

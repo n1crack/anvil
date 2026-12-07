@@ -4685,3 +4685,52 @@ describe("motion", () => {
     expect(block).toContain(".spin-dot");
   });
 });
+
+describe("the app list", () => {
+  const rows = () => $$("#list .item");
+  const current = () => $$('#list .item[aria-current="true"]').map((r) => r.dataset.name);
+
+  test("selecting another app keeps the rows and moves aria-current", async () => {
+    await select("vuefinder");
+    const before = rows();
+    expect(current()).toEqual(["vuefinder"]);
+    await select("shop");
+    expect(rows()).toHaveLength(before.length);
+    expect(rows().every((r, i) => r === before[i])).toBe(true);
+    expect(current()).toEqual(["shop"]);
+    expect($("#site .site-head").textContent).toContain("shop");
+  });
+
+  test("a changed status still updates its row", async () => {
+    expect($('#list [data-name="shop"] .run-badge')).toBeNull();
+    await wait(550);
+    w.mockSnap.app_states.shop = "running";
+    w.refresh();
+    await wait(80);
+    expect($('#list [data-name="shop"] .run-badge.on')).not.toBeNull();
+    w.mockSnap.app_states = {};
+    await wait(550);
+    w.refresh();
+    await wait(80);
+    expect($('#list [data-name="shop"] .run-badge')).toBeNull();
+  });
+
+  test("a refresh that reads the same snapshot draws nothing", async () => {
+    const before = rows();
+    await wait(550);
+    const asked = calls("state").length;
+    w.refresh();
+    await wait(80);
+    expect(calls("state").length).toBe(asked + 1);
+    expect(rows().every((r, i) => r === before[i])).toBe(true);
+  });
+
+  test("a new app is selected even though its row is not there yet", async () => {
+    w.mockSnap.sites.push({ ...w.mockSnap.sites[0], name: "fresh", host: "fresh.test", path: "/Users/x/Sites/fresh" });
+    await wait(550);
+    w.refresh();
+    await wait(80);
+    await select("fresh");
+    expect(current()).toEqual(["fresh"]);
+  });
+});
