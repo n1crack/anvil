@@ -671,11 +671,23 @@ fn last_line_of(path: &Path) -> Option<String> {
     let mut buf = Vec::new();
     f.read_to_end(&mut buf).ok()?;
     let text = String::from_utf8_lossy(&buf);
-    let line = text
+    let lines: Vec<String> = text
         .lines()
-        .rev()
         .map(|l| crate::logs::strip_ansi(l).trim().to_string())
-        .find(|l| !l.is_empty())?;
+        .collect();
+    // A failed cargo build ends on its summary; the message is rustc's first error, with where.
+    let rustc = lines.iter().position(|l| {
+        (l.starts_with("error[E") || l.starts_with("error:"))
+            && !l.contains("could not compile")
+            && !l.contains("aborting due to")
+    });
+    let line = match rustc {
+        Some(i) => match lines.get(i + 1).and_then(|l| l.strip_prefix("--> ")) {
+            Some(at) => format!("{} ({at})", lines[i]),
+            None => lines[i].clone(),
+        },
+        None => lines.into_iter().rev().find(|l| !l.is_empty())?,
+    };
     Some(match line.char_indices().nth(160) {
         Some((i, _)) => format!("{}…", &line[..i]),
         None => line,
@@ -1270,6 +1282,35 @@ fn other_composer(id: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_failed_cargo_build_says_the_error_not_the_summary() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("a.log");
+        let cargo = "   Compiling x v0.1.0 (/p)\nerror[E0425]: cannot find value `y` in this scope\n --> src/main.rs:4:5\n  |\n4 |     y;\n  |     ^ not found in this scope\n\nFor more information about this error, try `rustc --explain E0425`.\nerror: could not compile `x` (bin \"x\") due to 1 previous error\n";
+        fs::write(&f, cargo).unwrap();
+        assert_eq!(
+            last_line_of(&f).as_deref(),
+            Some("error[E0425]: cannot find value `y` in this scope (src/main.rs:4:5)")
+        );
+        // Only the summary (the error scrolled out of the tail): that is the line.
+        fs::write(
+            &f,
+            "error: could not compile `x` (bin \"x\") due to 1 previous error\n",
+        )
+        .unwrap();
+        assert!(
+            last_line_of(&f)
+                .unwrap()
+                .starts_with("error: could not compile")
+        );
+        // Go and the rest: the last line.
+        fs::write(&f, "# x\n./main.go:4:2: undefined: y\n").unwrap();
+        assert_eq!(
+            last_line_of(&f).as_deref(),
+            Some("./main.go:4:2: undefined: y")
+        );
+    }
+
     #[test]
     fn go_and_rust_default_commands_pick_the_binary() {
         use super::default_command;
