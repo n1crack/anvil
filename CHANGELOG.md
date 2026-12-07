@@ -33,6 +33,7 @@ contain breaking changes.
 - The sidebar's search field fits the narrowest window.
 - Applications/Services, the Processes window's tabs and Settings › Storage switch with the arrow keys, as an app's tabs do.
 - A service's linked application can be opened from the keyboard.
+- `php`, `composer` and `laravel` in a terminal start about 15 ms sooner: Anvil no longer runs PHP an extra time to look it over.
 
 ## [0.4.4] - 2026-11-12
 

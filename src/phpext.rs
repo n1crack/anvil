@@ -254,21 +254,30 @@ pub fn tools_dir() -> PathBuf {
 }
 
 /// The modules PHP `minor`'s binary has in it, as `php -n -m` lists them (Core, ctype,
-/// …, Zend OPcache), sorted; none when it isn't installed. Asked once per binary.
+/// …, Zend OPcache), sorted; none when it isn't installed. Asked once per binary and
+/// php.ini, and kept in `cache`: each shim is a new process, and would start PHP twice.
 /// Windows' PHP has few in it and loads curl, mbstring, intl… as DLLs from the php.ini
 /// Anvil wrote beside it (`PHP_WINDOWS_EXT`), so there it reads that php.ini: Anvil's
 /// own list goes on the command line, not in it.
-// ponytail: cached per binary, so a hand edit of Windows' php.ini shows after the next PHP update or restart
 pub fn builtin(minor: &str) -> Vec<String> {
-    type Seen = BTreeMap<(PathBuf, std::time::SystemTime), Vec<String>>;
-    static SEEN: std::sync::Mutex<Seen> = std::sync::Mutex::new(BTreeMap::new());
     let php = crate::php_bin(minor);
-    let Ok(at) = fs::metadata(&php).and_then(|m| m.modified()) else {
+    let Ok(meta) = fs::metadata(&php) else {
         return vec![];
     };
-    let key = (php.clone(), at);
-    if let Some(list) = crate::lock(&SEEN).get(&key) {
-        return list.clone();
+    let ns = |m: &fs::Metadata| {
+        m.modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos())
+    };
+    let ini = fs::metadata(php_dir(minor).join("php.ini")).map_or(0, |m| ns(&m));
+    let stamp = format!("{} {} {} {ini}", php.display(), ns(&meta), meta.len());
+    let file = home().join("cache").join(format!("php-{minor}-modules"));
+    if let Some(list) = fs::read_to_string(&file).ok().and_then(|s| {
+        let (first, rest) = s.split_once('\n')?;
+        (first == stamp).then(|| rest.lines().map(String::from).collect())
+    }) {
+        return list;
     }
     let args: &[&str] = if cfg!(windows) {
         &["-m"]
@@ -287,7 +296,11 @@ pub fn builtin(minor: &str) -> Vec<String> {
     list.sort_by_key(|m| m.to_lowercase());
     list.dedup();
     if out.status.success() {
-        crate::lock(&SEEN).insert(key, list.clone());
+        // Whole or not at all: shims run side by side.
+        let tmp = file.with_file_name(format!(".php-{minor}-modules.{}", std::process::id()));
+        let _ = fs::create_dir_all(home().join("cache"))
+            .and_then(|()| fs::write(&tmp, format!("{stamp}\n{}", list.join("\n"))))
+            .and_then(|()| fs::rename(&tmp, &file));
     }
     list
 }
@@ -1662,12 +1675,23 @@ pub(crate) mod tests {
         fs::create_dir_all(php.parent().unwrap()).unwrap();
         fs::write(
             &php,
-            "#!/bin/sh\nif [ \"$2\" = -m ]; then printf '[PHP Modules]\\nCore\\nredis\\n\\n[Zend Modules]\\n'; else printf 8.4.23; fi\n",
+            "#!/bin/sh\nif [ \"$2\" = -m ]; then echo >> \"$0.runs\"; printf '[PHP Modules]\\nCore\\nredis\\n\\n[Zend Modules]\\n'; else printf 8.4.23; fi\n",
         )
         .unwrap();
         fs::set_permissions(&php, fs::Permissions::from_mode(0o755)).unwrap();
+        let runs = || {
+            fs::read_to_string(php.with_extension("runs"))
+                .unwrap()
+                .len()
+        };
         assert_eq!(builtin("8.4"), ["Core", "redis"]);
         assert!(is_builtin("8.4", "REDIS"));
+        // Asked once, also across processes (each shim is one); again once php.ini changes.
+        assert_eq!(runs(), 1);
+        fs::write(php_dir("8.4").join("php.ini"), "").unwrap();
+        assert_eq!(builtin("8.4"), ["Core", "redis"]);
+        assert_eq!(builtin("8.4"), ["Core", "redis"]);
+        assert_eq!(runs(), 2);
         assert!(!addable("8.4").any(|e| e.name == "redis"));
         assert!(addable("8.4").any(|e| e.name == "apcu"));
         // On from before (0.3.5 offered it): left out of what PHP loads.
