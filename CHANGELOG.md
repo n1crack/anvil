@@ -9,6 +9,7 @@ contain breaking changes.
 
 ### Added
 
+- Packages › Check security also covers Cargo and Go packages (from osv.dev).
 - dump() and dd() of Laravel and Symfony apps are copied to Anvil and still show on the page; other PHP apps with var-dumper can turn it on in Settings.
 - New Debug tab: an app's dumps and browser errors, live, with Copy for AI.
 - Agents can read an app's dumps (MCP `dumps`), and `check` reports new ones.
