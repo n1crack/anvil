@@ -69,6 +69,7 @@ let snapSame = false; // the newest snapshot read is what `snap` already holds (
 async function askSnap(cmd: string, args?: Record<string, unknown>, skipSame = false) {
   const n = ++snapAsked;
   const next = await invoke(cmd, args);
+  snapSame = false; // another call may have set it while this one waited
   if (!next) return true;
   if (n < snapShown) return false;
   snapShown = n;
@@ -81,8 +82,8 @@ async function askSnap(cmd: string, args?: Record<string, unknown>, skipSame = f
 // An app's last failed action, by app: said in its header, under its name.
 export const actionErrors = new Map<string, string>();
 
-/** Run `cmd`, show the snapshot it answers. `settled` runs once the answer is in, right before
- * the draw; `skipSame` leaves the list as it is when the answer is what it shows. */
+/** Run `cmd`, show the snapshot it answers. `settled` runs once the newest answer is in, right
+ * before the draw (not for a stale or failed one: the caller ends it then); `skipSame` leaves the list as it is when the answer is what it shows. */
 export async function call(
   cmd: string,
   args?: Record<string, unknown>,
@@ -91,13 +92,12 @@ export async function call(
   const site = typeof args?.site === "string" ? args.site : null;
   try {
     const newest = await askSnap(cmd, args, skipSame);
-    settled?.();
     if (!newest) return;
+    settled?.();
     showError(null, cmd);
     if (site) actionErrors.delete(site);
     render(snapSame && drawnIcons === iconCount());
   } catch (e) {
-    settled?.();
     actionFailed(site, cmd, e);
   }
 }
@@ -270,8 +270,10 @@ export function render(listSame = false) {
   else power.removeAttribute("aria-haspopup");
   $("#power-label").textContent = snap.running ? "Serving" : "Stopped";
 
+  const was = selected;
   if (!snap.sites.some((s) => s.name === selected)) selected = snap.sites[0]?.name;
-  if (listSame && mode === "apps") {
+  // Another app taking the selection (a hidden one isn't in `sites`) needs the list's highlight moved.
+  if (listSame && selected === was && mode === "apps") {
     renderFilter();
     renderSite();
   } else renderMain();
@@ -552,6 +554,7 @@ export function row(s, { child = false, kids = 0, path = true, kind: showKind = 
     hideCard();
     cardMuted = s.name;
     if (s.name !== selected) select(s.name);
+    else focusRow(b);
     siteMenu(s);
   };
   b.onmouseenter = (e) => {

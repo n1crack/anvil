@@ -1,0 +1,74 @@
+// The app list's selection and refresh paths, with Show Hidden Applications on (showHidden is read once at load).
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { beforeAll, describe, expect, test } from "vite-plus/test";
+
+const w = window as any;
+const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+const $ = (sel: string) => document.querySelector(sel) as HTMLElement;
+const $$ = (sel: string) => [...document.querySelectorAll(sel)] as HTMLElement[];
+w.Option ??= function (text = "", value?: string) {
+  const o = document.createElement("option");
+  o.textContent = text;
+  if (value !== undefined) o.value = value;
+  return o;
+};
+const current = () => $$('#list .item[aria-current="true"]').map((r) => r.dataset.name);
+
+beforeAll(async () => {
+  localStorage.clear();
+  localStorage.setItem("selected", "vuefinder");
+  localStorage.setItem("mode", "apps");
+  localStorage.setItem("tab", "overview");
+  localStorage.setItem("showHidden", "1");
+  const html = readFileSync(resolve(import.meta.dirname, "../index.html"), "utf8");
+  document.documentElement.innerHTML = html.replace(/<!doctype html>/i, "").replace(/<script[\s\S]*?<\/script>|<link[^>]*>/g, "");
+  await import("./mock.js");
+  w.mockSetup = { resolver: true, ports: true, trusted: true, php: true, shims: true };
+  await import("../src/main");
+  await wait(150);
+});
+
+describe("the app list under refresh", () => {
+  test("a hidden app selected, then an equal refresh: list and pane agree", async () => {
+    $('#list [data-name="old-blog"]').click();
+    await wait(80);
+    expect(current()).toEqual(["old-blog"]);
+    await wait(550);
+    w.refresh();
+    await wait(80);
+    expect(current()).toEqual([$("#site .site-name").textContent]);
+  });
+
+  test("selecting moves the highlight with aria-current", async () => {
+    $('#list [data-name="shop"]').click();
+    await wait(80);
+    expect(current()).toEqual(["shop"]);
+    expect($("#list .sel-hl").dataset.row).toBe("shop");
+  });
+
+  test("right-click on the selected row draws nothing and keeps focus on it", async () => {
+    const head = $("#site .site-head");
+    const row = $('#list [data-name="shop"]');
+    $('#list [data-name="vuefinder"]').focus();
+    row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    await wait(30);
+    expect($("#site .site-head")).toBe(head);
+    expect($('#list [data-name="shop"]')).toBe(row);
+    expect(document.activeElement).toBe(row);
+  });
+
+  test("a set_secure answer older than a refresh: the row spinner still goes", async () => {
+    await wait(550);
+    w.mockDelay = { set_secure: 200 };
+    $('#list [data-name="shop"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    await wait(30);
+    (w.mockMenu as any[]).find((i) => i.text === "Use HTTPS").action();
+    await wait(10);
+    expect($('#list [data-name="shop"] .spin-dot')).toBeTruthy();
+    w.refresh(); // a `changed` arriving while set_secure is in flight
+    await wait(400);
+    w.mockDelay = {};
+    expect($('#list [data-name="shop"] .spin-dot')).toBeNull();
+  });
+});
