@@ -1,0 +1,389 @@
+//! Live check against real Laravel apps (needs the network and Anvil's PHP): the dump()
+//! copy must leave pages as they were and log the right sources.
+//! Run: cargo test --test dumps_live -- --ignored --nocapture
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+// Line numbers matter: the test expects dump sources at spike.php:5, :16 and :18.
+const SPIKE: &str = r#"<?php
+use Illuminate\Support\Facades\Route;
+enum Suit: string { case Hearts = 'H'; case Spades = 'S'; }
+Route::get('/d1', function () {
+    dump('hello', 42, 3.14, true, null);
+    dump(['a' => 1, 'b' => [1, 2, 3], 'nested' => ['deep' => ['deeper' => 'x']]]);
+    $o = new stdClass; $o->name = 'Anvil'; $o->self = $o;
+    dump($o);
+    dump(new App\Models\User(['name' => 'Ada', 'email' => 'ada@example.com']));
+    dump(collect([1, 2, 3]));
+    dump(fn ($x) => $x * 2);
+    dump(Suit::Hearts);
+    dump(str_repeat('long ', 400));
+    return 'after dumps';
+});
+Route::get('/dd', function () { dd(['x' => 1, 'y' => 'two']); });
+// (spike's /req route was here)
+Route::get('/col', function () { collect([1, 2])->dump(); return 'ok'; });
+Route::get('/blade', fn () => view('spike'));
+"#;
+const BLADE: &str =
+    "<html><head><title>s</title></head><body>\n@dump(['from' => 'blade'])\n</body></html>\n";
+const EXPECTED: [(&str, &str, u32); 4] = [
+    ("/d1", "spike.php", 5),
+    ("/dd", "spike.php", 16),
+    ("/col", "spike.php", 18),
+    ("/blade", "spike.blade.php", 0),
+];
+
+struct Kill(Option<Child>);
+impl Drop for Kill {
+    fn drop(&mut self) {
+        if let Some(mut c) = self.0.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+fn run(cmd: &mut Command, what: &str) {
+    let o = cmd.output().unwrap_or_else(|e| panic!("{what}: {e}"));
+    assert!(
+        o.status.success(),
+        "{what} failed:\n{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+fn get(port: u16, path: &str) -> (u16, String) {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    write!(s, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nSec-Fetch-Dest: document\r\nConnection: close\r\n\r\n").unwrap();
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).unwrap();
+    let raw = String::from_utf8_lossy(&raw).into_owned();
+    let status = raw[9..12].parse().unwrap();
+    let body = raw.split_once("\r\n\r\n").map(|x| x.1).unwrap_or("");
+    // Chunked bodies: only the chunk sizes differ between runs; compare after dropping them.
+    let body = if raw
+        .to_ascii_lowercase()
+        .contains("transfer-encoding: chunked")
+    {
+        unchunk(body)
+    } else {
+        body.to_string()
+    };
+    (status, body)
+}
+
+fn unchunk(mut b: &str) -> String {
+    let mut out = String::new();
+    while let Some((len, rest)) = b.split_once("\r\n") {
+        let n = usize::from_str_radix(len.trim(), 16).unwrap_or(0);
+        if n == 0 || rest.len() < n {
+            break;
+        }
+        out.push_str(&rest[..n]);
+        b = rest[n..].trim_start_matches("\r\n");
+    }
+    out
+}
+
+fn normalise(body: &str) -> String {
+    let mut s = body.to_string();
+    for (re, to) in [("sf-dump-", "sf-dump-X"), ("ref", "refX")] {
+        s = digits_after(&s, re, to);
+    }
+    digits_after(&s, "#", "#X")
+}
+
+/// Replaces `<prefix><digits>` with `to` (no regex dependency).
+fn digits_after(s: &str, prefix: &str, to: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find(prefix) {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + prefix.len()..];
+        let n = after.bytes().take_while(u8::is_ascii_digit).count();
+        if n > 0 {
+            out.push_str(to)
+        } else {
+            out.push_str(prefix)
+        }
+        rest = &after[n..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Distinct `name.php:123` labels outside <script>/<style>.
+fn labels(body: &str) -> Vec<String> {
+    let mut s = body.to_string();
+    for tag in ["script", "style"] {
+        while let Some(a) = s.find(&format!("<{tag}")) {
+            let Some(b) = s[a..].find(&format!("</{tag}>")) else {
+                break;
+            };
+            s.replace_range(a..a + b + tag.len() + 3, "");
+        }
+    }
+    let mut out = Vec::new();
+    for (i, _) in s.match_indices(".php:") {
+        let start = s[..i]
+            .rfind(|c: char| !(c.is_alphanumeric() || "_.-".contains(c)))
+            .map_or(0, |p| p + 1);
+        let end = i + 5 + s[i + 5..].bytes().take_while(u8::is_ascii_digit).count();
+        if end > i + 5 && start < i {
+            out.push(s[start..end].to_string());
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn serve(php: &Path, app: &Path, prepend: Option<&Path>, log: Option<&Path>) -> (Kill, u16) {
+    let port = free_port();
+    let mut c = Command::new(php);
+    if let Some(p) = prepend {
+        c.arg("-d")
+            .arg(format!("auto_prepend_file={}", p.display()));
+    }
+    c.args(["-S", &format!("127.0.0.1:{port}"), "-t", "public"])
+        .current_dir(app);
+    c.env("PHP_CLI_SERVER_WORKERS", "8");
+    if let Some(l) = log {
+        c.env("ANVIL_DUMPS", l);
+    }
+    let child = c
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let guard = Kill(Some(child));
+    let t = Instant::now();
+    while TcpStream::connect(("127.0.0.1", port)).is_err() {
+        assert!(
+            t.elapsed() < Duration::from_secs(10),
+            "php -S did not start"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    (guard, port)
+}
+
+fn newest_php() -> Option<PathBuf> {
+    let dir = PathBuf::from(std::env::var("HOME").ok()?).join(".anvil/php");
+    let mut v: Vec<_> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    v.sort_by_key(|p| {
+        p.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .split('.')
+            .filter_map(|x| x.parse::<u32>().ok())
+            .collect::<Vec<_>>()
+    });
+    v.into_iter()
+        .rev()
+        .map(|p| p.join("php"))
+        .find(|p| p.exists())
+}
+
+fn lines(log: &Path) -> Vec<String> {
+    std::fs::read_to_string(log)
+        .map(|s| s.lines().map(String::from).collect())
+        .unwrap_or_default()
+}
+
+#[test]
+#[ignore = "live: needs the network, Anvil's PHP and Composer"]
+fn dumps_live() {
+    let Some(php) = newest_php() else {
+        println!("skipped: no PHP under ~/.anvil/php");
+        return;
+    };
+    let composer = PathBuf::from(std::env::var("HOME").unwrap()).join(".anvil/bin/composer.phar");
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    // This binary has only this test, so setting the env is safe.
+    unsafe { std::env::set_var("ANVIL_HOME", &home) };
+    anvil::browser::write_files().unwrap();
+    let wrap = tmp.path().join("wrap.php");
+    let log = home.join("log/dumps/t.log");
+    std::fs::write(
+        &wrap,
+        format!("<?php $_SERVER['ANVIL_DUMPS'] = getenv('ANVIL_DUMPS'); require '{}/inject/prepend.php';", home.display()),
+    )
+    .unwrap();
+
+    for (ver, label) in [
+        ("^10", "laravel 10"),
+        ("^11", "laravel 11"),
+        ("^13", "laravel 13"),
+    ] {
+        let t0 = Instant::now();
+        let dir = tmp.path().join(label.replace(' ', "-"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = dir.join("app");
+        let create = |php: &Path| {
+            let mut c = Command::new(php);
+            c.arg(&composer)
+                .args([
+                    "create-project",
+                    &format!("laravel/laravel:{ver}"),
+                    "app",
+                    "--prefer-dist",
+                    "--no-scripts",
+                    "-q",
+                    "--no-interaction",
+                ])
+                .current_dir(&dir)
+                .env("COMPOSER_HOME", dir.join("ch"))
+                .env("COMPOSER_CACHE_DIR", dir.join("cc"))
+                // Old Laravel majors carry security advisories; this is a throwaway app.
+                .env("COMPOSER_NO_SECURITY_BLOCKING", "1");
+            c.output().unwrap()
+        };
+        let o = create(&php);
+        assert!(
+            o.status.success(),
+            "create-project {ver}:\n{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
+        let artisan = |args: &[&str]| {
+            run(
+                Command::new(&php)
+                    .arg("artisan")
+                    .args(args)
+                    .current_dir(&app),
+                "artisan",
+            )
+        };
+        let env = std::fs::read_to_string(app.join(".env.example")).unwrap_or_default();
+        let env: String = env
+            .lines()
+            .filter(|l| {
+                !l.starts_with("SESSION_DRIVER")
+                    && !l.starts_with("CACHE_STORE")
+                    && !l.starts_with("CACHE_DRIVER")
+            })
+            .map(|l| format!("{l}\n"))
+            .collect::<String>()
+            + "SESSION_DRIVER=file\nCACHE_STORE=file\nCACHE_DRIVER=file\n";
+        std::fs::write(app.join(".env"), env).unwrap();
+        artisan(&["key:generate"]);
+        std::fs::write(app.join("routes/spike.php"), SPIKE).unwrap();
+        let web = app.join("routes/web.php");
+        let w = std::fs::read_to_string(&web).unwrap() + "\nrequire __DIR__.'/spike.php';\n";
+        std::fs::write(web, w).unwrap();
+        std::fs::write(app.join("resources/views/spike.blade.php"), BLADE).unwrap();
+        let setup = t0.elapsed();
+
+        let without: Vec<_> = {
+            let (g, p) = serve(&php, &app, None, None);
+            let r: Vec<_> = EXPECTED.iter().map(|e| get(p, e.0)).collect();
+            drop(g);
+            r
+        };
+        let _ = std::fs::remove_file(&log);
+        let (g, p) = serve(&php, &app, Some(&wrap), Some(&log));
+        let with: Vec<_> = EXPECTED.iter().map(|e| get(p, e.0)).collect();
+        for (i, (path, _, _)) in EXPECTED.iter().enumerate() {
+            assert_eq!(without[i].0, with[i].0, "{label} {path}: status");
+            assert_eq!(
+                normalise(&without[i].1),
+                normalise(&with[i].1),
+                "{label} {path}: body differs"
+            );
+            assert_eq!(
+                labels(&without[i].1),
+                labels(&with[i].1),
+                "{label} {path}: labels differ"
+            );
+        }
+        // Sources in the log.
+        let rows: Vec<serde_json::Value> = lines(&log)
+            .iter()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let sources: std::collections::BTreeSet<(String, u64)> = rows
+            .iter()
+            .map(|r| {
+                (
+                    Path::new(r["file"].as_str().unwrap())
+                        .file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned(),
+                    r["line"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        for (path, file, line) in EXPECTED {
+            // Laravel 10's Collection::dump() calls VarDumper::dump() directly, not dump(), so
+            // Anvil's copy never sees it (reported as a product limitation, not hidden).
+            if ver == "^10" && path == "/col" {
+                assert!(
+                    !sources.contains(&(file.to_string(), line as u64)),
+                    "{label}: /col is now captured, drop this exception"
+                );
+                continue;
+            }
+            assert!(
+                sources.contains(&(file.to_string(), line as u64)),
+                "{label} {path}: no {file}:{line} in {sources:?}"
+            );
+        }
+
+        // k: lines one sequential /d1 adds.
+        let before = lines(&log).len();
+        get(p, "/d1");
+        let k = lines(&log).len() - before;
+        assert_eq!(k, 8, "{label}: lines per /d1 (one per dump() call)");
+        let row5 = rows
+            .iter()
+            .find(|r| r["line"] == 5 && r["url"] == "/d1")
+            .expect("line-5 row");
+        let t5 = row5["text"].as_str().unwrap();
+        assert!(
+            t5.contains("\"hello\"") && t5.contains("42"),
+            "{label}: line-5 text: {t5}"
+        );
+        let before = lines(&log).len();
+        let hs: Vec<_> = (0..20)
+            .map(|_| std::thread::spawn(move || get(p, "/d1").0))
+            .collect();
+        for h in hs {
+            assert_eq!(h.join().unwrap(), 200);
+        }
+        let all = lines(&log);
+        assert_eq!(all.len() - before, 20 * k, "{label}: parallel lines");
+        for l in &all {
+            serde_json::from_str::<serde_json::Value>(l)
+                .unwrap_or_else(|e| panic!("{label}: torn line {l:?}: {e}"));
+        }
+        drop(g);
+        println!(
+            "{label}: PASS statuses={:?} sources={sources:?} k={k} parallel={} setup={setup:.1?} total={:.1?}",
+            with.iter().map(|r| r.0).collect::<Vec<_>>(),
+            20 * k,
+            t0.elapsed()
+        );
+    }
+}
