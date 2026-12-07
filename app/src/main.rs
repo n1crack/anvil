@@ -564,6 +564,10 @@ fn snapshot(app: &App) -> Res<Snapshot> {
 /// `running` is asked on every poll. Meanwhile the server counts as stopped.
 fn start(app: &App, cfg: &Config) {
     let _one = anvil::lock(&app.restarting);
+    // The config as it is now: a restart that waited here (behind a PHP extension's build,
+    // say) holds an older one, and would serve it over a newer restart's.
+    let now = anvil::load();
+    let cfg = now.as_ref().unwrap_or(cfg);
     let old = anvil::lock(&app.server).take();
     drop(old); // stop the old one first so ports are free
     let started = Server::start(cfg);
@@ -3025,7 +3029,7 @@ fn worktree_remove(
     })
     .map_err(err)?;
     anvil::lock(&app.app_errors).retain(|k, _| k.split(['@', '#']).next() != Some(&site));
-    let (cfg, removed) = edit(|c| Ok(anvil::worktrees::remove(c, &wt, drop_db, force)))?;
+    let (cfg, removed) = anvil::worktrees::remove_saved(&wt, drop_db, force).map_err(err)?;
     sites_changed(&handle, &app, &cfg);
     removed.map_err(err)?;
     snapshot(&app)

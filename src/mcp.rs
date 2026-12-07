@@ -905,7 +905,7 @@ fn call(name: &str, args: &Value, client: &str) -> Result<Value> {
             }
             let db = worktree_db(&cfg, &s);
             // Never `drop_db`: its database stays, and Anvil lists it as left over.
-            crate::update(|c| worktrees::remove(c, &s, false, false))?;
+            worktrees::remove_saved(&s, false, false)?.1?;
             done(&main, format!("removed worktree {name}"), client);
             Ok(json!({"removed": name, "database_kept": db}))
         }

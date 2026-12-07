@@ -1800,7 +1800,8 @@ fn run() -> Result<()> {
                     }
                     // Saved after Ok and Err alike: a failed drop has removed the records of
                     // the databases that did go.
-                    let result = edit(&mut cfg, |c| Ok(worktrees::remove(c, s, drop_db, force)))?;
+                    let (_, result) = worktrees::remove_saved(s, drop_db, force)?;
+                    control::notify_changed();
                     result?;
                     println!("Removed {}", s.name);
                 }

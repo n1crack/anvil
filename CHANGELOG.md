@@ -27,6 +27,9 @@ contain breaking changes.
 - Plain buttons in Settings, sheets, Services and the Updates window show a hover.
 - In a narrow window the Containers list leaves the log more room, as Dev's does.
 - A starting app's badge in the sidebar no longer fades almost out of sight.
+- Removing a worktree whose database another client holds open no longer freezes every other change; the drop gives up after 30 seconds.
+- A restart that waited behind another no longer serves the older settings.
+- A Caddy download cut off mid-way no longer leaves a broken server that counts as installed.
 
 ## [0.4.4] - 2026-11-12
 

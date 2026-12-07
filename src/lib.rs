@@ -1811,12 +1811,15 @@ pub fn ensure_caddy() -> Result<()> {
         .find(|(p, _)| *p == plat)
         .map(|(_, s)| *s)
         .with_context(|| format!("No pinned checksum for {file}"))?;
-    fetch_tgz(
-        &format!("{base}{file}"),
-        &home().join("bin"),
-        false,
-        Some(sum),
-    )
+    // Unpacked aside and moved in whole: a cut-off unpack must not leave a `caddy` that
+    // counts as installed from then on.
+    let aside = home().join("bin").join(".caddy.unpack");
+    let _ = fs::remove_dir_all(&aside);
+    let got = fetch_tgz(&format!("{base}{file}"), &aside, false, Some(sum)).and_then(|()| {
+        fs::rename(aside.join(platform::exe("caddy")), caddy()).context("couldn't install Caddy")
+    });
+    let _ = fs::remove_dir_all(&aside);
+    got
 }
 
 /// Caddy keeps its CA and certs inside ANVIL_HOME, not in the user's global dirs.

@@ -2446,6 +2446,28 @@ pub fn remove(cfg: &mut Config, site: &Site, drop_db: bool, force: bool) -> anyh
     })
 }
 
+/// `remove`, its slow part (dropping databases, `git worktree remove`) outside the config
+/// lock: a DROP waiting on another client's open transaction, or a big folder going, would
+/// hold up every other config change of the app, CLI and MCP meanwhile. Only the worktree's
+/// own record is written back. The config as saved, and how the removal went: saved after a
+/// failure too, as a failed drop has forgotten the databases that did go.
+pub fn remove_saved(
+    site: &Site,
+    drop_db: bool,
+    force: bool,
+) -> anyhow::Result<(Config, anyhow::Result<()>)> {
+    let mut snap = crate::load()?;
+    let done = remove(&mut snap, site, drop_db, force);
+    let left = snap.worktrees.remove(&site.name);
+    crate::update(|c| {
+        match left {
+            Some(w) => c.worktrees.insert(site.name.clone(), w),
+            None => c.worktrees.remove(&site.name),
+        };
+        Ok(done)
+    })
+}
+
 fn remove_with(
     cfg: &mut Config,
     site: &Site,
@@ -3427,6 +3449,29 @@ pub(crate) mod tests {
         assert!(!site.path.exists());
         // The copy stays on record, as a leftover.
         assert_eq!(leftovers(&cfg, &[]).len(), 1);
+    }
+
+    #[test]
+    fn remove_saved_writes_back_only_the_worktrees_record() {
+        let _env = crate::lock(&crate::ENV_LOCK);
+        let home = tmp("remove-saved-home");
+        // SAFETY: every test that sets ANVIL_HOME holds ENV_LOCK.
+        unsafe { std::env::set_var("ANVIL_HOME", &home) };
+        let (mut cfg, site) = worktree_site("remove-saved", "");
+        recorded(&mut cfg, &site);
+        // No database to keep: its record goes with it.
+        cfg.worktrees.get_mut(&site.name).unwrap().copies.clear();
+        cfg.tld = "other".into();
+        crate::save(&cfg).unwrap();
+        let (saved, done) = remove_saved(&site, false, false).unwrap();
+        done.unwrap();
+        assert!(!site.path.exists());
+        assert!(!saved.worktrees.contains_key(&site.name));
+        // The rest is as it was.
+        let now = crate::load().unwrap();
+        assert!(!now.worktrees.contains_key(&site.name));
+        assert_eq!(now.tld, "other");
+        unsafe { std::env::remove_var("ANVIL_HOME") };
     }
 
     #[test]

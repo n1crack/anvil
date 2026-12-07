@@ -451,7 +451,8 @@ pub fn drop_database(cfg: &Config, id: &str, name: &str) -> Result<()> {
         bail!("{name} belongs to the server and can't be dropped");
     }
     let q = match kind_of(cfg, id)? {
-        "mysql" => format!("DROP DATABASE `{name}`"),
+        // MySQL waits a year for another client's open transaction on it by default.
+        "mysql" => format!("SET SESSION lock_wait_timeout = 30; DROP DATABASE `{name}`"),
         "postgres" => format!("DROP DATABASE \"{name}\" WITH (FORCE)"),
         _ => bail!("{id} has no databases"),
     };
