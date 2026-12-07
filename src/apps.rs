@@ -405,20 +405,31 @@ fn cargo_run(dir: &Path) -> String {
     let (Some(name), false) = (name, package.is_some_and(|p| p.contains_key("default-run"))) else {
         return "cargo run".into();
     };
-    let mut bins: Vec<String> = toml
+    let explicit = toml
         .get("bin")
         .and_then(|b| b.as_array())
-        .into_iter()
-        .flatten()
+        .cloned()
+        .unwrap_or_default();
+    let mut bins: Vec<String> = explicit
+        .iter()
         .filter_map(|b| b.get("name")?.as_str().map(String::from))
         .collect();
-    if dir.join("src/main.rs").is_file() {
+    // Cargo infers src/main.rs and src/bin/* unless autobins is off (or a 2015 manifest with
+    // [[bin]]), and src/main.rs not when a [[bin]] already points at it.
+    let infers = package
+        .is_some_and(|p| p.get("autobins").and_then(|a| a.as_bool()) != Some(false))
+        && (explicit.is_empty() || package.is_some_and(|p| p.contains_key("edition")));
+    let renamed = explicit
+        .iter()
+        .any(|b| b.get("path").and_then(|p| p.as_str()) == Some("src/main.rs"));
+    if infers && !renamed && dir.join("src/main.rs").is_file() {
         bins.push(name.into());
     }
     for e in fs::read_dir(dir.join("src/bin"))
         .into_iter()
         .flatten()
         .flatten()
+        .filter(|_| infers)
     {
         let p = e.path();
         let file = p.extension().is_some_and(|x| x == "rs");
@@ -1372,6 +1383,30 @@ mod tests {
         );
         assert_eq!(
             rust(&[("Cargo.toml", pkg), ("src/main.rs", "")]),
+            "cargo run"
+        );
+        // src/main.rs renamed by a [[bin]]: one binary, `server`.
+        let renamed = format!(
+            "{pkg}edition = \"2021\"\n[[bin]]\nname = \"server\"\npath = \"src/main.rs\"\n"
+        );
+        assert_eq!(
+            rust(&[
+                ("Cargo.toml", &renamed),
+                ("src/main.rs", ""),
+                ("src/bin/seed.rs", "")
+            ]),
+            "cargo run"
+        );
+        // autobins off: src/main.rs and src/bin/* aren't binaries.
+        let off = format!(
+            "{pkg}edition = \"2021\"\nautobins = false\n[[bin]]\nname = \"worker\"\npath = \"src/w.rs\"\n"
+        );
+        assert_eq!(
+            rust(&[
+                ("Cargo.toml", &off),
+                ("src/main.rs", ""),
+                ("src/bin/seed.rs", "")
+            ]),
             "cargo run"
         );
         // Several binaries, none named like the package: undecidable.
