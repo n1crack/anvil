@@ -163,6 +163,16 @@ fn labels(body: &str) -> Vec<String> {
             out.push(s[start..end].to_string());
         }
     }
+    // Laravel 10 labels a Blade dump with the view path and no line: `// resources/views/x.blade.php`.
+    for (i, _) in s.match_indices("// ") {
+        let rest = &s[i + 3..];
+        if let Some(end) = rest.find("</span>") {
+            let path = &rest[..end];
+            if path.ends_with(".php") && !path.contains(char::is_whitespace) {
+                out.push(path.to_string());
+            }
+        }
+    }
     out.sort();
     out.dedup();
     out
@@ -336,6 +346,12 @@ fn dumps_live() {
                 labels(&with[i].1),
                 "{label} {path}: labels differ"
             );
+            if *path == "/d1" || *path == "/blade" {
+                assert!(
+                    !labels(&without[i].1).is_empty(),
+                    "{label} {path}: no labels to compare"
+                );
+            }
         }
         // Sources in the log.
         let rows: Vec<serde_json::Value> = lines(&log)
