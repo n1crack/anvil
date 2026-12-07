@@ -118,6 +118,12 @@ pub fn write_files() -> Result<()> {
     let d = dir();
     std::fs::create_dir_all(&d)?;
     std::fs::create_dir_all(crate::home().join("log").join("browser"))?;
+    std::fs::create_dir_all(crate::home().join("log").join("dumps"))?;
+    let dump = crate::dumps::php_file();
+    std::fs::create_dir_all(dump.parent().unwrap_or(&d))?;
+    if std::fs::read_to_string(&dump).ok().as_deref() != Some(crate::dumps::PHP) {
+        std::fs::write(&dump, crate::dumps::PHP)?;
+    }
     let inject = INJECT.replace("__VERSION__", &version());
     for (name, body) in [
         ("a.js", A_JS),

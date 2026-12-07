@@ -1775,6 +1775,7 @@ mod tests {
             runtime_version: None,
             runtime_pinned: false,
             browser: false,
+            dumps: false,
             packages_pinned: None,
             shared_deps: None,
             worktree_of: None,

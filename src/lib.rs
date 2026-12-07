@@ -10,6 +10,7 @@ pub mod create;
 pub mod databases;
 pub mod dbviewer;
 pub mod dns;
+pub mod dumps;
 pub mod git;
 pub mod logs;
 pub mod mail;
@@ -214,6 +215,10 @@ pub struct SiteConfig {
     /// (`browser`). Off unless turned on; a worktree's unset follows its app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser: Option<bool>,
+    /// The Settings tab's "Dumps": dump() and dd() copied to Anvil (`dumps`). On unless turned
+    /// off; a worktree's unset follows its app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dumps: Option<bool>,
     /// The Packages tab's badges, by package name (or PHP, Node…); unset is the detected
     /// ones (`packages::Packages::defaults`), a worktree's unset its app's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -345,6 +350,8 @@ pub struct Site {
     pub runtime_pinned: bool,
     /// Its Settings tab's "Browser errors" switch (`browser`); a worktree's unset is its app's.
     pub browser: bool,
+    /// Its Settings tab's "Dumps" switch (`dumps`); a worktree's unset is its app's.
+    pub dumps: bool,
     /// Its Packages tab's badges (`SiteConfig::packages_pinned`); `None` is the defaults.
     pub packages_pinned: Option<Vec<String>>,
     /// A pnpm app's "Shared dependencies" in effect (`apps::shared_deps`); `None` for an
@@ -760,6 +767,7 @@ fn worktree_settings(cfg: &Config, main: &str, name: &str) -> SiteConfig {
         browser: o
             .and_then(|s| s.browser)
             .or_else(|| m.and_then(|s| s.browser)),
+        dumps: o.and_then(|s| s.dumps).or_else(|| m.and_then(|s| s.dumps)),
         packages_pinned: o
             .and_then(|s| s.packages_pinned.clone())
             .or_else(|| m.and_then(|s| s.packages_pinned.clone())),
@@ -849,6 +857,7 @@ fn site_at(
         autostart: own.is_some_and(|s| s.autostart),
         runtime_pinned,
         browser: own.and_then(|s| s.browser).unwrap_or(false),
+        dumps: own.and_then(|s| s.dumps).unwrap_or(true),
         packages_pinned: own.and_then(|s| s.packages_pinned.clone()),
         shared_deps,
         worktree_of: None,
@@ -3513,7 +3522,7 @@ impl Server {
         state_dirs()?;
         prune_run(&sites, &versions);
         // PHP and Caddy read them from the start; only while an app's bridge is on.
-        if browser::any(&sites) {
+        if browser::any(&sites) || dumps::any(&sites) {
             browser::write_files()?;
         }
 
@@ -4297,6 +4306,7 @@ mod tests {
             runtime_version: None,
             runtime_pinned: false,
             browser: false,
+            dumps: false,
             packages_pinned: None,
             shared_deps: None,
             worktree_of: None,
