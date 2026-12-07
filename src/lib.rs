@@ -411,10 +411,12 @@ pub fn load() -> Result<Config> {
 
 /// config.toml as it is.
 fn read_config() -> Result<Config> {
-    match fs::read_to_string(home().join("config.toml")) {
-        Ok(s) => toml::from_str(&s).context("config.toml is invalid"),
+    let file = home().join("config.toml");
+    match fs::read_to_string(&file) {
+        // Its whole path: someone who edited it by hand finds it again.
+        Ok(s) => toml::from_str(&s).with_context(|| format!("{} is invalid", file.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(first_config()),
-        Err(e) => Err(e).context("couldn't read config.toml"),
+        Err(e) => Err(e).with_context(|| format!("couldn't read {}", file.display())),
     }
 }
 
@@ -460,6 +462,9 @@ pub fn save(cfg: &Config) -> Result<()> {
         .tempfile_in(&home)?;
     use std::io::Write;
     tmp.write_all(toml::to_string_pretty(cfg)?.as_bytes())?;
+    // On disk before the rename: a power cut after it must not leave an empty
+    // config.toml, which reads as no settings at all.
+    tmp.as_file().sync_all()?;
     tmp.persist(home.join("config.toml"))
         .context("couldn't save config.toml")?;
     Ok(())
