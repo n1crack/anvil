@@ -36,6 +36,7 @@ contain breaking changes.
 - Settings › About shows a library's full name and licence when they are cut off.
 - `php`, `composer`, `laravel` and `anvil` start sooner in a terminal (about 16 ms for the PHP ones).
 - Settings' language pages show the installed versions at once and the others about a third sooner; `anvil runtime list` is faster too.
+- Settings › Node.js lists npm, pnpm, yarn and bun sooner, and one that doesn't answer no longer holds up the others.
 
 ## [0.4.4] - 2026-11-12
 
