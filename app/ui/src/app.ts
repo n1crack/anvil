@@ -66,10 +66,12 @@ let snapShown = 0; // …and this one's is in `snap`
 
 let acting = 0; // commands other than `state` waiting for their snapshot (`window.refresh`)
 let actingAt = 0; // when the latest of them started: one that never answers (a download) must not stop refreshes
-/** A snapshot from `cmd`, unless one asked for later already came: true when it is newest. */
-let snapSame = false; // the newest snapshot read is what `snap` already holds (see `call`'s skipSame)
+let refreshesSkipped = 0; // `window.refresh` signals held back while a command was on its way
+/** A snapshot from `cmd`, unless one asked for later already came: 0 when dropped, 1 when it is
+ * newest, 2 when it is newest and what `snap` already holds (with `skipSame`). */
 async function askSnap(cmd: string, args?: Record<string, unknown>, skipSame = false) {
   const n = ++snapAsked;
+  const skipped = refreshesSkipped;
   if (cmd !== "state") {
     acting++;
     actingAt = Date.now();
@@ -80,14 +82,18 @@ async function askSnap(cmd: string, args?: Record<string, unknown>, skipSame = f
   } finally {
     if (cmd !== "state") acting--;
   }
-  snapSame = false; // another call may have set it while this one waited
-  if (!next) return true;
-  if (n < snapShown) return false;
+  if (!next) return 1;
+  if (n < snapShown) {
+    // Dropped as older than an answer asked later. Its `changed` signal, if held back while it
+    // was on its way, read nothing: the state is read now.
+    if (cmd !== "state" && refreshesSkipped !== skipped) void call("state", undefined, { skipSame: true });
+    return 0;
+  }
   snapShown = n;
-  snapSame = skipSame && !!snap && JSON.stringify(next) === JSON.stringify(snap);
+  const same = skipSame && !!snap && JSON.stringify(next) === JSON.stringify(snap);
   snap = next;
   snapAt = Date.now();
-  return true;
+  return same ? 2 : 1;
 }
 
 // An app's last failed action, by app: said in its header, under its name.
@@ -103,13 +109,11 @@ export async function call(
   const site = typeof args?.site === "string" ? args.site : null;
   try {
     const newest = await askSnap(cmd, args, skipSame);
-    // Dropped as older than an answer asked later: its `changed` came while it was on its way
-    // and read nothing, so the state is read now.
-    if (!newest) return void (cmd !== "state" && call("state", undefined, { skipSame: true }));
+    if (!newest) return;
     settled?.();
     showError(null, cmd);
     if (site) actionErrors.delete(site);
-    render(snapSame && drawnIcons === iconCount());
+    render(newest === 2 && drawnIcons === iconCount());
   } catch (e) {
     actionFailed(site, cmd, e);
   }
@@ -154,8 +158,9 @@ window.refresh = () => {
   // answer is taken after it: while one is on its way a read would be a second snapshot. A change
   // from elsewhere landing between that snapshot and the answer's arrival waits for the next signal.
   // ponytail: a Settings change landing within 0.5 s of a click here waits for the next refresh.
-  const asked =
-    !(acting && Date.now() - actingAt < 2000) && Date.now() - snapAt > 500 ? call("state", undefined, { skipSame: true }) : null;
+  const waiting = acting && Date.now() - actingAt < 2000;
+  if (waiting) refreshesSkipped++;
+  const asked = !waiting && Date.now() - snapAt > 500 ? call("state", undefined, { skipSame: true }) : null;
   window.loadServices?.();
   loadSetup();
   return asked;
@@ -1203,7 +1208,7 @@ export function ask(o: Ask): Promise<{ value: string; checked: boolean[] } | nul
 
 /** `call` that throws instead of showing the banner: for a sheet that says it itself. */
 export async function callOrThrow(cmd: string, args?: Record<string, unknown>) {
-  if (!(await askSnap(cmd, args))) return void call("state", undefined, { skipSame: true });
+  if (!(await askSnap(cmd, args))) return;
   showError(null, cmd);
   render();
 }
@@ -2884,14 +2889,16 @@ async function loadResources(name, force = false) {
   if (force) resCache.delete(name);
   if (selected === name) renderResources(name);
   // The sizing and probing (du, lsof, docker) wait for the selection to settle.
-  await whenSettled("res", async () => {
+  const read = async () => {
     try {
       resCache.set(name, await invoke("resources", { site: name }));
     } catch (e) {
       resCache.set(name, { error: String(e) });
     }
     if (selected === name) renderResources(name);
-  });
+  };
+  // Another app's read (Delete Logs and Caches ends after a switch) must not take the shown app's place.
+  await (name === selected ? whenSettled("res", read) : read());
 }
 
 export function el(tag: string, cls?: string | null, text?: string | number | null): any {

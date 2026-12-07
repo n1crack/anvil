@@ -40,6 +40,16 @@ describe("the app list under refresh", () => {
     expect(current()).toEqual([$("#site .site-name").textContent]);
   });
 
+  test("selecting an app whose row is not there builds the list", async () => {
+    const app = await import("../src/app");
+    $('#list [data-name="notes"]').replaceWith(); // its row is gone, as before a refresh drew it
+    app.select("notes");
+    expect($('#list [data-name="notes"]')).not.toBeNull();
+    expect(current()).toEqual(["notes"]);
+    $('#list [data-name="shop"]').click();
+    await wait(80);
+  });
+
   test("selecting moves the highlight with aria-current", async () => {
     $('#list [data-name="shop"]').click();
     await wait(80);
@@ -145,6 +155,8 @@ describe("a command that is slow to answer", () => {
     expect((w.mockCalls as [string, any][]).filter(([c]) => c === "state")).toHaveLength(1);
     await wait(400);
     w.mockDelay = {};
+    // Past 2 s no refresh was skipped, so the slow answer asks for no extra read.
+    expect((w.mockCalls as [string, any][]).filter(([c]) => c === "state")).toHaveLength(1);
   });
 });
 
@@ -188,6 +200,28 @@ describe("loads wait for the selection to settle", () => {
     }
     $('#site .tabs [data-tab="overview"]').click();
     await wait(30);
+  });
+
+  test("a Resources load for another app does not take the shown app's place", async () => {
+    $('#list [data-name="shop"]').click();
+    await wait(300);
+    $('#site .tabs [data-tab="resources"]').click();
+    await wait(300);
+    const shopReload = ($(".res-reload") as any).onclick; // reads shop again, as Delete Logs and Caches ends
+    const names = $$("#list .item").map((r) => r.dataset.name);
+    const start = names[names.length - 5]; // near the end: apps the other tests did not open
+    $('#list [data-name="' + start + '"]').click();
+    await wait(300);
+    $('#list [data-name="' + start + '"]').focus();
+    w.mockCalls.length = 0;
+    for (let i = 0; i < 3; i++) down();
+    const last = $("#site .site-name").textContent;
+    shopReload();
+    await wait(300);
+    expect(asked("resources").map(([, a]) => a.site)).toContain(last);
+    $('#site .tabs [data-tab="overview"]').click();
+    $('#list [data-name="shop"]').click();
+    await wait(300);
   });
 
   test("a click on the app whose loads wait runs them once", async () => {
