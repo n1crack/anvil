@@ -2,7 +2,7 @@ import "./platform";
 import { restart, type Release } from "./update";
 
 /* The Software Update window: a check on opening (and when opened again), what's new,
- * and Restart to update. */
+ * and Restart to Update. */
 const { invoke } = window.__TAURI__.core;
 const $ = (sel: string): any => document.querySelector(sel);
 

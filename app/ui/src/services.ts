@@ -30,6 +30,7 @@ import { late } from "./late";
 import { picker } from "./picker";
 import { fileManager, keys } from "./platform";
 import { confirmPop } from "./processes";
+import { tabKeys } from "./knob";
 
 /* Services in the main window: list in the sidebar, details on the right, and
  * the Add Service sheet. Shares $, snap, invoke, el and friends with app.js. */
@@ -147,13 +148,15 @@ export function renderModes() {
   $("#svc-running").textContent = running ? running : "";
   $("#svc-running").title = running ? `${running} running` : "";
   const apps = mode === "apps";
-  $("#search").placeholder = apps ? "Search applications" : "Search services";
+  // "Search", as in the sheets: the longer name doesn't fit the narrowest sidebar.
+  $(".search .visually-hidden").textContent = apps ? "Search applications" : "Search services";
   $("#add").title = apps ? "Add applications" : keys("Add a service (⌘N)");
   $("#add").setAttribute("aria-label", $("#add").title);
   $("#list").setAttribute("aria-label", apps ? "Applications" : "Services");
 }
 
 for (const b of document.querySelectorAll<HTMLElement>(".modes [role=tab]")) b.onclick = () => setMode(b.dataset.mode);
+tabKeys(document.querySelector(".modes")!);
 
 function serviceMark(svc, cls = "mark") {
   // An external one by what it speaks: My, Pg, Rd or Ex.
@@ -313,11 +316,13 @@ export function serviceKeys(e) {
 export function chips(root, values, label, save) {
   root.replaceChildren();
   for (const v of values) {
-    const c = el("span", "chip", v.text ?? v);
+    const c = el("span", "chip");
+    // One that opens something is a button, so the keyboard reaches it too.
     if (v.onclick) {
-      c.classList.add("link");
-      c.onclick = v.onclick;
-    }
+      const go = el("button", "chip-go", v.text);
+      go.onclick = v.onclick;
+      c.append(go);
+    } else c.append(v.text ?? v);
     const x = el("button");
     x.append(icon("x"));
     x.setAttribute("aria-label", String(`Remove ${v.text ?? v}`));
@@ -612,7 +617,7 @@ function removeService(svc, at: HTMLElement) {
   confirmPop(
     at,
     `Remove ${svc.id}? It stops and leaves Anvil.${used} Keep its ${what} to find them again if you add ${svc.id} later.`,
-    "Remove, Keep Data",
+    "Remove and Keep Data",
     () => remove(false),
     [["Remove and Delete Data", () => remove(true)]],
     "left",

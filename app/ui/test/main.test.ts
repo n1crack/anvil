@@ -1294,6 +1294,18 @@ describe("audit fixes", () => {
     expect(copy.querySelector("svg")).not.toBeNull();
     $('.modes [data-mode="apps"]').click();
   });
+
+  test("Applications and Services are one Tab stop; the arrow keys switch, as the app's tabs do", async () => {
+    const [apps, svcs] = ["apps", "services"].map((m) => $(`.modes [data-mode="${m}"]`));
+    expect([apps.tabIndex, svcs.tabIndex]).toEqual([0, -1]);
+    $(".modes").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await wait(80);
+    expect(svcs.getAttribute("aria-selected")).toBe("true");
+    expect([apps.tabIndex, svcs.tabIndex, document.activeElement === svcs]).toEqual([-1, 0, true]);
+    $(".modes").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    await wait(80);
+    expect(apps.getAttribute("aria-selected")).toBe("true");
+  });
 });
 
 describe("service page", () => {
@@ -1486,6 +1498,8 @@ describe("service page", () => {
       const picks = $$("#site .svc-apps select option").map((o) => o.textContent);
       expect(picks).toContain("notes2.test");
       expect(picks).not.toContain("admin.shop.test");
+      // A linked app is a button: the keyboard reaches it.
+      expect($$("#site .svc-apps .chip-go").map((b) => b.textContent)).toContain("shop.test");
       const write = $(".svc-write button");
       expect(write.textContent).toBe("Write to shop’s .env…");
       write.click();
@@ -1520,8 +1534,8 @@ describe("service page", () => {
     $(".svc-remove").click();
     await wait();
     expect($(".pop-confirm p").textContent).toContain("shop uses it; its .env stays as it is.");
-    expect($$(".pop-confirm button").map((b) => b.textContent)).toEqual(["Cancel", "Remove and Delete Data", "Remove, Keep Data"]);
-    expect(document.activeElement?.textContent).toBe("Remove, Keep Data");
+    expect($$(".pop-confirm button").map((b) => b.textContent)).toEqual(["Cancel", "Remove and Delete Data", "Remove and Keep Data"]);
+    expect(document.activeElement?.textContent).toBe("Remove and Keep Data");
     $$(".pop-confirm button")
       .find((b) => b.textContent === "Remove and Delete Data")!
       .click();

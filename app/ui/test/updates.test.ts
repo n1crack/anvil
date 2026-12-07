@@ -34,7 +34,7 @@ test("up to date: the version, Close, no Restart", () => {
   expect(fits().at(-1)).toBe(false);
 });
 
-test("a newer release: what's new as headings and bullets, Later and Restart to update", async () => {
+test("a newer release: what's new as headings and bullets, Later and Restart to Update", async () => {
   w.mockUpdate = {
     version: "0.2.2",
     notes: "Faster starts.\n\nAdded\n\n• A window for `anvil` updates.\n• Tray item\n\n### Fixed\n\n- Notes read well.",

@@ -58,7 +58,7 @@ export function updateBar(popAt: (anchor: Element, pop: HTMLElement, focus?: HTM
       const what = el("p", "muted", "Anvil restarts; the apps running now start again.");
       what.setAttribute("role", "status"); // restart() says its progress and errors here
       const later = el("button", null, "Later") as HTMLButtonElement;
-      const go = el("button", "primary", update ? "Restart to update" : "Restart") as HTMLButtonElement;
+      const go = el("button", "primary", update ? "Restart to Update" : "Restart") as HTMLButtonElement;
       if (update) {
         const news = el("button", "link", "What's new") as HTMLButtonElement;
         news.onclick = () => {

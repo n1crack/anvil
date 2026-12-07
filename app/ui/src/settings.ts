@@ -6,6 +6,7 @@ import { NAMES, editor } from "./hooksform";
 import { inboxView, type Inbox } from "./inbox";
 import { icon } from "./icons";
 import { M } from "./menu";
+import { tabKeys } from "./knob";
 
 export const { invoke } = window.__TAURI__.core;
 
@@ -1610,6 +1611,7 @@ function showStorage(which) {
   for (const p of document.querySelectorAll<HTMLElement>("[data-storage-panel]")) p.hidden = p.dataset.storagePanel !== which;
 }
 for (const b of document.querySelectorAll<HTMLElement>("[data-storage]")) b.onclick = () => showStorage(b.dataset.storage);
+tabKeys(document.querySelector(".storage-tabs")!);
 showStorage(localStorage.getItem("storageTab") === "apps" ? "apps" : "anvil");
 
 for (const b of document.querySelectorAll<HTMLElement>("[data-page]")) {

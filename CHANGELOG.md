@@ -30,6 +30,9 @@ contain breaking changes.
 - Removing a worktree whose database another client holds open no longer freezes every other change; the drop gives up after 30 seconds.
 - A restart that waited behind another no longer serves the older settings.
 - A Caddy download cut off mid-way no longer leaves a broken server that counts as installed.
+- The sidebar's search field fits the narrowest window.
+- Applications/Services, the Processes window's tabs and Settings › Storage switch with the arrow keys, as an app's tabs do.
+- A service's linked application can be opened from the keyboard.
 
 ## [0.4.4] - 2026-11-12
 

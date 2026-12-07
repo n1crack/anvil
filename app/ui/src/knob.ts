@@ -28,3 +28,23 @@ export function knob(box: HTMLElement) {
   new ResizeObserver(place).observe(box);
   place();
 }
+
+/** The tab pattern, as the app's own tab bar has it: one Tab stop, the selected tab, and
+ * ← → pick the one beside it. For a `role="tablist"` whose tabs set `aria-selected`. */
+export function tabKeys(list: HTMLElement) {
+  const tabs = () => [...list.querySelectorAll<HTMLElement>("[role=tab]:not([hidden])")];
+  const on = (t: HTMLElement) => t.getAttribute("aria-selected") === "true";
+  const sync = () => {
+    for (const t of tabs()) t.tabIndex = on(t) ? 0 : -1;
+  };
+  new MutationObserver(sync).observe(list, { subtree: true, attributes: true, attributeFilter: ["aria-selected", "hidden"] });
+  sync();
+  list.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    const all = tabs();
+    const i = all.findIndex(on);
+    const next = all[(i + (e.key === "ArrowRight" ? 1 : all.length - 1)) % all.length];
+    next?.click();
+    next?.focus();
+  });
+}

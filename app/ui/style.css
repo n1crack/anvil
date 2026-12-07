@@ -2809,8 +2809,8 @@ kbd {
 
 .chips .chip button:hover { color: var(--text); }
 .chip button svg { width: 10px; height: 10px; }
-.chips .chip.link { cursor: pointer; color: var(--text); }
-.chips .chip.link:hover { text-decoration: underline; }
+.chips .chip .chip-go { padding: 0; color: var(--text); }
+.chips .chip .chip-go:hover { text-decoration: underline; }
 .row .chips input { width: 140px; }
 .chips select { max-width: 220px; }
 
