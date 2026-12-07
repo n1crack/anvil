@@ -353,6 +353,14 @@ fn new_crashes(
     new
 }
 
+/// Whether the crashed process (an app's key, or `app@process`) belongs to a Rust app.
+fn rust_app(cfg: &Config, key: &str) -> bool {
+    let site = key.split('@').next().unwrap_or(key);
+    anvil::sites(cfg)
+        .iter()
+        .any(|s| s.name == site && matches!(s.kind.as_str(), "rust" | "laravel-rust"))
+}
+
 /// "shop stopped" for an app, "shop: queue stopped" for one of its processes.
 fn crash_title(cfg: &Config, key: &str) -> String {
     let Some((site, id)) = key.split_once('@') else {
@@ -385,7 +393,7 @@ fn notify_crashes(handle: &AppHandle, new: &[(String, anvil::apps::Exit)]) {
         [(key, exit)] => notify(
             handle,
             &crash_title(&cfg, key),
-            &anvil::apps::last_line(key).unwrap_or_else(|| exit_detail(exit)),
+            &anvil::apps::last_line(key, rust_app(&cfg, key)).unwrap_or_else(|| exit_detail(exit)),
         ),
         _ => {
             let names: Vec<String> = new

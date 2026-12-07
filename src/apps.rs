@@ -670,11 +670,40 @@ fn log_in(home: &Path, name: &str) -> PathBuf {
 }
 
 /// The last line a process printed, plain and short: what a crash notification says.
-pub fn last_line(name: &str) -> Option<String> {
-    last_line_of(&log_file(name))
+/// A Rust app's failed build says its first compiler error instead (`rust`).
+pub fn last_line(name: &str, rust: bool) -> Option<String> {
+    last_line_of(&log_file(name), rust)
 }
 
-fn last_line_of(path: &Path) -> Option<String> {
+/// A failed cargo build ends on its summary ("could not compile"; a watcher's `[...]` notes
+/// may follow). The line of rustc's first error of that build, the latest one: after the
+/// previous summary or restart marker, from its first `Compiling`/`Checking`.
+fn rustc_error(lines: &[String]) -> Option<usize> {
+    let summary = lines
+        .iter()
+        .rposition(|l| l.contains("could not compile"))?;
+    if lines[summary + 1..]
+        .iter()
+        .any(|l| !l.is_empty() && !l.starts_with('['))
+    {
+        return None;
+    }
+    let restart = |l: &str| l.starts_with("[nodemon] restarting") || l.starts_with("[Running");
+    let from = lines[..summary]
+        .iter()
+        .rposition(|l| l.contains("could not compile") || restart(l))
+        .map_or(0, |i| i + 1);
+    let from = lines[from..summary]
+        .iter()
+        .position(|l| l.starts_with("Compiling ") || l.starts_with("Checking "))
+        .map_or(from, |i| from + i);
+    (from..summary).find(|&i| {
+        let l = &lines[i];
+        (l.starts_with("error[E") || l.starts_with("error:")) && !l.contains("aborting due to")
+    })
+}
+
+fn last_line_of(path: &Path, rust: bool) -> Option<String> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = fs::File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
@@ -686,12 +715,7 @@ fn last_line_of(path: &Path) -> Option<String> {
         .lines()
         .map(|l| crate::logs::strip_ansi(l).trim().to_string())
         .collect();
-    // A failed cargo build ends on its summary; the message is rustc's first error, with where.
-    let rustc = lines.iter().position(|l| {
-        (l.starts_with("error[E") || l.starts_with("error:"))
-            && !l.contains("could not compile")
-            && !l.contains("aborting due to")
-    });
+    let rustc = if rust { rustc_error(&lines) } else { None };
     let line = match rustc {
         Some(i) => match lines.get(i + 1).and_then(|l| l.strip_prefix("--> ")) {
             Some(at) => format!("{} ({at})", lines[i]),
@@ -1300,7 +1324,7 @@ mod tests {
         let cargo = "   Compiling x v0.1.0 (/p)\nerror[E0425]: cannot find value `y` in this scope\n --> src/main.rs:4:5\n  |\n4 |     y;\n  |     ^ not found in this scope\n\nFor more information about this error, try `rustc --explain E0425`.\nerror: could not compile `x` (bin \"x\") due to 1 previous error\n";
         fs::write(&f, cargo).unwrap();
         assert_eq!(
-            last_line_of(&f).as_deref(),
+            last_line_of(&f, true).as_deref(),
             Some("error[E0425]: cannot find value `y` in this scope (src/main.rs:4:5)")
         );
         // Only the summary (the error scrolled out of the tail): that is the line.
@@ -1310,14 +1334,47 @@ mod tests {
         )
         .unwrap();
         assert!(
-            last_line_of(&f)
+            last_line_of(&f, true)
                 .unwrap()
                 .starts_with("error: could not compile")
+        );
+        // A Node log with an `error:` line of its own keeps the last line.
+        fs::write(
+            &f,
+            "error: payment failed for order 12\nTypeError: x is undefined\n",
+        )
+        .unwrap();
+        assert_eq!(
+            last_line_of(&f, false).as_deref(),
+            Some("TypeError: x is undefined")
+        );
+        assert_eq!(
+            last_line_of(&f, true).as_deref(),
+            Some("TypeError: x is undefined")
+        );
+        // Two builds: the second one's error, not the first's.
+        let build = |e: &str, at: &str| {
+            format!(
+                "   Compiling x v0.1.0 (/p)\n{e}\n --> {at}\n  |\nerror: could not compile `x` (bin \"x\") due to 1 previous error\n"
+            )
+        };
+        fs::write(
+            &f,
+            format!(
+                "{}[nodemon] restarting due to changes...\n{}[nodemon] app crashed - waiting for file changes\n",
+                build("error[E0425]: cannot find value `y` in this scope", "src/main.rs:4:5"),
+                build("error[E0308]: mismatched types", "src/db.rs:9:1"),
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            last_line_of(&f, true).as_deref(),
+            Some("error[E0308]: mismatched types (src/db.rs:9:1)")
         );
         // Go and the rest: the last line.
         fs::write(&f, "# x\n./main.go:4:2: undefined: y\n").unwrap();
         assert_eq!(
-            last_line_of(&f).as_deref(),
+            last_line_of(&f, false).as_deref(),
             Some("./main.go:4:2: undefined: y")
         );
     }
@@ -1431,14 +1488,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            last_line_of(&f).as_deref(),
+            last_line_of(&f, false).as_deref(),
             Some("Error: connect ECONNREFUSED 127.0.0.1:5432")
         );
         fs::write(&f, "x".repeat(300)).unwrap();
-        assert_eq!(last_line_of(&f).unwrap().chars().count(), 161);
+        assert_eq!(last_line_of(&f, false).unwrap().chars().count(), 161);
         fs::write(&f, "").unwrap();
-        assert_eq!(last_line_of(&f), None);
-        assert_eq!(last_line_of(&dir.join("none.log")), None);
+        assert_eq!(last_line_of(&f, false), None);
+        assert_eq!(last_line_of(&dir.join("none.log"), false), None);
         fs::remove_dir_all(dir).unwrap();
     }
 
