@@ -34,7 +34,7 @@ contain breaking changes.
 - Applications/Services, the Processes window's tabs and Settings › Storage switch with the arrow keys, as an app's tabs do.
 - A service's linked application can be opened from the keyboard.
 - Settings › About shows a library's full name and licence when they are cut off.
-- `php`, `composer` and `laravel` in a terminal start about 15 ms sooner: Anvil no longer runs PHP an extra time to look it over.
+- `php`, `composer`, `laravel` and `anvil` start sooner in a terminal (about 16 ms for the PHP ones).
 
 ## [0.4.4] - 2026-11-12
 

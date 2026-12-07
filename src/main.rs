@@ -926,7 +926,7 @@ fn start(cfg: &Config) -> Result<()> {
     // Set first: a signal during startup waits here instead of killing Anvil and
     // leaving its children behind.
     let (tx, rx) = std::sync::mpsc::channel();
-    ctrlc::set_handler(move || {
+    anvil::platform::on_stop(move || {
         let _ = tx.send(());
     })?;
     services::migrate_files(cfg);
@@ -1552,7 +1552,7 @@ fn share(cfg: &Config, site: &str) -> Result<()> {
     let s = find_site(cfg, site)?;
     let (tx, rx) = std::sync::mpsc::channel();
     let stop = tx.clone();
-    ctrlc::set_handler(move || {
+    anvil::platform::on_stop(move || {
         let _ = stop.send(());
     })?;
     eprintln!("{}", style::note("Opening a tunnel…"));

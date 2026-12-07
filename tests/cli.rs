@@ -710,7 +710,9 @@ fn start_stops_children_and_cleans_up_orphans() {
     );
     let (redis2, caddy2) = (env.pid_of(REDIS), env.pid_of("bin/caddy"));
     assert!(redis2 != redis && caddy2 != caddy);
-    env.signal(i, "-INT");
+    // SIGTERM (a logout, `kill`) stops everything as Ctrl-C does.
+    env.signal(i, "-TERM");
+    assert!(env.children[i].wait().unwrap().success(), "{}", env.log());
     assert!(
         wait_for(Duration::from_secs(5), || !alive(&redis2)
             && !alive(&caddy2)),

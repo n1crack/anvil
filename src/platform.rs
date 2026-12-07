@@ -1034,6 +1034,58 @@ pub fn exe(name: &str) -> String {
 /// The separator of PATH-like lists.
 pub const PATH_SEP: char = if cfg!(windows) { ';' } else { ':' };
 
+/// Ctrl-C, SIGTERM and SIGHUP (Windows: Ctrl-C and closing the console) call `f` on a
+/// thread of its own, each time one comes; once per process. On Unix the handler writes
+/// a byte to a pipe, all a signal handler may safely do: `ctrlc` there brings Foundation
+/// into every `anvil` run, each shim's too (1.3 ms a launch).
+#[cfg(unix)]
+pub fn on_stop(mut f: impl FnMut() + Send + 'static) -> anyhow::Result<()> {
+    use io::Read;
+    use nix::sys::signal::{SaFlags, SigAction, SigHandler, SigSet, Signal, sigaction};
+    use std::os::fd::IntoRawFd;
+    use std::sync::atomic::{AtomicI32, Ordering};
+    static WAKE: AtomicI32 = AtomicI32::new(-1);
+    extern "C" fn wake(_: nix::libc::c_int) {
+        // SAFETY: write(2) is async-signal-safe; with the pipe full the byte isn't needed.
+        unsafe { nix::libc::write(WAKE.load(Ordering::Relaxed), [0u8].as_ptr().cast(), 1) };
+    }
+    // Close-on-exec: what Anvil starts doesn't hold it open.
+    let (mut read, write) = io::pipe()?;
+    let write = write.into_raw_fd();
+    if WAKE
+        .compare_exchange(-1, write, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        let _ = nix::unistd::close(write);
+        anyhow::bail!("a stop handler is set already");
+    }
+    let action = SigAction::new(
+        SigHandler::Handler(wake),
+        SaFlags::SA_RESTART,
+        SigSet::empty(),
+    );
+    for s in [Signal::SIGINT, Signal::SIGTERM, Signal::SIGHUP] {
+        // SAFETY: `wake` only writes to the pipe.
+        unsafe { sigaction(s, &action) }?;
+    }
+    std::thread::spawn(move || {
+        let mut byte = [0u8];
+        loop {
+            match read.read(&mut byte) {
+                Ok(1) => f(),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                _ => return,
+            }
+        }
+    });
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn on_stop(f: impl FnMut() + Send + 'static) -> anyhow::Result<()> {
+    Ok(ctrlc::set_handler(f)?)
+}
+
 /// Replace this process with `cmd` (Unix `exec`). Windows can't, so it runs `cmd` with
 /// this console and exits with its code.
 pub fn exec(cmd: &mut Command) -> io::Error {
