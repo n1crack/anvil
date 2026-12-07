@@ -1411,6 +1411,7 @@ export function showTab(root, name, fallback = false) {
   window.requestsTab?.(root, name === "requests");
   window.requestsPreview?.(root, name === "overview");
   window.mailTab?.(root, name === "mail");
+  window.debugTab?.(root, name === "debug");
   if (name === "dev") late.devTab?.();
   if (name === "containers") late.containersTab?.();
   late.syncUptime?.();
@@ -1717,6 +1718,10 @@ function hideEmptyTabs(s, root) {
   const key = `${s.name}:${snap.app_states[s.name] ?? ""}`;
   const logs = $('.tabs [data-tab="logs"]', root);
   const pkgs = $('.tabs [data-tab="packages"]', root);
+  // Debug: dumps (PHP apps) or the browser bridge; hidden if the first answer says neither is on.
+  const dbg = $('.tabs [data-tab="debug"]', root);
+  const dbgWant = !!(s.browser || (PHP_KINDS.has(s.kind) && s.php && s.dumps));
+  dbg.hidden = !dbgWant || dbgOff.has(s.name);
   if (key === tabsAsked) {
     // A redraw: keep what was found.
     logs.hidden = s.kind !== "compose" && tabsHad.logs === false;
@@ -1732,6 +1737,13 @@ function hideEmptyTabs(s, root) {
         if (selected === s.name) $('#site .tabs [data-tab="logs"]').hidden = !tabsHad.logs;
       })
       .catch(() => {});
+  if (dbgWant && !s.browser)
+    invoke("dumps", { site: s.name, from: 0 })
+      .then((d: any) => {
+        dbgOff[d.on ? "delete" : "add"](s.name);
+        if (selected === s.name) $('#site .tabs [data-tab="debug"]').hidden = !d.on;
+      })
+      .catch(() => {});
   invoke("packages", { site: s.name })
     .then((p: any) => {
       tabsHad.pkgs = p.ecosystems.length > 0;
@@ -1740,6 +1752,7 @@ function hideEmptyTabs(s, root) {
     .catch(() => {});
 }
 let tabsHad: { logs?: boolean; pkgs?: boolean } = {};
+const dbgOff = new Set<string>(); // apps whose dumps are off and whose bridge is too
 
 /** Overview › Aliases: a group of its own under the app's lines, one row per address with
  * Open, and the app's with Remove (after a confirm) and Add Alias. A worktree's are derived

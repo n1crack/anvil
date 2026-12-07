@@ -1,7 +1,7 @@
 // The main window driven through its DOM, with a mocked backend (test/mock.js).
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { beforeAll, describe, expect, test } from "vite-plus/test";
+import { afterEach, beforeAll, describe, expect, test, vi } from "vite-plus/test";
 
 const w = window as any;
 const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
@@ -3260,7 +3260,8 @@ describe("mail catcher", () => {
     await wait(80);
     await select("shop");
     const tabs = $$(".tabs [role=tab]").map((t) => t.dataset.tab);
-    expect(tabs.indexOf("mail")).toBe(tabs.indexOf("requests") + 1);
+    expect(tabs.indexOf("debug")).toBe(tabs.indexOf("requests") + 1);
+    expect(tabs.indexOf("mail")).toBe(tabs.indexOf("debug") + 1);
     expect($('.tabs [data-tab="mail"]').hidden).toBe(false);
     const row = $('[data-panel="overview"] .mail-row');
     expect(row.hidden).toBe(false);
@@ -4702,5 +4703,122 @@ describe("motion", () => {
     // `*` alone doesn't reach pseudo-elements (.modes::before, .run-badge::after).
     expect(block).toMatch(/\*::before,\s*\*::after/);
     expect(block).toContain(".spin-dot");
+  });
+});
+
+describe("debug", () => {
+  const shop = () => w.mockSnap.sites.find((s: any) => s.name === "shop");
+  const state = async () => (await import("../src/app")).call("state");
+  const rows = () => $$('[data-panel="debug"] li.log');
+  async function open(browser = true) {
+    localStorage.setItem("debug-cleared:shop", "0");
+    shop().browser = browser;
+    await state();
+    await select("notes");
+    await select("shop");
+    $('.tabs [data-tab="debug"]').click();
+    await wait(80);
+  }
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    shop().browser = false;
+  });
+
+  test("the bar and the rows: newest first, dumps marked", async () => {
+    await open();
+    expect($$('[data-panel="debug"] .seg button').map((b) => b.textContent)).toEqual(["All 4", "Dumps 2", "Browser 2"]);
+    expect(rows()).toHaveLength(4);
+    expect($$('[data-panel="debug"] button.log-head')).toHaveLength(4);
+    expect(rows().filter((r) => r.classList.contains("lv-dump"))).toHaveLength(2);
+    // By time: the TypeError group (…005), the dd() (…003), the deprecation (…002), the dump (…000).
+    expect(rows().map((r) => r.querySelector(".log-msg")!.textContent!.slice(0, 5))).toEqual(["TypeE", '"cart', "Depre", "array"]);
+  });
+
+  test("a filter leaves its kind", async () => {
+    await open();
+    $$('[data-panel="debug"] .seg button')[1].click();
+    expect(rows()).toHaveLength(2);
+  });
+
+  test("an open dump shows its text and copies for AI", async () => {
+    await open();
+    const row = rows().find((r) => r.textContent!.includes("array:2"))!;
+    (row.querySelector(".log-head") as HTMLElement).click();
+    expect(row.querySelector("pre.dbg-dump")).toBeTruthy();
+    const write = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
+    const btn = $$("button").find((b) => b.textContent === "Copy for AI")!;
+    btn.click();
+    await wait();
+    const text = (write.mock.calls[0] as any)[0] as string;
+    expect(text.startsWith("dump() at app/Http/Controllers/CheckoutController.php:42\nPOST /checkout ·")).toBe(true);
+    expect(text).toContain('```\narray:2 [\n  "total" => 4200');
+  });
+
+  test("Clear hides every row and remembers when", async () => {
+    await open();
+    $$('[data-panel="debug"] .logs-bar button')
+      .find((b) => b.textContent === "Clear")!
+      .click();
+    expect(rows()).toHaveLength(0);
+    expect($('[data-panel="debug"] .dbg-empty h3').textContent).toBe("Nothing caught yet");
+    expect(Number(localStorage.getItem("debug-cleared:shop"))).toBeGreaterThanOrEqual(1796640005);
+  });
+
+  test("a third level is folded; its children come with the click", async () => {
+    const { dumpLines } = await import("../src/debug");
+    const pre = document.createElement("pre");
+    pre.append(...dumpLines('a [\n  b [\n    c [\n      "x" => 1\n    ]\n  ]\n]'));
+    const folds = [...pre.querySelectorAll("button.dbg-fold")] as HTMLElement[];
+    expect(folds.map((f) => f.getAttribute("aria-expanded"))).toEqual(["true", "true", "false"]);
+    expect(pre.textContent).not.toContain('"x"');
+    folds[2].click();
+    expect(folds[2].getAttribute("aria-expanded")).toBe("true");
+    expect(pre.textContent).toContain('"x" => 1');
+  });
+
+  test("a 64 KB dump renders at most 200 lines, folded", async () => {
+    const { dumpLines } = await import("../src/debug");
+    const body = Array.from({ length: 1500 }, (_, i) => `  "key${i}" => "value value value ${i}"`).join("\n");
+    const flat = Array.from({ length: 3000 }, (_, i) => `line ${i} ........................`).join("\n");
+    for (const text of [`array:1500 [\n${body}\n]`, flat, `x [\n  y [\n${body}\n  ]\n]`]) {
+      expect(text.length).toBeGreaterThan(30000);
+      const pre = document.createElement("pre");
+      const t0 = performance.now();
+      pre.append(...dumpLines(text));
+      console.log(`dumpLines ${text.length} chars: ${(performance.now() - t0).toFixed(1)} ms`);
+      expect(pre.querySelectorAll(".dbg-line").length).toBeLessThanOrEqual(200);
+      expect(pre.textContent).not.toContain("key1400");
+      expect(pre.textContent).not.toContain("line 2999");
+    }
+  });
+
+  test("it polls from the end it knows, every second, only while it can be seen", async () => {
+    await open();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    $('.tabs [data-tab="overview"]').click();
+    $('.tabs [data-tab="debug"]').click();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls("dumps").at(-1)![1]).toEqual({ site: "shop", from: 512 });
+    const n = calls("dumps").length;
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(calls("dumps")).toHaveLength(n);
+    $('.tabs [data-tab="overview"]').click();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(calls("dumps")).toHaveLength(n);
+  });
+
+  test("without the bridge: no Browser segment, and a link to turn it on", async () => {
+    await open(false);
+    expect($$('[data-panel="debug"] .seg button').map((b) => b.textContent)).toEqual(["All 2", "Dumps 2"]);
+    $$('[data-panel="debug"] .logs-bar button')
+      .find((b) => b.textContent === "Clear")!
+      .click();
+    const link = $$('[data-panel="debug"] .dbg-empty button').find((b) => b.textContent === "Turn On Browser Errors")!;
+    link.click();
+    expect($('.tabs [data-tab="settings"]').getAttribute("aria-selected")).toBe("true");
   });
 });
