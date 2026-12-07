@@ -465,6 +465,9 @@ switch ($argv[4]) {
     case 'dd-one': dd('x');
     case 'dd-label': dd(foo: 42);
     case 'dd-none': dd();
+    case 'roll': // over 1 MiB in one request
+        VarDumper::setHandler(fn () => null);
+        for ($i = 0; $i < 300; $i++) dump(str_repeat('x', 5000));
 }
 "#;
 
@@ -475,6 +478,7 @@ switch ($argv[4]) {
 #[test]
 #[ignore = "live: needs the network, Anvil's PHP and Composer"]
 fn var_dumper_differential() {
+    use std::os::unix::fs::PermissionsExt;
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(php) = newest_php() else {
         println!("skipped: no PHP under ~/.anvil/php");
@@ -565,6 +569,27 @@ fn var_dumper_differential() {
             table.push(format!("| {version} | {handler} | {} |", row.join(" | ")));
         }
         assert!(!lines(&log).is_empty(), "{version}: nothing copied");
+        // A loop of dumps in one request rolls the log, and both files are the owner's alone.
+        let _ = std::fs::remove_file(&log);
+        let o = cmd(&dir)
+            .arg("calls.php")
+            .arg(&log)
+            .arg(&anvil)
+            .args(["quiet", "roll"])
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{version} roll: {o:?}");
+        let mode = |p: &Path| {
+            std::fs::metadata(p)
+                .map(|m| m.permissions().mode() & 0o777)
+                .ok()
+        };
+        let modes = (mode(&log), mode(&dir.join("dumps.log.1")));
+        if modes != (Some(0o600), Some(0o600)) {
+            failed.push(format!(
+                "{version} roll: modes of the log and .1: {modes:?}"
+            ));
+        }
     }
     println!("{}", table.join("\n"));
     assert!(failed.is_empty(), "{}", failed.join("\n"));

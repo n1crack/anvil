@@ -29,10 +29,11 @@ function anvil_dump_copy(array $vars, array $trace, string $kind): void {
             'method' => $_SERVER['REQUEST_METHOD'] ?? null, 'url' => $_SERVER['REQUEST_URI'] ?? null,
             'text' => strlen($t) > 65536 ? substr($t, 0, 65536) . "\n…" : $t], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
         if ($row === false) return;
+        clearstatcache(true, $f); // a loop of dumps in one request sees the log grow
+        // ponytail: two requests rolling at once can both rename, the second's .1 replacing the first's; a lock file if that matters
         if (@filesize($f) > 1048576) @rename($f, "$f.1");
-        $new = !file_exists($f);
+        if (!file_exists($f) && @touch($f)) @chmod($f, 0600); // the owner's alone before its first line
         @file_put_contents($f, $row . "\n", FILE_APPEND | LOCK_EX);
-        if ($new) @chmod($f, 0600);
     } catch (\Throwable) {
     }
 }
