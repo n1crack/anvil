@@ -24,7 +24,7 @@ contain breaking changes.
 - Open windows ask Docker and scan apps less often while nothing runs.
 - A process's state reads the same everywhere ("1 running · 1 crashed", "exited 1").
 - Containers' All row turns red when a container crashed, as Dev's does.
-- Plain buttons in Settings, sheets, Services and the Updates window show a hover.
+- Plain buttons in Settings, sheets, Services and the Updates window, and the Serving button, show a hover.
 - In a narrow window the Containers list leaves the log more room, as Dev's does.
 - A starting app's badge in the sidebar no longer fades almost out of sight.
 - Removing a worktree whose database another client holds open no longer freezes every other change; the drop gives up after 30 seconds.
@@ -33,6 +33,7 @@ contain breaking changes.
 - The sidebar's search field fits the narrowest window.
 - Applications/Services, the Processes window's tabs and Settings › Storage switch with the arrow keys, as an app's tabs do.
 - A service's linked application can be opened from the keyboard.
+- Settings › About shows a library's full name and licence when they are cut off.
 - `php`, `composer` and `laravel` in a terminal start about 15 ms sooner: Anvil no longer runs PHP an extra time to look it over.
 
 ## [0.4.4] - 2026-11-12

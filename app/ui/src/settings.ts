@@ -1567,9 +1567,10 @@ function loadCredits() {
           node(
             "div",
             "credit-lib",
-            node("span", "", c.name),
+            // Cut off in a narrow window, and shown nowhere else.
+            Object.assign(node("span", "", c.name), { title: c.name }),
             node("span", "muted", c.version),
-            node("span", "muted", c.license),
+            Object.assign(node("span", "muted", c.license), { title: c.license }),
             node("span", "muted", kind),
           ),
         );
