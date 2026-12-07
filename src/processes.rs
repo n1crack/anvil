@@ -697,7 +697,10 @@ fn all_rows(cfg: &crate::Config, site: &Site) -> Vec<(Process, ServerRow)> {
     let mut prefixes: Vec<String> = vec![];
     let set = |id: &str| cfg.sites.get(settings_of(site))?.processes.get(id);
     let mut procs = package_scripts(&site.path).0;
-    procs.retain(|p| p.name != "dev");
+    // Only a Node app's own command is `npm run dev`; elsewhere `dev` is the frontend's.
+    if apps::runtime(&site.kind) == Some("node") {
+        procs.retain(|p| p.name != "dev");
+    }
     procs
         .into_iter()
         .map(|mut p| {
@@ -1869,6 +1872,20 @@ echo '{DEV_JSON}'
         s.name = name.into();
         s.host = format!("{name}.test");
         s
+    }
+
+    #[test]
+    fn a_go_apps_dev_script_is_a_row_but_a_node_apps_is_not() {
+        let scripts = r#"{"dev":"vite","build":"vite build"}"#;
+        let mut go = vite_site("devgo", "devgo", scripts);
+        go.kind = "go".into();
+        let cfg = crate::Config::default();
+        let names = |s: &Site| -> Vec<String> {
+            all_rows(&cfg, s).into_iter().map(|(p, _)| p.name).collect()
+        };
+        assert_eq!(names(&go), ["dev"]);
+        let node = vite_site("devnode", "devnode", scripts);
+        assert!(names(&node).is_empty());
     }
 
     #[test]
