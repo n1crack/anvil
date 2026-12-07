@@ -1,5 +1,23 @@
 import type { CommandChip, ProcessRow } from "./types";
-import { $, M, PHP_KINDS, PROCESS_KINDS, ask, call, el, invoke, popAt, seg, selected, showError, showTab, snap, tab } from "./app";
+import {
+  $,
+  M,
+  PHP_KINDS,
+  PROCESS_KINDS,
+  actionDone,
+  actionFailed,
+  ask,
+  call,
+  el,
+  invoke,
+  popAt,
+  seg,
+  selected,
+  showError,
+  showTab,
+  snap,
+  tab,
+} from "./app";
 import { type Item as Proc, apply, items, labelSpan, plan } from "./confplan";
 import { type Tail, readTail, tail } from "./console";
 import { late } from "./late";
@@ -170,8 +188,8 @@ async function runScript(name: string, c: CommandChip) {
 
 const dismiss = (name: string, c: CommandChip) =>
   invoke("once_stop", { site: name, id: c.id }).then(
-    () => loadProcs(name),
-    (e) => showError(String(e)),
+    () => (actionDone(name), loadProcs(name)),
+    (e) => actionFailed(name, "once_stop", e),
   );
 
 async function clearOutput(name: string, x: Item) {

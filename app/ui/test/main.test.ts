@@ -4437,8 +4437,19 @@ describe("errors where they happen", () => {
     await wait(120);
     expect($("#site .run-error").hidden).toBe(true);
 
-    // An error with no place: the banner, dismissible.
+    // Opening the app in Finder, a terminal or the editor: its header as well.
     const app = await import("../src/app");
+    w.mockFail = { open: "No application knows how to open ~/Sites/shop" };
+    await app.open("terminal");
+    await wait(40);
+    expect($("#site .run-error").textContent).toBe("No application knows how to open ~/Sites/shop");
+    expect($("#error").hidden).toBe(true);
+    w.mockFail = null;
+    await app.open("terminal");
+    await wait(40);
+    expect($("#site .run-error").hidden).toBe(true);
+
+    // An error with no place: the banner, dismissible.
     app.showError("Something else");
     expect($("#error").hidden).toBe(false);
     $("#error-close").click();
@@ -4475,6 +4486,17 @@ describe("welcome", () => {
       await wait(150);
       expect($(".welcome-steps .step-error")).toBeNull();
       expect($$(".welcome-steps li.done strong").map((s) => s.textContent)).toEqual(["Set up Anvil", "Install PHP"]);
+      // Add Folder: its error under it too.
+      const pick = w.__TAURI__.dialog.open;
+      w.__TAURI__.dialog.open = async () => "/Users/x/Sites";
+      w.mockFail = { park_folder: "/Users/x/Sites is already one of the application folders" };
+      ($$(".welcome-steps button").find((b) => b.textContent === "Add Folder…") as HTMLElement).click();
+      await wait(80);
+      w.__TAURI__.dialog.open = pick;
+      const folderErr = $(".welcome-steps .step-error");
+      expect(folderErr.textContent).toBe("/Users/x/Sites is already one of the application folders");
+      expect(folderErr.previousElementSibling!.querySelector("strong")!.textContent).toBe("Add your projects folder");
+      expect($("#error").hidden).toBe(true);
     } finally {
       w.mockFail = null;
       w.mockSetup = setupWas;

@@ -92,8 +92,8 @@ export async function call(cmd: string, args?: Record<string, unknown>) {
 }
 
 /** An action about `site` went through: its header's error from an earlier one goes. */
-export function actionDone(site: string) {
-  if (actionErrors.delete(site) && site === selected) render();
+export function actionDone(site: string | null) {
+  if (site && actionErrors.delete(site) && site === selected) render();
 }
 
 /** A failed action: about the shown app, in its header; else in the banner. */
@@ -154,11 +154,12 @@ type SetupStep = [string, string, string, string]; // [step, button, while runni
 let setup: { st: any; steps: SetupStep[]; busy?: string } | null = null;
 
 /** Run one setup step; the titlebar and the welcome say it's running until it ends. */
-/** The last setup step that failed, and why: the welcome says it under that step. */
+/** The last welcome step that failed (a setup step, or "folder"), and why: the welcome
+ * says it under that step. */
 let setupFailed: { step: string; msg: string } | null = null;
 
 async function runSetup(step: string, version?: string) {
-  setupFailed = null;
+  setupFailed = null; // one error at a time, the newest
   loadSetup(step);
   try {
     const after = await invoke("setup_fix", { step, version });
@@ -708,6 +709,7 @@ export function welcome(root) {
   const add = el("button", "primary", "Add Folder…");
   add.onclick = addAppsFolder;
   step(3, false, "Add your projects folder", `Each project in it gets its own .${snap.tld} address.`, add);
+  failed("folder");
   const create = el("button", "link", "or create a new application");
   create.onclick = () => late.openNewApp();
   box.append(steps, create);
@@ -732,12 +734,16 @@ let parked: { path: string; project: string | null } | null = null;
 export async function addAppsFolder() {
   const path = await window.__TAURI__.dialog.open({ directory: true, title: "Every project inside this folder becomes an application" });
   if (!path) return;
+  setupFailed = null;
   try {
     const r = await invoke("park_folder", { path });
     parked = r.project || !r.apps ? { path, project: r.project } : null;
     await call("state");
   } catch (e) {
-    showError(String(e));
+    if ($("#site .welcome")) {
+      setupFailed = { step: "folder", msg: String(e) };
+      welcome($("#site"));
+    } else showError(String(e));
   }
 }
 
@@ -1908,7 +1914,10 @@ export function renderSite() {
       install.disabled = true;
       install.textContent = `Installing PHP ${PHP_FIRST}…`;
       // Returns the Settings view, not a snapshot: refresh the state afterwards.
-      await invoke("php_install", { version: PHP_FIRST }).catch((e) => showError(String(e)));
+      await invoke("php_install", { version: PHP_FIRST }).then(
+        () => actionDone(s.name),
+        (e) => actionFailed(s.name, "php_install", e),
+      );
       call("state");
     };
     $('[data-field="runtime"]', root).append(" ", install);
@@ -3029,8 +3038,9 @@ export function select(name) {
 export async function open(target, site = selected) {
   try {
     await invoke("open", { site, target });
+    actionDone(site);
   } catch (e) {
-    showError(String(e));
+    actionFailed(site, "open", e);
   }
 }
 

@@ -24,7 +24,7 @@ contain breaking changes.
 - Open windows ask Docker and scan apps less often while nothing runs.
 - A process's state reads the same everywhere ("1 running · 1 crashed", "exited 1").
 - Dev's and Containers' All view says how many crashed beside how many run.
-- A process or container that fails to start, stop or restart says why in its app's header, and a failed step on the welcome screen under that step, instead of in a banner over the window.
+- A process, container, Install PHP or Open that fails says why in its app's header, and a failed step on the welcome screen (Add Folder too) under that step, instead of in a banner over the window.
 - Containers' All row turns red when a container crashed, as Dev's does.
 - Plain buttons in Settings, sheets, Services and the Updates window, and the Serving button, show a hover.
 - In a narrow window the Containers list leaves the log more room, as Dev's does.
