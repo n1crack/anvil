@@ -1263,6 +1263,7 @@ const mockHandle = (cmd, a) => {
     case "browser_status":
       return window.mockBrowser ?? { on: true, errors: 0, since: null, blocked: false };
     case "dumps":
+      if (window.mockDumpsMore && a.from === 512) return window.mockDumpsMore;
       return a.from === 0 && a.site === "shop"
         ? {
             on: true,

@@ -4343,7 +4343,7 @@ describe("browser errors", () => {
     expect(box().checked).toBe(false);
     await select("shop");
     expect(box().checked).toBe(false);
-    expect(line().hidden).toBe(true);
+    expect(line().textContent).not.toContain("rror");
     expect($(".browser-blocked").hidden).toBe(true);
   });
 
@@ -4356,7 +4356,7 @@ describe("browser errors", () => {
     expect(box().checked).toBe(true);
     const hm = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" }).format(new Date(1792504953000));
     expect(line().hidden).toBe(false);
-    expect($('[data-panel="overview"] .browser-line dd').textContent).toBe(`3 errors since ${hm}`);
+    expect($('[data-panel="overview"] .browser-line dd').textContent).toBe(`3 errors since ${hm} · 2 dumps`);
   });
 
   test("an app whose CSP keeps the script out says so in Settings and on the Overview", async () => {
@@ -4368,8 +4368,69 @@ describe("browser errors", () => {
     }
     expect(line().hidden).toBe(false);
     expect($(".browser-blocked").hidden).toBe(false);
-    expect($('[data-panel="overview"] .browser-line dd').textContent).toBe("Blocked by the app’s Content-Security-Policy");
+    expect($('[data-panel="overview"] .browser-line dd').textContent).toBe("Blocked by the app’s Content-Security-Policy · 2 dumps");
     w.mockBrowser = undefined;
+  });
+});
+
+describe("Overview debug line", () => {
+  const dd = () => $('[data-panel="overview"] .browser-line dd');
+  const line = () => $('[data-panel="overview"] .browser-line');
+  const shop = () => w.mockSnap.sites.find((s: any) => s.name === "shop");
+  const state = async () => (await import("../src/app")).call("state");
+  const reopen = async () => {
+    await state();
+    await select("notes");
+    await select("shop");
+    await wait(80);
+  };
+  afterEach(() => {
+    vi.useRealTimers();
+    shop().browser = false;
+    w.mockBrowser = undefined;
+    w.mockDumpsMore = undefined;
+    localStorage.removeItem("debug-cleared:shop");
+  });
+
+  test("bridge on: errors and dumps, a link to the Debug tab", async () => {
+    shop().browser = true;
+    w.mockBrowser = { on: true, errors: 3, since: 1792504953, blocked: false };
+    vi.useFakeTimers({ toFake: ["Date"] }); // the last test's cached answer is stale
+    vi.setSystemTime(Date.now() + 60000);
+    await reopen();
+    const hm = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" }).format(new Date(1792504953000));
+    expect(dd().textContent).toBe(`3 errors since ${hm} · 2 dumps`);
+    const b = $('[data-panel="overview"] .browser-line dd button.log-link');
+    b.click();
+    expect($('.tabs [data-tab="debug"]').getAttribute("aria-selected")).toBe("true");
+  });
+
+  test("bridge off: the dumps alone; none at all: hidden", async () => {
+    await reopen();
+    expect(line().hidden).toBe(false);
+    expect(dd().textContent).toBe("2 dumps");
+    await select("vuefinder");
+    expect(line().hidden).toBe(true);
+  });
+
+  test("a later read adds from the end; Clear lowers the count", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await reopen();
+    expect(dd().textContent).toBe("2 dumps");
+    expect(calls("dumps").some(([, a]) => a.site === "shop" && a.from === 0)).toBe(true);
+    w.mockDumpsMore = {
+      on: true,
+      dumps: [{ t: 1796640009, kind: "dump", file: "a.php", line: 1, method: "GET", url: "/", text: "1" }],
+      end: 600,
+      reset: false,
+    };
+    vi.setSystemTime(Date.now() + 120000); // past the 5 s cache, and past test 1's clock
+    await reopen();
+    expect(calls("dumps").some(([, a]) => a.site === "shop" && a.from === 512)).toBe(true);
+    expect(dd().textContent).toBe("3 dumps");
+    localStorage.setItem("debug-cleared:shop", "1796640003.2");
+    await reopen();
+    expect(dd().textContent).toBe("1 dump");
   });
 });
 
