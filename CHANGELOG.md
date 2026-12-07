@@ -9,6 +9,9 @@ contain breaking changes.
 
 ### Added
 
+- dump() and dd() of Laravel and Symfony apps are copied to Anvil and still show on the page; other PHP apps with var-dumper can turn it on in Settings.
+- New Debug tab: an app's dumps and browser errors, live, with Copy for AI.
+- Agents can read an app's dumps (MCP `dumps`), and `check` reports new ones.
 - Laravel Rust and Laravel Go apps: recognized, served at their address with rebuild on save, and their queue worker and Vite as processes.
 
 ### Changed

@@ -26,6 +26,8 @@ const mockSite = (name, kind, extra = {}) => ({
   runtime_version: kind === "laravel" ? null : "22.1.0",
   runtime_pinned: false,
   browser: false,
+  dumps: true,
+  can_dump: kind === "laravel",
   packages_pinned: null,
   worktree_of: null,
   branch: null,
@@ -1255,8 +1257,62 @@ const mockHandle = (cmd, a) => {
       mockSnap.sites.find((x) => x.name === a.site).browser = a.on;
       return mockSnap;
     }
+    case "set_dumps": {
+      mockSnap.sites.find((x) => x.name === a.site).dumps = a.on;
+      return mockSnap;
+    }
     case "browser_status":
       return window.mockBrowser ?? { on: true, errors: 0, since: null, blocked: false };
+    case "dumps":
+      if (window.mockDumps) return window.mockDumps(a);
+      if (window.mockDumpsMore && a.from === 512) return window.mockDumpsMore;
+      return a.from === 0 && a.site === "shop"
+        ? {
+            on: true,
+            dumps: [
+              {
+                t: 1796640000.5,
+                kind: "dump",
+                file: "app/Http/Controllers/CheckoutController.php",
+                line: 42,
+                method: "POST",
+                url: "/checkout",
+                text: 'array:2 [\n  "total" => 4200\n  "currency" => "EUR"\n]',
+              },
+              { t: 1796640003.2, kind: "dd", file: "routes/web.php", line: 18, method: "GET", url: "/cart", text: '"cart is empty"' },
+            ],
+            end: 512,
+            reset: true,
+          }
+        : { on: true, dumps: [], end: 512, reset: a.from === 0 };
+    case "browser_events":
+      return {
+        groups: [
+          {
+            level: "error",
+            message: "TypeError: Cannot read properties of undefined (reading 'total')",
+            source: "http://shop.test/build/app.js:12:34",
+            page: "/checkout",
+            count: 3,
+            first: 1796640001,
+            last: 1796640005,
+            frames: [],
+            kind: "error",
+          },
+          {
+            level: "warning",
+            message: "Deprecated: unload event listeners are deprecated",
+            page: "/cart",
+            count: 1,
+            first: 1796640002,
+            last: 1796640002,
+            frames: [],
+            kind: "deprecation",
+          },
+        ],
+        loads: [],
+        end: 2048,
+      };
     case "mail_list":
       return [...(window.mockMails[a.inbox] ?? [])];
     case "mail_read":

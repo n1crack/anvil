@@ -545,7 +545,7 @@ const VENDOR = /\/(vendor|node_modules)\//;
 /** The frame's file relative to the app, or null when it isn't the app's. A path from a
  * container (/var/www/html/app/…) is matched by its first app folder.
  * ponytail: a custom container layout without those folders gets no editor link. */
-function appFile(root, file) {
+export function appFile(root, file) {
   if (VENDOR.test(file)) return null;
   if (file.startsWith(`${root}/`)) return file.slice(root.length + 1);
   return file.match(/\/((?:app|src|routes|config|database|resources|tests|bootstrap|lib)\/.+)$/)?.[1] ?? null;
@@ -559,18 +559,19 @@ const shortPath = (root, file) =>
     ? file.replace(/^.*\/vendor\/laravel\/framework\/src\//, "").replace(/^.*\/(vendor|node_modules)\//, "")
     : file.replace(`${root}/`, ""));
 
-/** file:line, short; an editor link when it is the app's, the full path in the tooltip. */
-function fileLabel(v, file, lineNo) {
+/** file:line, short; an editor link when it is the app's, the full path in the tooltip. A
+ * `lineNo` of 0 or none is the file alone (a Blade view's dump has no line). */
+export function fileLabel(v, file, lineNo?: number) {
   const rel = appFile(v.path, file);
-  const label = `${shortPath(v.path, file)}:${lineNo}`;
+  const label = lineNo ? `${shortPath(v.path, file)}:${lineNo}` : shortPath(v.path, file);
   if (!rel || !snap.editor) {
     const s = el("span", "log-file", label);
     s.title = file;
     return s;
   }
   const b = el("button", "log-file", label);
-  b.title = `${file}\nOpen in ${snap.editor} at line ${lineNo}`;
-  b.onclick = () => invoke("open_in_editor", { site: v.site, path: rel, line: lineNo }).catch((err) => showError(String(err)));
+  b.title = `${file}\nOpen in ${snap.editor}${lineNo ? ` at line ${lineNo}` : ""}`;
+  b.onclick = () => invoke("open_in_editor", { site: v.site, path: rel, line: lineNo || 1 }).catch((err) => showError(String(err)));
   return b;
 }
 

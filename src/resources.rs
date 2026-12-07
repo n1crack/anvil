@@ -1408,10 +1408,10 @@ pub fn clean_anvil(path: &str) -> Result<u64> {
                 std::fs::write(e.path(), "")?;
             }
         }
-        // Apps' request and browser logs: Caddy writes on in the current one (emptied);
-        // the copies it rolled are only history.
+        // Apps' request, browser and dump logs: Caddy (PHP for dumps) writes on in the current
+        // one (emptied); the copies rolled are only history.
         let dirs = match logs {
-            true => vec![p.join("requests"), browser],
+            true => vec![p.join("requests"), browser, p.join("dumps")],
             false => vec![browser],
         };
         for e in dirs.iter().flat_map(std::fs::read_dir).flatten().flatten() {
@@ -1845,6 +1845,25 @@ mod tests {
     }
 
     #[test]
+    fn cleaning_logs_empties_dump_logs_and_drops_their_rolled_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = crate::lock(&crate::ENV_LOCK);
+        // SAFETY: every test that sets ANVIL_HOME holds ENV_LOCK.
+        unsafe { std::env::set_var("ANVIL_HOME", dir.path()) };
+        let current = crate::dumps::file("shop");
+        let rolled = current.with_file_name("shop.log.1");
+        std::fs::create_dir_all(current.parent().unwrap()).unwrap();
+        std::fs::write(&current, vec![b'x'; 5_000]).unwrap();
+        std::fs::write(&rolled, vec![b'x'; 5_000]).unwrap();
+        let (_, items) = anvil_disk();
+        let logs = items.iter().find(|i| i.label == "Logs").unwrap();
+        assert!(clean_anvil(&logs.path).unwrap() >= 10_000);
+        // PHP appends to the current one: emptied, not deleted.
+        assert_eq!(std::fs::metadata(&current).unwrap().len(), 0);
+        assert!(!rolled.exists());
+    }
+
+    #[test]
     fn touched_skips_dependencies_and_hidden_folders() {
         let dir = std::env::temp_dir().join(format!("anvil-touched-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1934,6 +1953,8 @@ mod tests {
             runtime_version: None,
             runtime_pinned: false,
             browser: false,
+            dumps: false,
+            can_dump: false,
             packages_pinned: None,
             shared_deps: None,
             worktree_of: None,
@@ -1997,6 +2018,8 @@ mod tests {
             runtime_version: None,
             runtime_pinned: false,
             browser: false,
+            dumps: false,
+            can_dump: false,
             packages_pinned: None,
             shared_deps: None,
             worktree_of: None,
@@ -2070,6 +2093,8 @@ mod tests {
             runtime_version: None,
             runtime_pinned: false,
             browser: false,
+            dumps: false,
+            can_dump: false,
             packages_pinned: None,
             shared_deps: None,
             worktree_of: None,
@@ -2169,6 +2194,8 @@ mod tests {
             runtime_version: None,
             runtime_pinned: false,
             browser: false,
+            dumps: false,
+            can_dump: false,
             packages_pinned: None,
             shared_deps: None,
             worktree_of: None,

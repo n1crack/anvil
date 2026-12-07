@@ -10,6 +10,10 @@ if (!empty($_SERVER['ANVIL_INJECT'])
         : stripos($_SERVER['HTTP_ACCEPT'] ?? '', 'text/html') === 0)) {
     require __DIR__ . '/inject.php';
 }
+// dump() and dd() copied to the app's dump log (`dumps`); before the app's own prepend, which then sees them.
+if (!empty($_SERVER['ANVIL_DUMPS']) && !function_exists('dump')) {
+    require __DIR__ . '/symfony/var-dumper/Resources/functions/dump.php';
+}
 // The app's own auto_prepend_file (php.ini in Anvil's Settings), which this file took the place of.
 if (getenv('ANVIL_PREPEND')) {
     require getenv('ANVIL_PREPEND');

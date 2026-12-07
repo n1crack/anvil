@@ -1439,6 +1439,7 @@ export function showTab(root, name, fallback = false) {
   window.requestsTab?.(root, name === "requests");
   window.requestsPreview?.(root, name === "overview");
   window.mailTab?.(root, name === "mail");
+  window.debugTab?.(root, name === "debug");
   if (name === "dev") late.devTab?.();
   if (name === "containers") late.containersTab?.();
   late.syncUptime?.();
@@ -1662,12 +1663,28 @@ function drawHttps(s) {
 const bridgeSeen = new Map<string, { at: number; st: { errors: number; since: number | null; blocked: boolean } }>();
 const HM = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 
+/** An app's dumps are copied (`dumps::on`): its switch is on and it can (`can_dump`). */
+export const dumpsOn = (s) => !!(s.dumps && s.can_dump);
+
+/** The Settings tab's "Dumps" switch, for apps that can copy dumps: PHP apps with
+ * var-dumper, served by PHP-FPM (`dumps::can`). */
+function dumpsSwitch(s, root) {
+  const row = $(".dumps-row", root);
+  if (!row) return;
+  if (!s.can_dump) {
+    row.remove();
+    return;
+  }
+  const box = $("#app-dumps", row);
+  box.checked = !!s.dumps;
+  box.onchange = () => call("set_dumps", { site: s.name, on: box.checked });
+}
+
 /** The Settings tab's "Browser errors" switch (PHP apps and dev servers, as
  * `browser::on`), the note when the app's CSP keeps the script out, and the Overview's
- * Browser line while it's on. */
+ * Debug line while it's on. */
 function browserBridge(s, root) {
   const row = $(".browser-row", root);
-  const line = $('[data-panel="overview"] .browser-line', root);
   if (!row) return;
   if (!(PHP_KINDS.has(s.kind) && s.php) && !(PROCESS_KINDS.has(s.kind) && s.port)) {
     row.remove();
@@ -1682,16 +1699,7 @@ function browserBridge(s, root) {
   if (!s.browser) return;
   const draw = (st) => {
     $(".browser-blocked", row).hidden = !st.blocked;
-    if (!line) return;
-    line.hidden = false;
-    const n = st.errors;
-    $("dd", line).replaceChildren(
-      st.blocked
-        ? el("span", "error", "Blocked by the app’s Content-Security-Policy")
-        : n
-          ? el("span", null, `${n} error${n === 1 ? "" : "s"} since ${HM.format(new Date(st.since * 1000))}`)
-          : el("span", "muted", "No errors"),
-    );
+    debugLine(s, root);
   };
   const seen = bridgeSeen.get(s.name);
   if (seen) draw(seen.st);
@@ -1702,6 +1710,57 @@ function browserBridge(s, root) {
       if (selected === s.name && row.isConnected) draw(st);
     })
     .catch(() => {});
+}
+
+// An app's dumps as last read, by app: the times of the rows read so far and where the log
+// ended, so each read after the first (5 s apart) adds only what came since.
+const dumpsSeen = new Map<string, { at: number; end: number; ts: number[]; busy: boolean }>();
+
+/** The Overview's Debug line: the browser errors (bridge on) and the dumps the Debug tab
+ * would show, as a link to that tab. Hidden with the bridge off and no dumps. */
+function debugLine(s, root) {
+  const line = $('[data-panel="overview"] .browser-line', root);
+  if (!line) return;
+  const phpDumps = dumpsOn(s);
+  const st = s.browser ? bridgeSeen.get(s.name)?.st : null;
+  const cut = Number(localStorage.getItem(`debug-cleared:${s.name}`) ?? 0);
+  const n = phpDumps ? (dumpsSeen.get(s.name)?.ts.filter((t) => t > cut).length ?? 0) : 0;
+  if (phpDumps) readDumps(s);
+  line.hidden = !st && !n;
+  if (line.hidden) return;
+  const parts: string[] = [];
+  if (st && !st.blocked)
+    parts.push(st.errors ? `${st.errors} error${st.errors === 1 ? "" : "s"} since ${HM.format(new Date(st.since! * 1000))}` : "No errors");
+  if (n) parts.push(`${n} dump${n === 1 ? "" : "s"}`);
+  const go = el("button", "log-link", parts.join(" · "));
+  go.onclick = () => showTab(root, "debug");
+  $("dd", line).replaceChildren(
+    ...(st?.blocked ? [el("span", "error", "Blocked by the app’s Content-Security-Policy")] : []),
+    ...(st?.blocked && n ? [" · "] : []),
+    ...(parts.length ? [go] : []),
+  );
+}
+
+function readDumps(s) {
+  let d = dumpsSeen.get(s.name);
+  if (d?.busy || (d && Date.now() - d.at < 5000)) return;
+  d ??= { at: 0, end: 0, ts: [], busy: false };
+  dumpsSeen.set(s.name, d);
+  d.busy = true;
+  invoke("dumps", { site: s.name, from: d.end })
+    .then((r: any) => {
+      if (r.reset) d.ts = [];
+      d.ts.push(...r.dumps.map((x) => x.t));
+      d.end = r.end;
+      d.at = Date.now();
+      d.busy = false;
+      // The app may have been drawn again meanwhile: the line to fill is the current one.
+      const now = snap.sites.find((x) => x.name === s.name);
+      if (selected === s.name && now) debugLine(now, $("#site"));
+    })
+    .catch(() => {
+      d.busy = false;
+    });
 }
 
 // Apps whose node_modules are being installed again, and how the last one went.
@@ -1793,6 +1852,8 @@ function hideEmptyTabs(s, root) {
   const key = `${s.name}:${snap.app_states[s.name] ?? ""}`;
   const logs = $('.tabs [data-tab="logs"]', root);
   const pkgs = $('.tabs [data-tab="packages"]', root);
+  // Debug: while the app's dumps or its browser bridge are on.
+  $('.tabs [data-tab="debug"]', root).hidden = !(s.browser || dumpsOn(s));
   if (key === tabsAsked) {
     // A redraw: keep what was found.
     logs.hidden = s.kind !== "compose" && tabsHad.logs === false;
@@ -2061,6 +2122,8 @@ export function renderSite() {
 
   if (!process && serves(s)) webRoot(s, root);
   browserBridge(s, root);
+  debugLine(s, root);
+  dumpsSwitch(s, root);
   sharedDeps(s, root);
   if (!process && s.php) appExtensions(s, root);
   else root.querySelector(".app-exts-row")?.remove();

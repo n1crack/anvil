@@ -90,6 +90,7 @@
       <button role="tab" data-tab="containers" hidden>Containers</button>
       <button role="tab" data-tab="logs">Logs</button>
       <button role="tab" data-tab="requests">Requests</button>
+      <button role="tab" data-tab="debug" hidden>Debug</button>
       <button role="tab" data-tab="mail" hidden>Mail</button>
       <button role="tab" data-tab="packages">Packages</button>
       <button role="tab" data-tab="resources">Resources</button>
@@ -111,7 +112,7 @@
       <dl class="group">
         <div class="row db-row" hidden><dt>Database</dt><dd></dd></div>
         <div class="row mail-row" hidden><dt>Mail</dt><dd></dd></div>
-        <div class="row browser-line" hidden><dt>Browser</dt><dd></dd></div>
+        <div class="row browser-line" hidden><dt>Debug</dt><dd></dd></div>
         <div class="row share-row" hidden><dt>Public address</dt><dd></dd></div>
       </dl>
       <div class="aliases" hidden>
@@ -131,6 +132,7 @@
 
     <section role="tabpanel" data-panel="logs" hidden></section>
     <section role="tabpanel" data-panel="requests" hidden></section>
+    <section role="tabpanel" data-panel="debug" hidden></section>
     <section role="tabpanel" data-panel="mail" hidden></section>
 
     <section role="tabpanel" data-panel="settings" hidden>
@@ -158,6 +160,7 @@
           <dt><label for="app-browser">Browser errors</label><small>This app's JavaScript errors and failed requests, for AI agents (MCP); Anvil adds one small script to its pages</small><small class="error browser-blocked" hidden>This app's Content-Security-Policy keeps the script out of its pages, so nothing arrives</small></dt>
           <dd><input id="app-browser" type="checkbox" role="switch"></dd>
         </div>
+        <div class="row php-only dumps-row"><dt><label for="app-dumps">Dumps</label><small>Copies this app's dump() and dd() to its Debug tab and to AI agents (MCP); they still show on the page</small></dt><dd><input id="app-dumps" type="checkbox" role="switch"></dd></div>
         <div class="row row-wide php-only serves-only">
           <dt><label for="app-root">Web root</label><small>The folder Anvil serves, inside the project folder</small></dt>
           <dd class="root-cell">

@@ -4366,6 +4366,18 @@ fn set_browser(handle: AppHandle, app: State<App>, site: String, on: bool) -> Re
     snapshot(&app)
 }
 
+/// The Settings tab's "Dumps": the web server restarts, so PHP and Caddy get the dump
+/// log's path (or lose it).
+#[tauri::command(async)]
+fn set_dumps(handle: AppHandle, app: State<App>, site: String, on: bool) -> Res<Snapshot> {
+    let (cfg, ()) = edit(|c| anvil::dumps::set(c, &site, on))?;
+    if running(&app) {
+        start(&app, &cfg);
+    }
+    changed(&handle);
+    snapshot(&app)
+}
+
 /// The Settings tab's "Shared dependencies", once the user confirmed: saved, then
 /// node_modules installed again that way, so turning it off leaves one of the app's own.
 #[tauri::command]
@@ -4500,6 +4512,35 @@ async fn browser_status(site: String) -> Res<anvil::browser::Status> {
             .find(|s| s.name == site)
             .ok_or_else(|| format!("No app named {site}"))?;
         Ok(anvil::browser::status(&s))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// An app's dump log from byte `from`, for the Debug tab and the Overview (twice a second).
+#[tauri::command]
+async fn dumps(site: String, from: u64) -> Res<anvil::dumps::Page> {
+    tauri::async_runtime::spawn_blocking(move || {
+        find_site(&site)?;
+        anvil::dumps::read(&anvil::dumps::file(&site), from).map_err(err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// An app's browser events for the Debug tab; `None` while the bridge is off or the log is
+/// as long as `seen` (nothing new).
+#[tauri::command]
+async fn browser_events(site: String, seen: Option<u64>) -> Res<Option<anvil::browser::Report>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let s = find_site(&site)?;
+        let file = anvil::browser::file(&site);
+        if !anvil::browser::on(&s)
+            || seen.is_some_and(|n| std::fs::metadata(&file).is_ok_and(|m| m.len() == n))
+        {
+            return Ok(None);
+        }
+        anvil::browser::read(&file, 0).map(Some).map_err(err)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -5724,6 +5765,7 @@ fn main() {
             set_request_log,
             set_mail_caught,
             set_browser,
+            set_dumps,
             set_shared_deps,
             switch_to_pnpm,
             package_run,
@@ -5733,6 +5775,8 @@ fn main() {
             composer_global_require,
             composer_global_remove,
             browser_status,
+            dumps,
+            browser_events,
             mail_list,
             mail_read,
             mail_source,
@@ -6109,6 +6153,8 @@ mod tests {
             runtime_version: None,
             runtime_pinned: false,
             browser: false,
+            dumps: false,
+            can_dump: false,
             packages_pinned: None,
             shared_deps: None,
             worktree_of: None,

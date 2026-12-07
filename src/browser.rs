@@ -118,6 +118,12 @@ pub fn write_files() -> Result<()> {
     let d = dir();
     std::fs::create_dir_all(&d)?;
     std::fs::create_dir_all(crate::home().join("log").join("browser"))?;
+    std::fs::create_dir_all(crate::home().join("log").join("dumps"))?;
+    let dump = crate::dumps::php_file();
+    std::fs::create_dir_all(dump.parent().unwrap_or(&d))?;
+    if std::fs::read_to_string(&dump).ok().as_deref() != Some(crate::dumps::PHP) {
+        std::fs::write(&dump, crate::dumps::PHP)?;
+    }
     let inject = INJECT.replace("__VERSION__", &version());
     for (name, body) in [
         ("a.js", A_JS),
@@ -138,7 +144,10 @@ pub fn pool_ini(
     sites: &[Site],
     mut ini: BTreeMap<String, String>,
 ) -> (BTreeMap<String, String>, Option<String>) {
-    if !sites.iter().any(|s| s.browser && php(s)) {
+    if !sites
+        .iter()
+        .any(|s| (s.browser && php(s)) || crate::dumps::on(s))
+    {
         return (ini, None);
     }
     let theirs = ini
@@ -603,6 +612,23 @@ mod tests {
         assert_eq!(theirs.as_deref(), Some("/s/mine.php"));
         let (_, none) = pool_ini(&[on], BTreeMap::new());
         assert_eq!(none, None);
+    }
+
+    #[test]
+    fn a_dumps_site_alone_puts_the_prepend_first() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("vendor/symfony/var-dumper")).unwrap();
+        let mut s = crate::tests::site("shop", dir.path().to_str().unwrap(), Some("8.4"));
+        s.kind = "laravel".into();
+        s.dumps = true;
+        let mut ini = BTreeMap::new();
+        ini.insert("auto_prepend_file".to_string(), "/s/mine.php".to_string());
+        let (out, theirs) = pool_ini(&[s], ini);
+        assert_eq!(
+            out["auto_prepend_file"],
+            prepend_file().display().to_string()
+        );
+        assert_eq!(theirs.as_deref(), Some("/s/mine.php"));
     }
 
     #[test]

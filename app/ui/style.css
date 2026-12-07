@@ -4081,3 +4081,49 @@ body.updates:has(.upd-notes[hidden]) .upd-head { margin: auto 0; padding-bottom:
 .welcome-steps .step-error { color: var(--danger); white-space: pre-line; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 #site > .welcome { max-width: 560px; }
 .welcome .link { align-self: center; }
+
+/* ---------- Debug: dumps and browser errors, in the Logs tab's rows ---------- */
+
+.dbg-list .log { position: relative; }
+.dbg-list .log-level { width: 100px; }
+.dbg-req { flex: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
+/* The file sits in the row's right edge, outside the head button (a link can't be inside one). */
+.dbg-where,
+button.dbg-where {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  white-space: nowrap;
+  font: 400 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace;
+  color: var(--muted);
+}
+button.dbg-where { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 2px; }
+button.dbg-where:hover { color: var(--text); text-decoration-color: currentColor; }
+.dbg-none { padding: 10px 8px; font-size: 12px; }
+.lv-dump .log-dot { background: var(--pc0); }
+.dbg-live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.dbg-live i { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.dbg-logs { font-size: 12px; color: var(--muted); }
+.dbg-dump { padding: 10px 12px 10px 26px; border-radius: 6px; background: var(--steel-hover); white-space: pre; overflow-x: auto; overflow-wrap: normal; }
+.dbg-fold {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  margin: 0 2px 0 -16px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  vertical-align: -2px;
+}
+.dbg-fold:hover { color: var(--text); }
+.dbg-more { margin: 2px 0; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; }
+.dbg-more:hover { color: var(--text); }
+.hl-num { color: var(--amber-text); }
+.dbg-empty { max-width: 520px; margin: 48px auto; text-align: center; font-size: 13px; line-height: 1.6; }
+.dbg-empty h3 { margin: 0 0 8px; font-size: 15px; }
+.dbg-empty p { margin: 0 0 6px; }
