@@ -375,6 +375,71 @@ pub fn with_js_install(dir: &Path, command: &str, shared: bool, run: &Path) -> S
     format!("{locked} && {command}")
 }
 
+/// `go run .`, or `go run ./cmd/<name>` when the root has no Go files and `cmd/` has one main.
+fn go_run(dir: &Path) -> String {
+    let go = |d: &Path| {
+        fs::read_dir(d).is_ok_and(|r| {
+            r.flatten()
+                .any(|e| e.file_name().to_string_lossy().ends_with(".go"))
+        })
+    };
+    let mains: Vec<String> = fs::read_dir(dir.join("cmd"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().join("main.go").is_file())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    match mains.as_slice() {
+        [name] if !go(dir) => format!("go run ./cmd/{name}"),
+        _ => "go run .".into(),
+    }
+}
+
+/// `cargo run`, or `cargo run --bin <package>` when the crate has several binaries, no
+/// `default-run`, and one is named like the package (cargo itself can't choose then).
+fn cargo_run(dir: &Path) -> String {
+    let toml: toml::Table = read(&dir.join("Cargo.toml")).parse().unwrap_or_default();
+    let package = toml.get("package").and_then(|p| p.as_table());
+    let name = package.and_then(|p| p.get("name")).and_then(|n| n.as_str());
+    let (Some(name), false) = (name, package.is_some_and(|p| p.contains_key("default-run"))) else {
+        return "cargo run".into();
+    };
+    let mut bins: Vec<String> = toml
+        .get("bin")
+        .and_then(|b| b.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|b| b.get("name")?.as_str().map(String::from))
+        .collect();
+    if dir.join("src/main.rs").is_file() {
+        bins.push(name.into());
+    }
+    for e in fs::read_dir(dir.join("src/bin"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let p = e.path();
+        let file = p.extension().is_some_and(|x| x == "rs");
+        if file || p.join("main.rs").is_file() {
+            bins.push(
+                p.file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+    }
+    bins.sort();
+    bins.dedup();
+    if bins.len() > 1 && bins.iter().any(|b| b == name) {
+        format!("cargo run --bin {name}")
+    } else {
+        "cargo run".into()
+    }
+}
+
 /// The command Anvil runs when the app has no custom one. `$PORT` is set.
 /// `spawn` installs node_modules first (`with_js_install`).
 pub fn default_command(kind: &str, dir: &Path) -> Option<String> {
@@ -406,8 +471,8 @@ pub fn default_command(kind: &str, dir: &Path) -> Option<String> {
                 }
                 .into()
             }),
-        "rust" => "cargo run".into(),
-        "go" => "go run .".into(),
+        "rust" => cargo_run(dir),
+        "go" => go_run(dir),
         "dotnet" => "dotnet run --urls http://127.0.0.1:$PORT".into(),
         "django" => uv_run(dir, "django", "python manage.py runserver 127.0.0.1:$PORT"),
         "fastapi" => uv_run(
@@ -1205,6 +1270,67 @@ fn other_composer(id: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn go_and_rust_default_commands_pick_the_binary() {
+        use super::default_command;
+        use std::fs;
+        let make = |files: &[(&str, &str)]| {
+            let d = tempfile::tempdir().unwrap();
+            for (f, c) in files {
+                let p = d.path().join(f);
+                fs::create_dir_all(p.parent().unwrap()).unwrap();
+                fs::write(p, c).unwrap();
+            }
+            d
+        };
+        let go = |files: &[(&str, &str)]| default_command("go", make(files).path()).unwrap();
+        assert_eq!(go(&[("cmd/web/main.go", "")]), "go run ./cmd/web");
+        assert_eq!(go(&[("main.go", "")]), "go run .");
+        assert_eq!(go(&[("main.go", ""), ("cmd/web/main.go", "")]), "go run .");
+        assert_eq!(
+            go(&[("cmd/a/main.go", ""), ("cmd/b/main.go", "")]),
+            "go run ."
+        );
+        let pkg = "[package]\nname = \"shop\"\n";
+        let rust = |files: &[(&str, &str)]| default_command("rust", make(files).path()).unwrap();
+        // Two binaries, one named after the package.
+        assert_eq!(
+            rust(&[
+                ("Cargo.toml", pkg),
+                ("src/main.rs", ""),
+                ("src/bin/seed.rs", "")
+            ]),
+            "cargo run --bin shop"
+        );
+        let bins = "[[bin]]\nname = \"shop\"\npath = \"src/a.rs\"\n[[bin]]\nname = \"worker\"\npath = \"src/b.rs\"\n";
+        assert_eq!(
+            rust(&[("Cargo.toml", &format!("{pkg}{bins}"))]),
+            "cargo run --bin shop"
+        );
+        let dr = format!("{pkg}default-run = \"seed\"\n");
+        assert_eq!(
+            rust(&[
+                ("Cargo.toml", &dr),
+                ("src/main.rs", ""),
+                ("src/bin/seed.rs", "")
+            ]),
+            "cargo run"
+        );
+        assert_eq!(
+            rust(&[("Cargo.toml", pkg), ("src/main.rs", "")]),
+            "cargo run"
+        );
+        // Several binaries, none named like the package: undecidable.
+        assert_eq!(
+            rust(&[
+                ("Cargo.toml", pkg),
+                ("src/bin/a.rs", ""),
+                ("src/bin/b.rs", "")
+            ]),
+            "cargo run"
+        );
+    }
+
     #[test]
     fn last_line_is_the_last_printed_one_plain() {
         let dir = std::env::temp_dir().join(format!("anvil-last-{}", std::process::id()));

@@ -23,6 +23,7 @@ contain breaking changes.
 
 ### Fixed
 
+- Go apps that keep their main package in `cmd/<name>`, and Rust crates with several binaries, run without a custom command.
 - Editor links open the right line in Cursor, Windsurf, VSCodium, Sublime Text, WebStorm and IntelliJ on macOS, and in VS Code, Zed and PhpStorm without their shell command; RustRover and GoLand are listed.
 - A Rust, Go, .NET or Python app's frontend `dev` script (Vite, Tailwind) shows as a process again.
 - The `laravel` command reaches the Laravel CLI even when Anvil has no PHP installed.
