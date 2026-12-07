@@ -1,12 +1,13 @@
 <?php
-// Anvil: dump() and dd() as Symfony's, plus a copy to the app's dump log (ANVIL_DUMPS). Written by
-// Anvil; replaced when Anvil starts. The path ends as Symfony's own file does, so Laravel's dump
-// source lookup (ResolvesDumpSource) finds the caller as before.
+// Anvil: dump() and dd() as the app's own var-dumper has them, plus a copy to the app's dump log
+// (ANVIL_DUMPS). Written by Anvil; replaced when Anvil starts. The path ends as Symfony's own
+// file does, so Laravel's dump source lookup (ResolvesDumpSource) finds the caller as before.
 
 function anvil_dump_copy(array $vars, array $trace, string $kind): void {
     try {
         $f = $_SERVER['ANVIL_DUMPS'] ?? '';
         if ($f === '') return;
+        $vars = $vars ?: [new \Symfony\Component\VarDumper\Caster\ScalarStub('🐛')];
         $at = $trace[0];
         foreach ($trace as $fr) { // the first frame outside vendor/ (a Collection's ->dump() is in vendor)
             if (isset($fr['file']) && !str_contains($fr['file'], '/vendor/')) { $at = $fr; break; }
@@ -35,22 +36,33 @@ function anvil_dump_copy(array $vars, array $trace, string $kind): void {
     } catch (\Throwable) {
     }
 }
+// As var-dumper 6.3 on: 🐛 for no value, a label on each of several (older versions take no label
+// and show the value alone, as their own functions do). Shown first, then copied, so var-dumper's
+// classes load in the order they would without Anvil. No helper calls VarDumper::dump(): Laravel
+// and Symfony take the frame after the one in this file as the dump's source.
 function dump(mixed ...$vars): mixed {
-    anvil_dump_copy($vars ?: [new \Symfony\Component\VarDumper\Caster\ScalarStub('🐛')], debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 8), 'dump');
-    static $labels; // var-dumper 6.0's VarDumper::dump() has no $label
-    $labels ??= (new \ReflectionMethod(\Symfony\Component\VarDumper\VarDumper::class, 'dump'))->getNumberOfParameters() > 1;
-    if (!$vars) { \Symfony\Component\VarDumper\VarDumper::dump(new \Symfony\Component\VarDumper\Caster\ScalarStub('🐛')); return null; }
-    if (array_key_exists(0, $vars) && 1 === count($vars)) { \Symfony\Component\VarDumper\VarDumper::dump($vars[0]); $k = 0; }
-    else { foreach ($vars as $k => $v) { $labels ? \Symfony\Component\VarDumper\VarDumper::dump($v, is_int($k) ? 1 + $k : $k) : \Symfony\Component\VarDumper\VarDumper::dump($v); } }
-    return 1 < count($vars) ? $vars : $vars[$k];
+    // var-dumper before 6.3 (no ScalarStub) has dump($var, ...$moreVars): no first argument is an error.
+    $old = !class_exists(\Symfony\Component\VarDumper\Caster\ScalarStub::class);
+    if ($old && !array_key_exists(0, $vars)) {
+        $at = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 1)[0];
+        throw new \ArgumentCountError('Too few arguments to function dump(), 0 passed' . (isset($at['file']) ? " in {$at['file']} on line {$at['line']}" : '') . ' and exactly 1 expected');
+    }
+    if (!$vars) { \Symfony\Component\VarDumper\VarDumper::dump(new \Symfony\Component\VarDumper\Caster\ScalarStub('🐛')); }
+    elseif (array_key_exists(0, $vars) && 1 === count($vars)) { \Symfony\Component\VarDumper\VarDumper::dump($vars[0]); }
+    else { foreach ($vars as $k => $v) { \Symfony\Component\VarDumper\VarDumper::dump($v, is_int($k) ? 1 + $k : $k); } }
+    anvil_dump_copy($vars, debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 8), 'dump');
+    if (!$vars) return null;
+    if ($old) $vars = array_filter($vars, 'is_int', ARRAY_FILTER_USE_KEY); // it returned its positional arguments
+    return 1 < count($vars) ? $vars : reset($vars);
 }
 function dd(mixed ...$vars): never {
     if (!in_array(\PHP_SAPI, ['cli', 'phpdbg', 'embed'], true) && !headers_sent()) header('HTTP/1.1 500 Internal Server Error');
-    anvil_dump_copy($vars ?: [new \Symfony\Component\VarDumper\Caster\ScalarStub('🐛')], debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 8), 'dd');
-    static $labels;
-    $labels ??= (new \ReflectionMethod(\Symfony\Component\VarDumper\VarDumper::class, 'dump'))->getNumberOfParameters() > 1;
-    if (!$vars) { \Symfony\Component\VarDumper\VarDumper::dump(new \Symfony\Component\VarDumper\Caster\ScalarStub('🐛')); exit(1); }
-    if (array_key_exists(0, $vars) && 1 === count($vars)) { \Symfony\Component\VarDumper\VarDumper::dump($vars[0]); }
-    else { foreach ($vars as $k => $v) { $labels ? \Symfony\Component\VarDumper\VarDumper::dump($v, is_int($k) ? 1 + $k : $k) : \Symfony\Component\VarDumper\VarDumper::dump($v); } }
+    // Without arguments var-dumper's own dd() shows 🐛 from 7.1 and nothing before, as its file says.
+    if ($vars || preg_match('/function dd\(.*ScalarStub\(/s', (string) @file_get_contents(dirname((new \ReflectionClass(\Symfony\Component\VarDumper\VarDumper::class))->getFileName()) . '/Resources/functions/dump.php'))) {
+        if (!$vars) { \Symfony\Component\VarDumper\VarDumper::dump(new \Symfony\Component\VarDumper\Caster\ScalarStub('🐛')); }
+        elseif (array_key_exists(0, $vars) && 1 === count($vars)) { \Symfony\Component\VarDumper\VarDumper::dump($vars[0]); }
+        else { foreach ($vars as $k => $v) { \Symfony\Component\VarDumper\VarDumper::dump($v, is_int($k) ? 1 + $k : $k); } }
+        anvil_dump_copy($vars, debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 8), 'dd');
+    }
     exit(1);
 }

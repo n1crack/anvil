@@ -434,3 +434,138 @@ fn dumps_live() {
         );
     }
 }
+
+/// What the differential runs: `php calls.php <log or -> <Anvil's dump.php> <handler> <case>`.
+/// With a log, Anvil's file comes first, as the prepend loads it. Each call prints what it
+/// showed, then what it returned or threw.
+const CALLS: &str = r#"<?php
+if ($argv[1] !== '-') { $_SERVER['ANVIL_DUMPS'] = $argv[1]; require $argv[2]; }
+require __DIR__ . '/vendor/autoload.php';
+use Symfony\Component\VarDumper\Cloner\VarCloner;
+use Symfony\Component\VarDumper\Dumper\CliDumper;
+use Symfony\Component\VarDumper\Dumper\ContextProvider\SourceContextProvider;
+use Symfony\Component\VarDumper\VarDumper;
+if ($argv[3] === 'listener') { // as http-kernel's DumpListener: the source and label before the value
+    $c = new VarCloner(); $d = new CliDumper(); $p = new SourceContextProvider();
+    VarDumper::setHandler(function ($var, ?string $label = null) use ($c, $d, $p) {
+        $s = $p->getContext();
+        echo basename($s['file']), ':', $s['line'], ' ', $label === null ? '' : "$label ", rtrim($d->dump($c->cloneVar($var), true)), "\n";
+    });
+}
+$try = function (callable $f) { try { echo '= ', json_encode($f()), "\n"; } catch (\Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; } };
+switch ($argv[4]) {
+    case 'dump':
+        $try(fn () => dump('x'));
+        $try(fn () => dump('a', 'b'));
+        $try(fn () => dump(foo: 42));
+        $try(fn () => dump(1, foo: 2));
+        $try(fn () => dump());
+        break;
+    case 'dd': dd('a', 'b');
+    case 'dd-one': dd('x');
+    case 'dd-label': dd(foo: 42);
+    case 'dd-none': dd();
+}
+"#;
+
+/// Anvil's dump() and dd() against var-dumper's own, version by version: the same output,
+/// status and return values (or errors) for plain, labelled, several and no arguments, with
+/// the default handler and with a DumpListener-like one.
+/// Run: cargo test --test dumps_live var_dumper -- --ignored --nocapture
+#[test]
+#[ignore = "live: needs the network, Anvil's PHP and Composer"]
+fn var_dumper_differential() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(php) = newest_php() else {
+        println!("skipped: no PHP under ~/.anvil/php");
+        return;
+    };
+    let composer = PathBuf::from(std::env::var("HOME").unwrap()).join(".anvil/bin/composer.phar");
+    let tmp = tempfile::tempdir().unwrap();
+    // Every child gets temp homes of its own.
+    let homes: Vec<(&str, PathBuf)> = [
+        "ANVIL_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CONFIG_HOME",
+        "COMPOSER_HOME",
+        "COMPOSER_CACHE_DIR",
+    ]
+    .into_iter()
+    .map(|k| (k, tmp.path().join(k.to_lowercase())))
+    .collect();
+    let cmd = |dir: &Path| {
+        let mut c = Command::new(&php);
+        c.current_dir(dir).envs(homes.iter().map(|(k, v)| (k, v)));
+        c
+    };
+    // Anvil's file at a path that ends as Symfony's, as `browser::write_files` puts it.
+    let anvil = tmp
+        .path()
+        .join("inject/symfony/var-dumper/Resources/functions/dump.php");
+    std::fs::create_dir_all(anvil.parent().unwrap()).unwrap();
+    std::fs::write(&anvil, anvil::dumps::PHP).unwrap();
+    let cases = ["dump", "dd", "dd-one", "dd-label", "dd-none"];
+    let mut table = vec![format!("| var-dumper | handler | {} |", cases.join(" | "))];
+    let mut failed = vec![];
+    for ver in ["5.4.*", "6.0.*", "6.2.*", "6.4.*", "7.0.*", "7.*", "8.*"] {
+        let dir = tmp.path().join(ver.replace('*', "x"));
+        std::fs::create_dir_all(&dir).unwrap();
+        run(
+            cmd(&dir).arg(&composer).args([
+                "require",
+                "-q",
+                "--no-interaction",
+                &format!("symfony/var-dumper:{ver}"),
+            ]),
+            "composer require",
+        );
+        let installed: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join("vendor/composer/installed.json")).unwrap(),
+        )
+        .unwrap();
+        let version = installed["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "symfony/var-dumper")
+            .unwrap()["version"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        std::fs::write(dir.join("calls.php"), CALLS).unwrap();
+        let log = dir.join("dumps.log");
+        for handler in ["default", "listener"] {
+            let mut row = vec![];
+            for case in cases {
+                let go = |log: Option<&Path>| {
+                    let o = cmd(&dir)
+                        .arg("calls.php")
+                        .arg(log.map_or("-".as_ref(), |l| l.as_os_str()))
+                        .arg(&anvil)
+                        .args([handler, case])
+                        .output()
+                        .unwrap();
+                    (
+                        o.status.code(),
+                        normalise(&String::from_utf8_lossy(&o.stdout)),
+                        normalise(&String::from_utf8_lossy(&o.stderr)),
+                    )
+                };
+                let (without, with) = (go(None), go(Some(&log)));
+                if version.starts_with("v6.4") && handler == "listener" && case == "dump" {
+                    println!("{version} listener dump, without Anvil:\n{}", without.1);
+                }
+                row.push(if without == with { "same" } else { "DIFF" });
+                if without != with {
+                    failed.push(format!(
+                        "{version} {handler} {case}:\n  without: {without:?}\n  with:    {with:?}"
+                    ));
+                }
+            }
+            table.push(format!("| {version} | {handler} | {} |", row.join(" | ")));
+        }
+        assert!(!lines(&log).is_empty(), "{version}: nothing copied");
+    }
+    println!("{}", table.join("\n"));
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
