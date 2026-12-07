@@ -85,7 +85,11 @@ async function load() {
     if (view !== v) return;
     let changed = !v.loaded;
     if (d) {
-      if (d.reset || d.dumps.length) {
+      // A reset is the whole log again, and a missing or empty log is read from 0 on every
+      // poll: it changes the list only when it differs, else focus and selection would go.
+      const last = (l: Dump[]) => l[l.length - 1]?.t;
+      const fresh = d.reset ? d.dumps.length !== v.dumps.length || last(d.dumps) !== last(v.dumps) : d.dumps.length > 0;
+      if (fresh) {
         v.dumps = d.reset ? d.dumps : v.dumps.concat(d.dumps);
         changed = true;
       }
@@ -123,14 +127,12 @@ function draw() {
   const s = site();
   const panel = root && $('[data-panel="debug"]', root);
   if (!v || !s || !panel || !v.loaded) return;
-  if (v.filter === "browser" && !s.browser) v.filter = "all";
+  if ((v.filter === "browser" && !s.browser) || (v.filter === "dump" && !dumpsOn(s))) v.filter = "all";
   const all = items(v, !!s.browser);
   if (!all.length) return panel.replaceChildren(emptyState(s));
   const nd = all.filter((i) => i.dump).length;
-  const segs: [string, string][] = [
-    ["all", `All ${all.length}`],
-    ["dump", `Dumps ${nd}`],
-  ];
+  const segs: [string, string][] = [["all", `All ${all.length}`]];
+  if (dumpsOn(s)) segs.push(["dump", `Dumps ${nd}`]);
   if (s.browser) segs.push(["browser", `Browser ${all.length - nd}`]);
   const list = el("ol", "logs-list dbg-list");
   const show = () => {

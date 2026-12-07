@@ -4481,6 +4481,8 @@ describe("dumps", () => {
     expect($('.tabs [data-tab="debug"]').hidden).toBe(false);
     $('.tabs [data-tab="debug"]').click();
     await wait(80);
+    // No Dumps segment for an app that can't copy any.
+    expect($$('[data-panel="debug"] .seg button').map((b) => b.textContent)).toEqual(["All 2", "Browser 2"]);
     $$('[data-panel="debug"] .logs-bar button')
       .find((b) => b.textContent === "Clear")!
       .click();
@@ -5008,6 +5010,22 @@ describe("debug", () => {
     expect(calls("dumps").at(-1)![1]).toEqual({ site: "shop", from: 0 });
     expect(rows()).toHaveLength(1);
     w.mockDumps = undefined;
+  });
+
+  test("a missing or empty log, read from 0 on every poll, leaves the panel as it is: same node, focus kept", async () => {
+    w.mockDumps = () => ({ on: true, dumps: [], end: 0, reset: true });
+    await open(false);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    $('.tabs [data-tab="overview"]').click();
+    $('.tabs [data-tab="debug"]').click();
+    await vi.advanceTimersByTimeAsync(1000);
+    const empty = $('[data-panel="debug"] .dbg-empty');
+    const on = $$('[data-panel="debug"] .dbg-empty button').find((b) => b.textContent === "Turn On Browser Errors")!;
+    on.focus();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(calls("dumps").at(-1)![1]).toEqual({ site: "shop", from: 0 });
+    expect($('[data-panel="debug"] .dbg-empty')).toBe(empty);
+    expect(document.activeElement).toBe(on);
   });
 
   test("without the bridge: no Browser segment, and a link to turn it on", async () => {
