@@ -361,7 +361,7 @@ fn linux_terminal() -> String {
 /// Linux: the apps Settings offers, by name, each with the programs that are it: its
 /// own command, then its Flatpak id. The first one found is the one that runs.
 #[cfg(all(unix, not(target_os = "macos")))]
-pub const DESKTOP_APPS: [(&str, &str, &[&str]); 31] = [
+pub const DESKTOP_APPS: [(&str, &str, &[&str]); 33] = [
     ("terminal", "Ghostty", &["ghostty", "com.mitchellh.ghostty"]),
     (
         "terminal",
