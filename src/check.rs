@@ -129,14 +129,17 @@ pub fn check(site: &Site, procs: &[ProcState], since: Option<&Cursor>, now: u64)
                 dumps_since = r.dumps.len();
                 new_dumps = r.dumps;
                 new_dumps.drain(..new_dumps.len().saturating_sub(MAX_DUMPS));
-                for d in &mut new_dumps {
-                    if d.text.len() > MAX_DUMP_TEXT {
-                        let mut end = MAX_DUMP_TEXT;
-                        while !d.text.is_char_boundary(end) {
-                            end -= 1;
-                        }
-                        d.text.truncate(end);
+                let clip = |s: &mut String| {
+                    let mut end = MAX_DUMP_TEXT.min(s.len());
+                    while !s.is_char_boundary(end) {
+                        end -= 1;
                     }
+                    s.truncate(end);
+                };
+                for d in &mut new_dumps {
+                    clip(&mut d.text);
+                    clip(&mut d.file);
+                    d.method.iter_mut().chain(d.url.iter_mut()).for_each(clip);
                 }
             }
         }
@@ -489,6 +492,27 @@ mod tests {
         assert!(c.dumps[4].text.len() <= 2048 && c.dumps[4].text.len() > 2000);
         assert!(c.summary.contains("7 dumps"), "{}", c.summary);
         assert!(check(&e.1, &[], Some(&c.cursor), 1200).dumps.is_empty());
+    }
+
+    #[test]
+    fn a_dumps_long_url_is_cut_too() {
+        let mut e = env();
+        e.1.dumps = true;
+        e.1.php = Some("8.4".into());
+        std::fs::create_dir_all(e.1.path.join("vendor/symfony/var-dumper")).unwrap();
+        let file = crate::dumps::file("shop");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let first = check(&e.1, &[], None, 1000);
+        append(
+            &file,
+            &format!(
+                "{}\n",
+                serde_json::json!({"t": 1.0, "kind": "dump", "file": "a.php", "line": 1,
+                    "method": "GET", "url": "u".repeat(10 * 1024), "text": "x"})
+            ),
+        );
+        let c = check(&e.1, &[], Some(&first.cursor), 1100);
+        assert_eq!(c.dumps[0].url.as_ref().unwrap().len(), 2048);
     }
 
     #[test]

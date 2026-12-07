@@ -499,6 +499,9 @@ fn dumps(cfg: &Config, args: &Value) -> Result<Value> {
     let (mut kept, mut size, mut truncated) = (Vec::new(), 0, false);
     for mut d in page.dumps.into_iter().rev() {
         d.text = cut(&d.text, MAX_FIELD).0;
+        d.file = cut(&d.file, MAX_FIELD).0;
+        d.method = d.method.map(|m| cut(&m, MAX_FIELD).0);
+        d.url = d.url.map(|u| cut(&u, MAX_FIELD).0);
         let v = json!(d);
         let len = v.to_string().len() + 1;
         if kept.len() >= n || (!kept.is_empty() && size + len > MAX_BYTES) {
@@ -1490,6 +1493,18 @@ mod tests {
             err && text.contains("site has no dumps: Anvil copies dump() and dd() of PHP apps"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_dumps_long_url_is_cut_in_the_result() {
+        let h = home();
+        dumps_site(&h);
+        let line = json!({"t": 1.0, "kind": "dump", "file": "a.php", "line": 1,
+            "method": "GET", "url": "u".repeat(100 * 1024), "text": "x"});
+        std::fs::write(crate::dumps::file("shop"), format!("{line}\n")).unwrap();
+        let v = ok("dumps", json!({"app": "shop"}));
+        assert!(v.to_string().len() <= MAX_BYTES);
+        assert!(v["dumps"][0]["url"].as_str().unwrap().len() <= MAX_FIELD + 3);
     }
 
     #[test]
