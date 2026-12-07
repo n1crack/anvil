@@ -391,6 +391,30 @@ struct Header<'a> {
 
 /// `[2026-05-30 15:12:42] local.DEBUG: message`, or PHP-FPM's `[30-May-2026 15:12:42] NOTICE: message`.
 fn header(line: &str) -> Option<Header<'_>> {
+    tagged(line).or_else(|| wordpress(line))
+}
+
+/// WordPress's debug.log stamps every line `[07-Dec-2026 10:00:00 UTC]`, whatever follows
+/// (a database error, a plugin's own error_log): each starts an entry, its level guessed.
+fn wordpress(line: &str) -> Option<Header<'_>> {
+    let inner_end = line.strip_prefix('[')?.find(']')? + 1;
+    let inner = line[1..inner_end].strip_suffix(" UTC")?;
+    let time = fpm_time(inner)?;
+    let rest = line[inner_end + 1..].strip_prefix(' ')?;
+    let level = level_of(rest).to_ascii_uppercase();
+    // The level is a word out of `level_of`: static, so the header can borrow it.
+    let level = ["ERROR", "WARNING", "DEBUG", "INFO"]
+        .into_iter()
+        .find(|l| *l == level)?;
+    Some(Header {
+        time: format!("{time} UTC"),
+        env: None,
+        level,
+        rest,
+    })
+}
+
+fn tagged(line: &str) -> Option<Header<'_>> {
     let inner_end = line.strip_prefix('[')?.find(']')? + 1;
     let inner = &line[1..inner_end];
     if inner.len() > 40 || !inner.starts_with(|c: char| c.is_ascii_digit()) || !inner.contains(':')
@@ -405,8 +429,8 @@ fn header(line: &str) -> Option<Header<'_>> {
     // PHP's own error log, as WordPress's debug.log has it: `PHP Fatal error:  message`.
     if let Some(php) = tag.strip_prefix("PHP ") {
         let level = match php {
-            "Fatal error" | "Parse error" | "Core error" | "Compile error" => "FATAL",
-            "Warning" | "Core warning" | "Compile warning" => "WARNING",
+            "Fatal error" | "Parse error" | "Recoverable fatal error" => "FATAL",
+            "Warning" => "WARNING",
             "Notice" => "NOTICE",
             "Deprecated" => "DEPRECATED",
             _ => return None,
@@ -1199,7 +1223,7 @@ mod tests {
         site.kind = "wordpress".into();
         assert!(sources(&site).is_empty());
         fs::create_dir_all(dir.path().join("wp-content")).unwrap();
-        let text = "[07-Dec-2026 10:00:00 UTC] PHP Fatal error:  Uncaught Error: Call to undefined function x() in /app/wp-content/themes/t/f.php:3\nStack trace:\n#0 {main}\n  thrown in /app/f.php on line 3\n[07-Dec-2026 10:00:01 UTC] PHP Warning:  Undefined variable $error in /app/f.php on line 9\n[07-Dec-2026 10:00:02 UTC] PHP Notice:  Undefined index in /app/f.php on line 10\n";
+        let text = "[07-Dec-2026 10:00:00 UTC] PHP Fatal error:  Uncaught Error: Call to undefined function x() in /app/wp-content/themes/t/f.php:3\nStack trace:\n#0 {main}\n  thrown in /app/f.php on line 3\n[07-Dec-2026 10:00:01 UTC] PHP Warning:  Undefined variable $error in /app/f.php on line 9\n[07-Dec-2026 10:00:02 UTC] PHP Notice:  Undefined index in /app/f.php on line 10\n[07-Dec-2026 10:00:03 UTC] WordPress database error Table 'wp.wp_x' doesn't exist for query SELECT 1 made by require('wp-blog-header.php')\n[07-Dec-2026 10:00:04 UTC] my-plugin: cache warmed\n[07-Dec-2026 10:00:05 UTC] PHP Recoverable fatal error:  Object of class X could not be converted to string in /app/f.php on line 4\n";
         fs::write(dir.path().join("wp-content/debug.log"), text).unwrap();
         let ids: Vec<String> = sources(&site).into_iter().map(|s| s.id).collect();
         assert_eq!(ids, ["debug.log"]);
@@ -1216,6 +1240,9 @@ mod tests {
                 ("fatal", Some("2026-12-07 10:00:00 UTC")),
                 ("warning", Some("2026-12-07 10:00:01 UTC")),
                 ("notice", Some("2026-12-07 10:00:02 UTC")),
+                ("error", Some("2026-12-07 10:00:03 UTC")),
+                ("info", Some("2026-12-07 10:00:04 UTC")),
+                ("fatal", Some("2026-12-07 10:00:05 UTC")),
             ]
         );
         assert_eq!(group(&e[0].level), "error");
