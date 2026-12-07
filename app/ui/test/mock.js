@@ -2,7 +2,11 @@
 window.mockCalls = [];
 window.mockMenu = null;
 window.mockItemsClosed = 0;
-const item = (o) => ({ ...o, close: async () => void window.mockItemsClosed++ });
+const item = (o) => {
+  const made = { ...o, close: async () => void window.mockItemsClosed++ };
+  delete o.action;
+  return made;
+};
 const mockSite = (name, kind, extra = {}) => ({
   name,
   host: `${name}.test`,
@@ -1533,20 +1537,32 @@ window.__TAURI__ = {
     },
   },
   event: { listen: async () => () => {} },
+  // As Tauri's: building a menu or submenu replaces `options.items` with [rid, kind] pairs, and
+  // an item's creation takes `action` out of its options.
   menu: {
     Menu: {
-      new: async ({ items }) => ({
-        items,
-        popup() {
-          window.mockMenu = items;
-        },
-        close: async () => (window.mockMenusClosed = (window.mockMenusClosed ?? 0) + 1),
-      }),
+      new: async (options) => {
+        const items = options.items;
+        options.items = items.map((_, i) => [i + 1, "MenuItem"]);
+        return {
+          items,
+          popup() {
+            window.mockMenu = items;
+          },
+          close: async () => (window.mockMenusClosed = (window.mockMenusClosed ?? 0) + 1),
+        };
+      },
     },
     MenuItem: { new: async (o) => item(o) },
     CheckMenuItem: { new: async (o) => item(o) },
     PredefinedMenuItem: { new: async (o) => item(o) },
-    Submenu: { new: async (o) => o },
+    Submenu: {
+      new: async (o) => {
+        const items = o.items;
+        o.items = items.map((_, i) => [i + 1, "MenuItem"]);
+        return { ...o, items, close: async () => void window.mockItemsClosed++ };
+      },
+    },
   },
   dpi: {
     LogicalPosition: class {

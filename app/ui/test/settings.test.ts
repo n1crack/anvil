@@ -609,6 +609,11 @@ describe("Node.js package managers", () => {
     (rows[3].querySelector("button.ver-more") as HTMLElement).click();
     await wait(10);
     expect((w.mockMenu as any[]).map((i) => i.text)).toEqual(["Uninstall…"]);
+    // Opened again, its items still act (Tauri takes `action` out of the options it is given).
+    w.mockMenu = null;
+    (rows[3].querySelector("button.ver-more") as HTMLElement).click();
+    await wait(10);
+    expect(typeof (w.mockMenu as any[])[0].action).toBe("function");
     (w.mockMenu as any[])[0].action();
     expect(rows[3].querySelector(".actions-inline")!.textContent).toBe(
       "Uninstall? Applications find the next one on their PATH.CancelUninstall",

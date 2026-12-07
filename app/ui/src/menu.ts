@@ -47,8 +47,9 @@ export const M = {
   Submenu: {
     ...api.Submenu,
     async new(options) {
+      const kids = options.items ?? []; // Tauri replaces `options.items` with [rid, kind] pairs
       const sub = await api.Submenu.new(options);
-      sub.kids = options.items ?? [];
+      sub.kids = kids;
       return sub;
     },
   },
@@ -57,6 +58,7 @@ export const M = {
     async new(options) {
       free(spent);
       spent = [];
+      const items = options.items ?? []; // Tauri replaces `options.items` with [rid, kind] pairs
       const menu = await api.Menu.new(options);
       const popup = menu.popup.bind(menu);
       menu.popup = async (at?) => {
@@ -64,7 +66,7 @@ export const M = {
           return await popup(at ? (linux ? await onWindow(at.x, at.y) : at) : await here());
         } finally {
           menu.close().catch(() => {});
-          spent = options.items ?? [];
+          spent = items;
         }
       };
       return menu;

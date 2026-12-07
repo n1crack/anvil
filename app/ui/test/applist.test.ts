@@ -1,7 +1,7 @@
 // The app list's selection and refresh paths, with Show Hidden Applications on (showHidden is read once at load).
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { beforeAll, describe, expect, test } from "vite-plus/test";
+import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 
 const w = window as any;
 const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
@@ -125,6 +125,26 @@ describe("a toggle reads one snapshot", () => {
     w.refresh();
     await wait(30);
     expect(asked("state")).toHaveLength(1);
+  });
+});
+
+describe("a command that is slow to answer", () => {
+  test("does not stop a change signal for good: after 2 s it reads the state", async () => {
+    await wait(550);
+    w.mockDelay = { set_secure: 300 };
+    w.mockCalls.length = 0;
+    $('#list [data-name="shop"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    await wait(30);
+    (w.mockMenu as any[]).find((i) => i.text === "Use HTTPS").action();
+    await wait(10);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 2100);
+    w.refresh();
+    clock.mockRestore();
+    await wait(50); // set_secure has not answered yet
+    expect((w.mockCalls as [string, any][]).filter(([c]) => c === "state")).toHaveLength(1);
+    await wait(400);
+    w.mockDelay = {};
   });
 });
 

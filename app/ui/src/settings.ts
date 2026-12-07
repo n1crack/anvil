@@ -85,7 +85,7 @@ function moreButton(label: string, items: { text: string; action: () => void }[]
   const b = Object.assign(document.createElement("button"), { type: "button", className: "icon-btn ver-more", title: "More" });
   b.setAttribute("aria-label", label);
   b.append(icon("more"));
-  b.onclick = async () => (await M.Menu.new({ items: await Promise.all(items.map((i) => M.MenuItem.new(i))) })).popup();
+  b.onclick = async () => (await M.Menu.new({ items: await Promise.all(items.map((i) => M.MenuItem.new({ ...i }))) })).popup();
   return b;
 }
 

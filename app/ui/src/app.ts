@@ -65,11 +65,15 @@ let snapAsked = 0; // numbers each request for a snapshot…
 let snapShown = 0; // …and this one's is in `snap`
 
 let acting = 0; // commands other than `state` waiting for their snapshot (`window.refresh`)
+let actingAt = 0; // when the latest of them started: one that never answers (a download) must not stop refreshes
 /** A snapshot from `cmd`, unless one asked for later already came: true when it is newest. */
 let snapSame = false; // the newest snapshot read is what `snap` already holds (see `call`'s skipSame)
 async function askSnap(cmd: string, args?: Record<string, unknown>, skipSame = false) {
   const n = ++snapAsked;
-  if (cmd !== "state") acting++;
+  if (cmd !== "state") {
+    acting++;
+    actingAt = Date.now();
+  }
   let next;
   try {
     next = await invoke(cmd, args);
@@ -150,7 +154,8 @@ window.refresh = () => {
   // answer is taken after it: while one is on its way a read would be a second snapshot. A change
   // from elsewhere landing between that snapshot and the answer's arrival waits for the next signal.
   // ponytail: a Settings change landing within 0.5 s of a click here waits for the next refresh.
-  const asked = !acting && Date.now() - snapAt > 500 ? call("state", undefined, { skipSame: true }) : null;
+  const asked =
+    !(acting && Date.now() - actingAt < 2000) && Date.now() - snapAt > 500 ? call("state", undefined, { skipSame: true }) : null;
   window.loadServices?.();
   loadSetup();
   return asked;
