@@ -23,6 +23,7 @@ contain breaking changes.
 - The header's threads, the running-app rings and the Serving glow hold still while the window is in the background, so an idle Anvil uses far less of the Mac.
 - Open windows ask Docker and scan apps less often while nothing runs.
 - A process's state reads the same everywhere ("1 running · 1 crashed", "exited 1").
+- Dev's and Containers' All view says how many crashed beside how many run.
 - Containers' All row turns red when a container crashed, as Dev's does.
 - Plain buttons in Settings, sheets, Services and the Updates window, and the Serving button, show a hover.
 - In a narrow window the Containers list leaves the log more room, as Dev's does.

@@ -971,6 +971,20 @@ describe("dev", () => {
     expect($('.tabs [data-tab="overview"]').getAttribute("aria-selected")).toBe("true");
     w.mockLogs = null;
   });
+
+  test("All's heading counts the crashed processes beside the running ones", async () => {
+    await select("shop");
+    devTab().click();
+    await wait(80);
+    expect(chosen()).toBe("all");
+    expect($(".dev-head .dev-cmd").textContent).toBe("1 of 3 running");
+    expect($(".dev-head .dev-exit.bad").textContent).toBe("1 crashed");
+    item("proc:queue").click();
+    await wait(80);
+    expect($(".dev-head .dev-exit")).toBeNull();
+    item("all").click();
+    await wait(80);
+  });
 });
 
 describe("containers", () => {
@@ -1006,6 +1020,7 @@ describe("containers", () => {
     expect([dot("web"), dot("db"), dot("cache"), dot("worker")]).toEqual(["dot on", "dot on", "dot amber", "dot bad"]);
     // All: a crash wins over the running ones, as in Dev and the sidebar.
     expect(dot("all")).toBe("dot bad");
+    expect($('[data-panel="containers"] .dev-head .dev-exit.bad').textContent).toBe("1 crashed");
     expect(item("db").querySelector(".dev-exit")!.textContent).toBe(":5432 · healthy");
     expect(item("worker").querySelector(".dev-exit")!.textContent).toBe("exited 1");
     // Start, as in Dev: something is down. No Run nor Configure.

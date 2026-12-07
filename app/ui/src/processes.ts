@@ -159,6 +159,8 @@ export const runSummary = (running: number, crashed: number) =>
 
 /** How a process or container ended, wherever it is shown: "exited 1". */
 export const exitWord = (code: number | null | undefined) => (code == null ? "ended by a signal" : `exited ${code}`);
+/** "1 crashed" in red beside an All heading's count, as one process shows "exited 1". */
+export const crashedTag = (n: number) => (n ? [el("span", "dev-exit bad", `${n} crashed`)] : []);
 
 export const DOT = { running: "on", starting: "amber", crashed: "bad", stopped: "" };
 

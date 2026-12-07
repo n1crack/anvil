@@ -4,7 +4,7 @@ import { COLORS, barBtn } from "./dev";
 import { icon } from "./icons";
 import { line, streamPane } from "./stream";
 import { late } from "./late";
-import { DOT, containerRun, exitWord, containerState, procBtn, procBusy, procCache } from "./processes";
+import { DOT, containerRun, crashedTag, exitWord, containerState, procBtn, procBusy, procCache } from "./processes";
 import { type Sgr, sgr } from "./term";
 
 /* Containers tab: a Docker Compose app's services on the left, the chosen one's log live
@@ -218,7 +218,7 @@ export function drawContainers(name: string) {
   else if (!all.length) list.append(el("p", "dev-none", "The compose file has no services."));
 
   const one = all.find((x) => x.key === key);
-  if (!one) pane.heading("All", `${running} of ${all.length} running`);
+  if (!one) pane.heading("All", `${running} of ${all.length} running`, ...crashedTag(all.filter((x) => x.state === "crashed").length));
   else {
     const actions = pane.heading(one.name, one.busy ?? detail(one));
     if (!one.busy && up(one)) {

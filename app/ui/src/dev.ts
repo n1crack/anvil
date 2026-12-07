@@ -4,7 +4,7 @@ import { type Item as Proc, apply, items, labelSpan, plan } from "./confplan";
 import { type Tail, readTail, tail } from "./console";
 import { late } from "./late";
 import { icon } from "./icons";
-import { askProcs, confirmPop, devAll, devRows, drawProcs, exitWord, loadProcs, procBtn, procCache } from "./processes";
+import { askProcs, confirmPop, crashedTag, devAll, devRows, drawProcs, exitWord, loadProcs, procBtn, procCache } from "./processes";
 import { type Sgr, sgr } from "./term";
 import { line, streamPane } from "./stream";
 
@@ -414,7 +414,7 @@ export function drawDev(name: string) {
   if (configuring === name) return drawConf(name);
 
   const running = procs.filter((x) => x.running).length;
-  const anyBad = procs.some((x) => x.crashed);
+  const crashed = procs.filter((x) => x.crashed).length;
   const procCard = el("div", "group procs-list dev-card dev-procs");
   procCard.append(
     entry(name, {
@@ -423,7 +423,7 @@ export function drawDev(name: string) {
       color: "",
       running: !!running,
       starting: procs.some((x) => x.starting),
-      crashed: anyBad,
+      crashed: crashed > 0,
     }),
     ...procs.map((x) => entry(name, x)),
   );
@@ -432,7 +432,7 @@ export function drawDev(name: string) {
   list.replaceChildren(procCard, ...(cmdCard ? [cmdCard] : []));
 
   const one = items.find((x) => x.key === key);
-  if (!one) pane.heading("All processes", `${running} of ${procs.length} running`);
+  if (!one) pane.heading("All processes", `${running} of ${procs.length} running`, ...crashedTag(crashed));
   else if (one.run) {
     const c = one.run;
     const bad = c.exit && !c.running && c.exit.code !== 0 ? [el("span", "dev-exit bad", exitWord(c.exit.code))] : [];
