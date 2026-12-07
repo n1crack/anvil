@@ -4425,12 +4425,64 @@ describe("errors where they happen", () => {
     $('.modes [data-mode="apps"]').click();
     await wait(40);
 
+    // A process's Restart on the Overview: the header too, not over it in the banner.
+    await select("shop");
+    w.mockFail = { process_run: "Port 5174 is in use" };
+    ($$("#site .run-card .proc button").find((b) => b.textContent === "Restart") as HTMLElement).click();
+    await wait(120);
+    expect($("#site .run-error").textContent).toBe("Port 5174 is in use");
+    expect($("#error").hidden).toBe(true);
+    w.mockFail = null;
+    ($$("#site .run-card .proc button").find((b) => b.textContent === "Restart") as HTMLElement).click();
+    await wait(120);
+    expect($("#site .run-error").hidden).toBe(true);
+
     // An error with no place: the banner, dismissible.
     const app = await import("../src/app");
     app.showError("Something else");
     expect($("#error").hidden).toBe(false);
     $("#error-close").click();
     expect($("#error").hidden).toBe(true);
+  });
+});
+
+describe("welcome", () => {
+  test("no apps yet: the steps in order, and a failed step says why under itself", async () => {
+    const app = await import("../src/app");
+    const sites = w.mockSnap.sites;
+    const setupWas = w.mockSetup;
+    try {
+      w.mockSetup = { resolver: true, ports: true, trusted: true, php: false, shims: true };
+      w.mockSnap.sites = [];
+      w.refresh(); // the setup steps
+      await app.call("state");
+      await wait(80);
+      const titles = () => $$(".welcome-steps li strong").map((s) => s.textContent);
+      expect(titles()).toEqual(["Set up Anvil", "Install PHP", "Add your projects folder"]);
+      expect($$(".welcome-steps li.done strong").map((s) => s.textContent)).toEqual(["Set up Anvil"]);
+      const install = () => $$(".welcome-steps button").find((b) => b.textContent === "Install") as HTMLButtonElement;
+      w.mockFail = { setup_fix: "Couldn't download PHP 8.5.1: timed out" };
+      install().click();
+      await wait(150);
+      // Under Install PHP, not in the banner over the window.
+      const err = $(".welcome-steps .step-error");
+      expect(err.textContent).toBe("Couldn't download PHP 8.5.1: timed out");
+      expect(err.previousElementSibling!.querySelector("strong")!.textContent).toBe("Install PHP");
+      expect($("#error").hidden).toBe(true);
+      // Tried again and done: the error goes, the step is ticked.
+      w.mockFail = null;
+      install().click();
+      await wait(150);
+      expect($(".welcome-steps .step-error")).toBeNull();
+      expect($$(".welcome-steps li.done strong").map((s) => s.textContent)).toEqual(["Set up Anvil", "Install PHP"]);
+    } finally {
+      w.mockFail = null;
+      w.mockSetup = setupWas;
+      w.mockSnap.sites = sites;
+      w.refresh(); // the setup steps
+      await app.call("state");
+      await wait(80);
+    }
   });
 });
 

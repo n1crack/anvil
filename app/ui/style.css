@@ -4073,6 +4073,8 @@ body.updates:has(.upd-notes[hidden]) .upd-head { margin: auto 0; padding-bottom:
 .welcome-steps .done .step-text { color: var(--muted); }
 .welcome-steps .step-act { display: flex; flex: none; gap: 6px; }
 .welcome-steps .primary { flex: none; display: inline-flex; align-items: center; gap: 6px; }
-.welcome-steps .setup-conflict { margin: -6px 0 8px 34px; font-size: 12px; }
+.welcome-steps .setup-conflict,
+.welcome-steps .step-error { margin: -6px 0 8px 34px; font-size: 12px; }
+.welcome-steps .step-error { color: var(--danger); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 #site > .welcome { max-width: 560px; }
 .welcome .link { align-self: center; }

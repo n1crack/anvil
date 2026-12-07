@@ -87,12 +87,21 @@ export async function call(cmd: string, args?: Record<string, unknown>) {
     if (site) actionErrors.delete(site);
     render();
   } catch (e) {
-    // About the shown app: in its header; else in the banner.
-    if (site && site === selected && mode === "apps") {
-      actionErrors.set(site, String(e));
-      render();
-    } else showError(String(e), cmd);
+    actionFailed(site, cmd, e);
   }
+}
+
+/** An action about `site` went through: its header's error from an earlier one goes. */
+export function actionDone(site: string) {
+  if (actionErrors.delete(site) && site === selected) render();
+}
+
+/** A failed action: about the shown app, in its header; else in the banner. */
+export function actionFailed(site: string | null, cmd: string, e: unknown) {
+  if (site && site === selected && mode === "apps") {
+    actionErrors.set(site, String(e));
+    render();
+  } else showError(String(e), cmd);
 }
 
 const errors = new Map<string, string>(); // owner -> its error, see ownError
@@ -145,7 +154,11 @@ type SetupStep = [string, string, string, string]; // [step, button, while runni
 let setup: { st: any; steps: SetupStep[]; busy?: string } | null = null;
 
 /** Run one setup step; the titlebar and the welcome say it's running until it ends. */
+/** The last setup step that failed, and why: the welcome says it under that step. */
+let setupFailed: { step: string; msg: string } | null = null;
+
 async function runSetup(step: string, version?: string) {
+  setupFailed = null;
   loadSetup(step);
   try {
     const after = await invoke("setup_fix", { step, version });
@@ -153,7 +166,9 @@ async function runSetup(step: string, version?: string) {
     // the login keychain then takes it, with its own prompt.
     if (step === "all" && after && !after.trusted) await invoke("setup_fix", { step: "trust" });
   } catch (e) {
-    showError(String(e));
+    setupFailed = { step, msg: String(e) };
+    // Without the welcome (the title bar's bubble, over an app): the banner.
+    if (!$("#site .welcome")) showError(String(e));
   }
   loadSetup();
 }
@@ -662,6 +677,10 @@ export function welcome(root) {
     go,
   );
   for (const c of (machine && st?.conflicts) || []) steps.append(el("p", "setup-conflict", c));
+  const failed = (...ids: string[]) => {
+    if (setupFailed && ids.includes(setupFailed.step)) steps.append(el("p", "step-error", setupFailed.msg));
+  };
+  failed("all", "trust");
 
   let php: HTMLElement;
   if (busy === "php") php = running("Installing PHP…");
@@ -684,6 +703,7 @@ export function welcome(root) {
     php.append(pick, install);
   }
   step(2, !!st?.php, "Install PHP", "For PHP applications; others can be added later in Settings › PHP. No password needed.", php);
+  failed("php");
 
   const add = el("button", "primary", "Add Folder…");
   add.onclick = addAppsFolder;

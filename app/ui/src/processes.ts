@@ -1,5 +1,21 @@
 import type { AgentAction, Container, Overview, ProcessRow } from "./types";
-import { $, ago, cardHead, el, invoke, mode, popAt, renderSite, selected, showError, showTab, snap, tab } from "./app";
+import {
+  $,
+  actionDone,
+  actionFailed,
+  ago,
+  cardHead,
+  el,
+  invoke,
+  mode,
+  popAt,
+  renderSite,
+  selected,
+  showError,
+  showTab,
+  snap,
+  tab,
+} from "./app";
 import { late } from "./late";
 import { clock, shown } from "./live";
 import { keys } from "./platform";
@@ -73,8 +89,11 @@ export async function loadProcs(name, cmd = "processes", args = {}) {
   try {
     await askProcs(name, cmd, args);
     showError(null, cmd);
+    if (cmd !== "processes") actionDone(name);
   } catch (e) {
-    showError(String(e), cmd);
+    // A start or stop that failed belongs to the app; a poll that failed has no place.
+    if (cmd === "processes") showError(String(e), cmd);
+    else actionFailed(name, cmd, e);
     ok = false;
   }
   procAsking.set(name, procAsking.get(name)! - 1);
@@ -95,8 +114,9 @@ export async function containerRun(name, services, action, service?: string) {
   try {
     await askProcs(name, cmd, { service, action });
     showError(null, cmd);
+    actionDone(name);
   } catch (e) {
-    showError(String(e), cmd);
+    actionFailed(name, cmd, e);
   }
   for (const k of keys) procBusy.delete(k);
   if (selected === name) drawProcs(name);
