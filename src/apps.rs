@@ -1312,6 +1312,19 @@ mod tests {
     }
 
     #[test]
+    fn go_runs_on_the_newest_installed_toolchain_whatever_go_mod_says() {
+        // Installed lists are newest first, so the newest that satisfies go.mod is the newest;
+        // when none does, it is still the newest and Go's own "requires go >= ..." shows.
+        let dir = tempfile::tempdir().unwrap();
+        let installed = || vec!["1.27.2".to_string(), "1.26.0".to_string()];
+        for want in ["go 1.26", "go 1.27.2", "go 1.27.3", "go 1.28"] {
+            fs::write(dir.path().join("go.mod"), format!("module x\n\n{want}\n")).unwrap();
+            let pick = runtime_version_in("go", dir.path(), installed());
+            assert_eq!(pick.as_deref(), Some("1.27.2"), "{want}");
+        }
+    }
+
+    #[test]
     fn go_and_rust_default_commands_pick_the_binary() {
         use super::default_command;
         use std::fs;
