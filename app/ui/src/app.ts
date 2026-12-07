@@ -159,8 +159,8 @@ window.refresh = () => {
   // from elsewhere landing between that snapshot and the answer's arrival waits for the next signal.
   // ponytail: a Settings change landing within 0.5 s of a click here waits for the next refresh.
   const waiting = acting && Date.now() - actingAt < 2000;
-  if (waiting) refreshesSkipped++;
   const asked = !waiting && Date.now() - snapAt > 500 ? call("state", undefined, { skipSame: true }) : null;
+  if (!asked) refreshesSkipped++; // a signal that read nothing: the command it belongs to may need a read
   window.loadServices?.();
   loadSetup();
   return asked;
