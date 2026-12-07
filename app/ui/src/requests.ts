@@ -91,12 +91,16 @@ function build(s) {
 
 async function load(v) {
   const token = ++v.token;
+  v.failed = false;
   $(".req-clear", v.node).hidden = !filtered(v);
   let page;
   try {
     page = await invoke("requests_read", { site: v.site, filter: filter(v), before: null });
   } catch (e) {
-    if (token === v.token) empty(v, String(e), true);
+    if (token === v.token) {
+      v.failed = true;
+      empty(v, String(e), true);
+    }
     return;
   }
   if (token !== v.token) return;
@@ -230,7 +234,9 @@ function next() {
 
 export async function tick() {
   const v = rv;
-  if (!v?.page || !v.node.isConnected || v.node.closest("[hidden]")) return poll(false);
+  if (!v || !v.node.isConnected || v.node.closest("[hidden]")) return poll(false);
+  // The first page is still on its way: ask again at the next beat (a failed read stops here).
+  if (!v.page) return v.failed ? poll(false) : undefined;
   if (!shown() || v.tailing) return;
   quiet++;
   const token = v.token;

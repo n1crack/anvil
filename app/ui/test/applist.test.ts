@@ -143,4 +143,59 @@ describe("loads wait for the selection to settle", () => {
     $('#site .tabs [data-tab="overview"]').click();
     await wait(30);
   });
+
+  test("a click loads at once", async () => {
+    w.mockCalls.length = 0;
+    $('#list [data-name="shop"]').click();
+    await wait(30);
+    expect(asked("git_info")).toEqual([["git_info", { site: "shop" }]]);
+  });
+
+  test("an answer for an app no longer shown draws nothing", async () => {
+    $('#list [data-name="vuefinder"]').click();
+    await wait(300);
+    // The first git_info to answer says "stale-shop", the next ones "main".
+    let answers = 0;
+    w.mockGit = {
+      get branch() {
+        return answers++ ? "main" : "stale-shop";
+      },
+    };
+    w.mockDelay = { git_info: 120 };
+    w.mockCalls.length = 0;
+    $('#list [data-name="shop"]').click(); // asks git for shop, slowly
+    await wait(20);
+    $('#list [data-name="vuefinder"]').click();
+    await wait(400);
+    w.mockDelay = {};
+    delete w.mockGit;
+    expect(asked("git_info").map(([, a]) => a.site)).toEqual(["shop", "vuefinder"]);
+    expect($("#site .site-name").textContent).toBe("vuefinder");
+    expect($('#site [data-panel="git"]').textContent).not.toContain("stale-shop");
+    expect($('#site [data-panel="git"]').textContent).toContain("main");
+  });
+
+  test("live requests keep coming when the first read is slow", async () => {
+    const names = $$("#list .item").map((r) => r.dataset.name);
+    const start = names[names.indexOf("vuefinder") - 1];
+    $('#list [data-name="' + start + '"]').click();
+    await wait(300);
+    $('#site .tabs [data-tab="requests"]').click();
+    await wait(300);
+    for (const slow of [150, 400]) {
+      $('#list [data-name="' + start + '"]').focus();
+      w.mockDelay = { requests_read: slow };
+      down();
+      await wait(50);
+      w.mockCalls.length = 0;
+      await wait(2600);
+      expect(asked("requests_tail").length, `first read ${slow} ms`).toBeGreaterThan(0);
+      expect($("#site .site-name").textContent).toBe("vuefinder");
+      $('#list [data-name="' + start + '"]').click();
+      await wait(100);
+    }
+    w.mockDelay = {};
+    $('#site .tabs [data-tab="overview"]').click();
+    await wait(30);
+  }, 20000);
 });
