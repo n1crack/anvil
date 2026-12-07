@@ -4389,6 +4389,7 @@ describe("Overview debug line", () => {
     shop().browser = false;
     w.mockBrowser = undefined;
     w.mockDumpsMore = undefined;
+    w.mockDumps = undefined;
     localStorage.removeItem("debug-cleared:shop");
   });
 
@@ -4430,6 +4431,19 @@ describe("Overview debug line", () => {
     expect(dd().textContent).toBe("3 dumps");
     localStorage.setItem("debug-cleared:shop", "1796640003.2");
     await reopen();
+    expect(dd().textContent).toBe("1 dump");
+  });
+
+  test("a read that resets replaces the count: a log with only its old copy is read from 0 again, not added twice", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const one = { t: 1796640001, kind: "dump", file: "a.php", line: 1, method: null, url: null, text: "1" };
+    w.mockDumps = () => ({ dumps: [one], end: 0, reset: true });
+    vi.setSystemTime(Date.now() + 240000);
+    await reopen();
+    expect(dd().textContent).toBe("1 dump");
+    vi.setSystemTime(Date.now() + 10000);
+    await reopen();
+    expect(calls("dumps").filter(([, a]) => a.site === "shop").at(-1)![1].from).toBe(0);
     expect(dd().textContent).toBe("1 dump");
   });
 });
@@ -4891,6 +4905,19 @@ describe("debug", () => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     await vi.advanceTimersByTimeAsync(3000);
     expect(calls("dumps")).toHaveLength(n);
+  });
+
+  test("a read that resets replaces the rows: from 0 again, the same dump is one row", async () => {
+    const one = { t: 1796640001, kind: "dump", file: "a.php", line: 1, method: null, url: null, text: "1" };
+    w.mockDumps = () => ({ dumps: [one], end: 0, reset: true });
+    await open(false);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    $('.tabs [data-tab="overview"]').click();
+    $('.tabs [data-tab="debug"]').click();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(calls("dumps").at(-1)![1]).toEqual({ site: "shop", from: 0 });
+    expect(rows()).toHaveLength(1);
+    w.mockDumps = undefined;
   });
 
   test("without the bridge: no Browser segment, and a link to turn it on", async () => {

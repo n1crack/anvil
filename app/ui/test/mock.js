@@ -1263,6 +1263,7 @@ const mockHandle = (cmd, a) => {
     case "browser_status":
       return window.mockBrowser ?? { on: true, errors: 0, since: null, blocked: false };
     case "dumps":
+      if (window.mockDumps) return window.mockDumps(a);
       if (window.mockDumpsMore && a.from === 512) return window.mockDumpsMore;
       return a.from === 0 && a.site === "shop"
         ? {
@@ -1280,9 +1281,9 @@ const mockHandle = (cmd, a) => {
               { t: 1796640003.2, kind: "dd", file: "routes/web.php", line: 18, method: "GET", url: "/cart", text: '"cart is empty"' },
             ],
             end: 512,
-            reset: false,
+            reset: true,
           }
-        : { on: true, dumps: [], end: 512, reset: false };
+        : { on: true, dumps: [], end: 512, reset: a.from === 0 };
     case "browser_events":
       return {
         groups: [
