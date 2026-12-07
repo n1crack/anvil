@@ -1073,6 +1073,234 @@ fn audit_command(
     })
 }
 
+/* ---------- OSV (Cargo and Go) ---------- */
+
+/// What OSV is asked about: (name, version, OSV ecosystem).
+type OsvQuery = (String, String, &'static str);
+
+/// The crates.io packages of a Cargo.lock; path, git and workspace members have no `registry+` source.
+fn osv_cargo_queries(lock: &str) -> Vec<OsvQuery> {
+    let t: toml::Table = lock.parse().unwrap_or_default();
+    let str_of = |p: &toml::Value, k: &str| p.get(k).and_then(|v| v.as_str()).map(String::from);
+    t.get("package")
+        .and_then(|p| p.as_array())
+        .into_iter()
+        .flatten()
+        .filter(|p| str_of(p, "source").is_some_and(|s| s.starts_with("registry+")))
+        .filter_map(|p| Some((str_of(p, "name")?, str_of(p, "version")?, "crates.io")))
+        .collect()
+}
+
+/// Every `require` of a go.mod, indirect ones too, except modules replaced by a local path.
+fn osv_go_queries(text: &str) -> Vec<OsvQuery> {
+    let (mut require, mut replace) = (Vec::new(), Vec::new());
+    let mut block = "";
+    for line in text.lines() {
+        let t = line.split("//").next().unwrap_or("").trim();
+        if block.is_empty() {
+            match t.split_once(' ') {
+                Some((k @ ("require" | "replace"), "(")) => block = k,
+                Some(("require", r)) => require.push(r),
+                Some(("replace", r)) => replace.push(r),
+                _ => {}
+            }
+        } else if t == ")" {
+            block = "";
+        } else if block == "require" {
+            require.push(t);
+        } else {
+            replace.push(t);
+        }
+    }
+    let local: Vec<&str> = replace
+        .iter()
+        .filter_map(|r| r.split_once("=>"))
+        .filter(|(_, to)| to.trim().starts_with(['.', '/']))
+        .filter_map(|(from, _)| from.split_whitespace().next())
+        .collect();
+    require
+        .iter()
+        .filter_map(|r| {
+            let mut w = r.split_whitespace();
+            Some((w.next()?.to_string(), w.next()?.to_string(), "Go"))
+        })
+        .filter(|(n, _, _)| !local.contains(&n.as_str()))
+        .collect()
+}
+
+/// The `querybatch` body for up to 1000 queries.
+fn osv_body(queries: &[OsvQuery]) -> Value {
+    let q = |(name, version, eco): &OsvQuery| serde_json::json!({"package": {"name": name, "ecosystem": eco}, "version": version});
+    serde_json::json!({"queries": queries.iter().map(q).collect::<Vec<_>>()})
+}
+
+/// Every distinct vulnerability id of a `querybatch` answer.
+fn osv_ids(batch: &Value) -> Vec<String> {
+    let ids: std::collections::BTreeSet<&str> = batch["results"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|r| r["vulns"].as_array().into_iter().flatten())
+        .filter_map(|v| v["id"].as_str())
+        .collect();
+    ids.into_iter().map(String::from).collect()
+}
+
+/// Where `version` is affected: the `introduced` and `fixed` events around it, as
+/// (fixed, ">=a <b"); the first fixed event when none of the ranges holds it.
+fn osv_fixed(vuln: &Value, name: &str, version: &str) -> (Option<String>, Option<String>) {
+    let mut first = None;
+    for r in vuln["affected"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| a["package"]["name"] == name)
+        .flat_map(|a| a["ranges"].as_array().into_iter().flatten())
+    {
+        let mut from = "0";
+        for ev in r["events"].as_array().into_iter().flatten() {
+            if let Some(i) = ev["introduced"].as_str() {
+                from = i;
+            } else if let Some(f) = ev["fixed"].as_str() {
+                let from = from.trim_end_matches("-0");
+                let range = if nums(from) == [0; 3] {
+                    format!("<{f}")
+                } else {
+                    format!(">={from} <{f}")
+                };
+                let hit = (Some(f.to_string()), Some(range));
+                if nums(from) <= nums(version) && nums(version) < nums(f) {
+                    return hit;
+                }
+                first = first.or(Some(hit));
+            }
+        }
+    }
+    first.unwrap_or((None, None))
+}
+
+/// The advisories for `queries` from OSV's answers: `batch` is `querybatch`'s, `vulns`
+/// the `/v1/vulns/{id}` documents by id. An entry that is an alias of one already
+/// listed for the package (GHSA of a RUSTSEC) is left out.
+fn osv_advisories(
+    queries: &[OsvQuery],
+    batch: &Value,
+    vulns: &HashMap<String, Value>,
+) -> Vec<Advisory> {
+    let mut out = Vec::new();
+    let results = batch["results"].as_array().into_iter().flatten();
+    for ((name, version, _), r) in queries.iter().zip(results) {
+        let mut seen: Vec<&str> = Vec::new();
+        for id in r["vulns"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v["id"].as_str())
+        {
+            let Some(v) = vulns.get(id).filter(|_| !seen.contains(&id)) else {
+                continue;
+            };
+            let aliases: Vec<&str> = v["aliases"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|a| a.as_str())
+                .collect();
+            seen.push(id);
+            seen.extend(&aliases);
+            let s = |x: &Value| x.as_str().filter(|t| !t.is_empty()).map(String::from);
+            let refs = v["references"].as_array().into_iter().flatten();
+            let (fixed, range) = osv_fixed(v, name, version);
+            out.push(Advisory {
+                package: name.clone(),
+                version: Some(version.clone()),
+                severity: s(&v["database_specific"]["severity"])
+                    .map_or_else(|| "unknown".into(), |t| t.to_lowercase()),
+                title: s(&v["summary"])
+                    .or_else(|| v["details"].as_str()?.lines().next().map(String::from))
+                    .unwrap_or_else(|| id.into()),
+                url: refs
+                    .filter(|r| r["type"] == "ADVISORY")
+                    .find_map(|r| s(&r["url"]))
+                    .or_else(|| Some(format!("https://osv.dev/vulnerability/{id}"))),
+                fixed,
+                cve: aliases
+                    .iter()
+                    .find(|a| a.starts_with("CVE-"))
+                    .map(|a| a.to_string()),
+                range,
+            });
+        }
+    }
+    out
+}
+
+/// POST `body` as JSON to osv.dev; None when it can't be reached or sends garbage.
+fn osv_post(url: &str, body: &Value) -> Option<Value> {
+    let body = body.to_string();
+    let args = [
+        "-sfL",
+        "--compressed",
+        "--max-time",
+        "30",
+        "-A",
+        "anvil (local dev environment)",
+        "-H",
+        "Content-Type: application/json",
+        "-d",
+        &body,
+    ];
+    serde_json::from_slice(&crate::curl(&args, url).ok()?).ok()
+}
+
+/// The audit of Cargo.lock or go.mod through osv.dev: names and versions leave the machine.
+fn osv_audit(dir: &Path, eco: &str) -> anyhow::Result<Vec<Advisory>> {
+    let (file, parse): (_, fn(&str) -> Vec<OsvQuery>) = match eco {
+        "cargo" => ("Cargo.lock", osv_cargo_queries),
+        _ => ("go.mod", osv_go_queries),
+    };
+    let Ok(text) = fs::read_to_string(dir.join(file)) else {
+        anyhow::bail!("No lock file to audit yet: install the packages first");
+    };
+    let unreachable = || anyhow::anyhow!("Couldn't reach osv.dev");
+    let queries = parse(&text);
+    let mut batch = serde_json::json!({"results": []});
+    for chunk in queries.chunks(1000) {
+        let answer = osv_post("https://api.osv.dev/v1/querybatch", &osv_body(chunk))
+            .ok_or_else(unreachable)?;
+        let results = batch["results"].as_array_mut().unwrap();
+        // One answer per query, in order; a short one would shift the rest.
+        let got = answer["results"]
+            .as_array()
+            .filter(|r| r.len() == chunk.len());
+        results.extend(got.ok_or_else(unreachable)?.iter().cloned());
+    }
+    let ids = osv_ids(&batch);
+    let vulns = Mutex::new(HashMap::new());
+    let failed = std::sync::atomic::AtomicBool::new(false);
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|sc| {
+        for _ in 0..8.min(ids.len()) {
+            sc.spawn(|| {
+                while let Some(id) = ids.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    match fetch(&format!("https://api.osv.dev/v1/vulns/{id}")) {
+                        Some(v) => drop(vulns.lock().unwrap().insert(id.clone(), v)),
+                        None => failed.store(true, Ordering::Relaxed),
+                    }
+                }
+            });
+        }
+    });
+    if failed.into_inner() {
+        return Err(unreachable());
+    }
+    Ok(osv_advisories(
+        &queries,
+        &batch,
+        &vulns.into_inner().unwrap(),
+    ))
+}
+
 /// The most severe first, then by package.
 fn severity_rank(s: &str) -> u8 {
     match s {
@@ -1094,6 +1322,9 @@ pub fn audit(dir: &Path, eco: &str, cfg: &crate::Config) -> anyhow::Result<Vec<A
         .iter()
         .find(|e| e.id == eco)
         .with_context(|| format!("No {eco} packages in {}", dir.display()))?;
+    if matches!(eco, "cargo" | "go") {
+        return osv_audit(dir, eco).map(sorted);
+    }
     let (kind, tool, args) = audit_command(e, dir)?;
     let (program, pre, env) = match tool {
         "composer" | "npm" => crate::shims::resolve(tool, dir, cfg)?,
@@ -1163,7 +1394,11 @@ pub fn audit(dir: &Path, eco: &str, cfg: &crate::Config) -> anyhow::Result<Vec<A
                     .map(|(_, v)| v.clone())
             });
     }
-    // Yarn classic repeats an advisory for each path to the package.
+    Ok(sorted(list))
+}
+
+/// The most severe first; yarn classic repeats an advisory for each path to the package.
+fn sorted(mut list: Vec<Advisory>) -> Vec<Advisory> {
     list.sort_by(|a, b| {
         (severity_rank(&a.severity), &a.package, &a.version, &a.title).cmp(&(
             severity_rank(&b.severity),
@@ -1173,7 +1408,7 @@ pub fn audit(dir: &Path, eco: &str, cfg: &crate::Config) -> anyhow::Result<Vec<A
         ))
     });
     list.dedup();
-    Ok(list)
+    list
 }
 
 /// The Packages tab's "Switch to pnpm" (`anvil app pnpm`) for an npm or yarn app, only
@@ -2253,6 +2488,114 @@ renamed = { package = "real-name", version = "0.3" }
                 ("psy/psysh".into(), v("0.12.4")),
                 ("laravel/forge-cli".into(), None),
             ]
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn osv_fixture(name: &str) -> String {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/osv")
+            .join(name);
+        fs::read_to_string(path).unwrap()
+    }
+
+    #[test]
+    fn osv_queries_of_cargo_and_go() {
+        let lock = r#"
+[[package]]
+name = "anvil"
+version = "0.1.0"
+
+[[package]]
+name = "time"
+version = "0.1.43"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "forked"
+version = "1.0.0"
+source = "git+https://github.com/x/forked#abc"
+"#;
+        let q = |n: &str, v: &str, e| (n.to_string(), v.to_string(), e);
+        assert_eq!(
+            osv_cargo_queries(lock),
+            vec![q("time", "0.1.43", "crates.io")]
+        );
+        let gomod = "module x\n\ngo 1.22\n\nrequire (\n\tgolang.org/x/text v0.3.0\n\tgithub.com/a/b v2.0.0+incompatible // indirect\n\tgithub.com/local/c v1.0.0\n)\n\nrequire github.com/d/e v1.2.3\n\nreplace github.com/local/c => ../c\n\nreplace (\n\tgithub.com/d/e v1.2.3 => github.com/fork/e v1.2.4\n)\n";
+        assert_eq!(
+            osv_go_queries(gomod),
+            vec![
+                q("golang.org/x/text", "v0.3.0", "Go"),
+                q("github.com/a/b", "v2.0.0+incompatible", "Go"),
+                q("github.com/d/e", "v1.2.3", "Go"),
+            ]
+        );
+    }
+
+    #[test]
+    fn osv_answers_become_advisories() {
+        let queries = vec![
+            ("time".to_string(), "0.1.43".to_string(), "crates.io"),
+            ("golang.org/x/text".to_string(), "v0.3.0".to_string(), "Go"),
+            ("clean".to_string(), "1.0.0".to_string(), "Go"),
+        ];
+        let body = osv_body(&queries);
+        assert_eq!(body["queries"][1]["package"]["ecosystem"], "Go");
+        assert_eq!(body["queries"][1]["version"], "v0.3.0");
+        let batch: Value = serde_json::from_str(&osv_fixture("querybatch.json")).unwrap();
+        // GO-2022-1059 is an alias of the GHSA entry, so it is asked for too.
+        assert_eq!(
+            osv_ids(&batch),
+            ["GHSA-69ch-w2m2-3vjp", "GO-2022-1059", "RUSTSEC-2020-0071"]
+        );
+        let vulns: HashMap<String, Value> = ["RUSTSEC-2020-0071", "GHSA-69ch-w2m2-3vjp"]
+            .iter()
+            .map(|id| {
+                let text = osv_fixture(&format!("{id}.json"));
+                (id.to_string(), serde_json::from_str(&text).unwrap())
+            })
+            .collect();
+        let list = sorted(osv_advisories(&queries, &batch, &vulns));
+        assert_eq!(
+            list,
+            vec![
+                Advisory {
+                    package: "golang.org/x/text".into(),
+                    version: Some("v0.3.0".into()),
+                    severity: "high".into(),
+                    title: "golang.org/x/text/language Denial of service via crafted Accept-Language header".into(),
+                    url: Some("https://nvd.nist.gov/vuln/detail/CVE-2022-32149".into()),
+                    fixed: Some("0.3.8".into()),
+                    cve: Some("CVE-2022-32149".into()),
+                    range: Some("<0.3.8".into()),
+                },
+                Advisory {
+                    package: "time".into(),
+                    version: Some("0.1.43".into()),
+                    severity: "unknown".into(),
+                    title: "Potential segfault in the time crate".into(),
+                    url: Some("https://rustsec.org/advisories/RUSTSEC-2020-0071.html".into()),
+                    fixed: Some("0.2.0".into()),
+                    cve: Some("CVE-2020-26235".into()),
+                    range: Some("<0.2.0".into()),
+                },
+            ]
+        );
+    }
+
+    /// Asks osv.dev for real: `cargo test live_osv -- --ignored`.
+    #[test]
+    #[ignore]
+    fn live_osv_knows_time_0_1_43() {
+        let dir = std::env::temp_dir().join(format!("anvil-osv-live-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let lock = "[[package]]\nname = \"time\"\nversion = \"0.1.43\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+        fs::write(dir.join("Cargo.lock"), lock).unwrap();
+        let list = osv_audit(&dir, "cargo").unwrap();
+        println!("{list:#?}");
+        assert!(
+            list.iter().any(|a| a.fixed.as_deref() == Some("0.2.23")
+                && a.cve.as_deref() == Some("CVE-2020-26235"))
         );
         fs::remove_dir_all(&dir).unwrap();
     }

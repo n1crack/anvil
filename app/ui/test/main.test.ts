@@ -2434,6 +2434,40 @@ describe("packages", () => {
     expect(foot().querySelector(".pkg-switch")).toBeNull();
   });
 
+  test("Cargo and Go apps offer Check security too, which asks for an audit of each", async () => {
+    const pkgs = w.mockPackages;
+    const eco = (id: string, label: string, lock: string, name: string) => ({
+      id,
+      label,
+      manager: null,
+      lock,
+      facts: [],
+      installed: null,
+      packages: [{ name, constraint: "1", version: "1.0.0", dev: false }],
+      locked: [],
+      scripts: [],
+    });
+    try {
+      w.mockPackages = {
+        ...pkgs,
+        ecosystems: [eco("cargo", "Cargo", "Cargo.lock", "serde"), eco("go", "Go", "go.mod", "golang.org/x/text")],
+      };
+      await w.renderPackages({ name: "shop" });
+      expect($$(".pkg-checkbar button").map((b) => b.textContent)).toEqual(["Check for updates", "Check security"]);
+      const before = calls("package_audit").length;
+      $(".pkg-check-security").click();
+      await wait(80);
+      expect(
+        calls("package_audit")
+          .slice(before)
+          .map(([, a]) => a.ecosystem),
+      ).toEqual(["cargo", "go"]);
+    } finally {
+      w.mockPackages = pkgs;
+      await w.renderPackages({ name: "shop" });
+    }
+  });
+
   test("a manager with nothing installed says so, and Install is the stronger button", async () => {
     expect($$(".pkg-mgr .pkg-install").map((b) => b.className)).toEqual(["pkg-btn pkg-install", "pkg-btn pkg-install"]);
     await select("vuefinder");

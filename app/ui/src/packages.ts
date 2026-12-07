@@ -19,7 +19,7 @@ export const pkgAudits = new Map<string, Record<string, any>>();
 // Checks on their way: `name` for updates, `name:eco` for an audit.
 const busy = new Set<string>();
 // Ecosystems whose package manager has an audit Anvil runs.
-const AUDITED = new Set(["composer", "npm"]);
+const AUDITED = new Set(["composer", "npm", "cargo", "go"]);
 const REGISTRY = {
   composer: "https://packagist.org/packages/",
   npm: "https://www.npmjs.com/package/",
