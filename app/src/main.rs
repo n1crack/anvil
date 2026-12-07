@@ -3913,7 +3913,7 @@ const TERMINALS: [&str; 8] = [
     "Hyper",
 ];
 
-const EDITORS: [&str; 10] = [
+const EDITORS: [&str; 12] = [
     "PhpStorm",
     "Visual Studio Code",
     "Cursor",
@@ -3922,6 +3922,8 @@ const EDITORS: [&str; 10] = [
     "Nova",
     "WebStorm",
     "IntelliJ IDEA",
+    "RustRover",
+    "GoLand",
     "Windsurf",
     "Fleet",
 ];

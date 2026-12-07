@@ -404,6 +404,12 @@ pub const DESKTOP_APPS: [(&str, &str, &[&str]); 31] = [
     ),
     (
         "editor",
+        "RustRover",
+        &["rustrover", "com.jetbrains.RustRover"],
+    ),
+    ("editor", "GoLand", &["goland", "com.jetbrains.GoLand"]),
+    (
+        "editor",
         "IntelliJ IDEA",
         &[
             "idea",

@@ -627,6 +627,17 @@ pub fn strip_ansi(s: &str) -> String {
 pub fn editor_command(editor: &str, file: &Path, line: u32) -> (String, Vec<String>) {
     let f = file.display().to_string();
     let at = format!("{f}:{line}");
+    if cfg!(target_os = "macos") {
+        let user = crate::user_home().join("Applications");
+        let dirs = [
+            Path::new("/Applications"),
+            user.as_path(),
+            Path::new("/Applications/Utilities"),
+        ];
+        if let Some(c) = bundle_command(editor, file, line, &dirs) {
+            return c;
+        }
+    }
     let (cli, args) = match editor {
         "Zed" => ("zed", vec![at]),
         "Visual Studio Code" => ("code", vec!["-g".into(), at]),
@@ -636,7 +647,9 @@ pub fn editor_command(editor: &str, file: &Path, line: u32) -> (String, Vec<Stri
         }
         "VSCodium" | "Cursor" | "Windsurf" => ("", vec!["-g".into(), at]),
         "Sublime Text" => ("", vec![at]),
-        "WebStorm" | "IntelliJ IDEA" => ("", vec!["--line".into(), line.to_string(), f]),
+        "WebStorm" | "IntelliJ IDEA" | "RustRover" | "GoLand" => {
+            ("", vec!["--line".into(), line.to_string(), f])
+        }
         "Kate" => ("", vec!["-l".into(), line.to_string(), f]),
         "Text Editor" => ("", vec![format!("+{line}"), f]),
         _ => ("", vec![f]),
@@ -647,6 +660,38 @@ pub fn editor_command(editor: &str, file: &Path, line: u32) -> (String, Vec<Stri
     }
     let cli = if cli.is_empty() { editor } else { cli };
     (cli.into(), args)
+}
+
+/// macOS: the editor's own CLI inside its app (it needs no shell command installed), or
+/// for JetBrains IDEs their launcher form, with the line. `dirs` are the app folders.
+fn bundle_command(
+    editor: &str,
+    file: &Path,
+    line: u32,
+    dirs: &[&Path],
+) -> Option<(String, Vec<String>)> {
+    let f = file.display().to_string();
+    let at = format!("{f}:{line}");
+    let app = dirs
+        .iter()
+        .map(|d| d.join(format!("{editor}.app")))
+        .find(|a| a.exists())?;
+    let (cli, args) = match editor {
+        "Visual Studio Code" => ("Contents/Resources/app/bin/code", vec!["-g".into(), at]),
+        "Cursor" => ("Contents/Resources/app/bin/cursor", vec!["-g".into(), at]),
+        "Windsurf" => ("Contents/Resources/app/bin/windsurf", vec!["-g".into(), at]),
+        "VSCodium" => ("Contents/Resources/app/bin/codium", vec!["-g".into(), at]),
+        "Sublime Text" => ("Contents/SharedSupport/bin/subl", vec![at]),
+        "Zed" => ("Contents/MacOS/cli", vec![at]),
+        "PhpStorm" | "WebStorm" | "IntelliJ IDEA" | "RustRover" | "GoLand" => {
+            let mut args = vec!["-na".into(), app.display().to_string()];
+            args.extend(["--args".into(), "--line".into(), line.to_string(), f]);
+            return Some(("open".into(), args));
+        }
+        _ => return None,
+    };
+    let cli = app.join(cli);
+    cli.exists().then(|| (cli.display().to_string(), args))
 }
 
 /* ---------- Retention: logs don't grow without end ---------- */
@@ -923,6 +968,61 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn mac_editors_use_the_cli_inside_their_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let touch = |p: &str| {
+            let p = root.join(p);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, "").unwrap();
+        };
+        touch("Cursor.app/Contents/Resources/app/bin/cursor");
+        touch("Sublime Text.app/Contents/SharedSupport/bin/subl");
+        touch("Zed.app/Contents/MacOS/cli");
+        fs::create_dir_all(root.join("GoLand.app")).unwrap();
+        fs::create_dir_all(root.join("Windsurf.app")).unwrap(); // its CLI is missing
+        let (none, f) = (root.join("nowhere"), Path::new("/a/X.php"));
+        let dirs = [none.as_path(), root];
+        let cmd = |e| bundle_command(e, f, 7, &dirs);
+        let app = |p: &str| root.join(p).display().to_string();
+        assert_eq!(
+            cmd("Cursor"),
+            Some((
+                app("Cursor.app/Contents/Resources/app/bin/cursor"),
+                vec!["-g".into(), "/a/X.php:7".into()]
+            ))
+        );
+        assert_eq!(
+            cmd("Sublime Text"),
+            Some((
+                app("Sublime Text.app/Contents/SharedSupport/bin/subl"),
+                vec!["/a/X.php:7".into()]
+            ))
+        );
+        assert_eq!(
+            cmd("Zed"),
+            Some((app("Zed.app/Contents/MacOS/cli"), vec!["/a/X.php:7".into()]))
+        );
+        let (bin, args) = cmd("GoLand").unwrap();
+        assert_eq!(bin, "open");
+        assert_eq!(
+            args,
+            [
+                "-na",
+                &app("GoLand.app"),
+                "--args",
+                "--line",
+                "7",
+                "/a/X.php"
+            ]
+        );
+        // Not installed, no CLI inside, or not known: today's behaviour.
+        assert_eq!(cmd("PhpStorm"), None);
+        assert_eq!(cmd("Windsurf"), None);
+        assert_eq!(cmd("Nova"), None);
     }
 
     const LARAVEL: &str = "[2026-05-30 15:12:40] local.INFO: Started {\"user\":1} []
