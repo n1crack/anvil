@@ -724,12 +724,28 @@ fn bundle_command(
         .map(|d| d.join(format!("{editor}.app")))
         .find(|a| a.exists())?;
     let (cli, args) = match editor {
-        "Visual Studio Code" => ("Contents/Resources/app/bin/code", vec!["-g".into(), at]),
-        "Cursor" => ("Contents/Resources/app/bin/cursor", vec!["-g".into(), at]),
-        "Windsurf" => ("Contents/Resources/app/bin/windsurf", vec!["-g".into(), at]),
-        "VSCodium" => ("Contents/Resources/app/bin/codium", vec!["-g".into(), at]),
-        "Sublime Text" => ("Contents/SharedSupport/bin/subl", vec![at]),
-        "Zed" => ("Contents/MacOS/cli", vec![at]),
+        "Visual Studio Code" => (
+            &["Contents/Resources/app/bin/code"][..],
+            vec!["-g".into(), at],
+        ),
+        // Cursor's own "Install 'cursor' command" links to bin/code.
+        "Cursor" => (
+            &[
+                "Contents/Resources/app/bin/cursor",
+                "Contents/Resources/app/bin/code",
+            ][..],
+            vec!["-g".into(), at],
+        ),
+        "Windsurf" => (
+            &["Contents/Resources/app/bin/windsurf"][..],
+            vec!["-g".into(), at],
+        ),
+        "VSCodium" => (
+            &["Contents/Resources/app/bin/codium"][..],
+            vec!["-g".into(), at],
+        ),
+        "Sublime Text" => (&["Contents/SharedSupport/bin/subl"][..], vec![at]),
+        "Zed" => (&["Contents/MacOS/cli"][..], vec![at]),
         "PhpStorm" | "WebStorm" | "IntelliJ IDEA" | "RustRover" | "GoLand" => {
             let mut args = vec!["-na".into(), app.display().to_string()];
             args.extend(["--args".into(), "--line".into(), line.to_string(), f]);
@@ -737,8 +753,8 @@ fn bundle_command(
         }
         _ => return None,
     };
-    let cli = app.join(cli);
-    cli.exists().then(|| (cli.display().to_string(), args))
+    let cli = cli.iter().map(|c| app.join(c)).find(|c| c.exists())?;
+    Some((cli.display().to_string(), args))
 }
 
 /* ---------- Retention: logs don't grow without end ---------- */
@@ -1026,7 +1042,7 @@ mod tests {
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(p, "").unwrap();
         };
-        touch("Cursor.app/Contents/Resources/app/bin/cursor");
+        touch("Cursor.app/Contents/Resources/app/bin/code");
         touch("Sublime Text.app/Contents/SharedSupport/bin/subl");
         touch("Zed.app/Contents/MacOS/cli");
         fs::create_dir_all(root.join("GoLand.app")).unwrap();
@@ -1038,7 +1054,7 @@ mod tests {
         assert_eq!(
             cmd("Cursor"),
             Some((
-                app("Cursor.app/Contents/Resources/app/bin/cursor"),
+                app("Cursor.app/Contents/Resources/app/bin/code"),
                 vec!["-g".into(), "/a/X.php:7".into()]
             ))
         );

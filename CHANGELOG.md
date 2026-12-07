@@ -27,7 +27,8 @@ contain breaking changes.
 - WordPress apps list `wp-content/debug.log` in Logs, with PHP fatal errors and warnings at the right level.
 - A crashed Rust build says its first compiler error and where, not cargo's summary.
 - Go apps that keep their main package in `cmd/<name>`, and Rust crates with a second binary beside the main one, run without a custom command.
-- Editor links open the right line in Cursor, Windsurf, VSCodium, Sublime Text, WebStorm and IntelliJ on macOS, and in VS Code, Zed and PhpStorm without their shell command; RustRover and GoLand are listed.
+- Editor links open at the line in more macOS editors, even without their shell command.
+- RustRover and GoLand can be chosen as the editor.
 - A Rust, Go, .NET or Python app's frontend `dev` script (Vite, Tailwind) shows as a process again.
 - The `laravel` command reaches the Laravel CLI even when Anvil has no PHP installed.
 - A Rust or Go app's other processes build with the app's own toolchain instead of a second copy.
