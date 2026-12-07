@@ -701,7 +701,8 @@ function pinsSection(name, p) {
     reset.onclick = () => save(s?.worktree_of ? defaults : null);
     acts.append(reset);
   }
-  const add = el("button", "text-act pkg-pin-add", "+ Add");
+  const add = el("button", "text-act pkg-pin-add");
+  add.append(icon("plus"), "Add");
   add.title = "Pin another installed package to this list";
   add.onclick = () => pinPop(add, p, pins, save);
   acts.append(add);

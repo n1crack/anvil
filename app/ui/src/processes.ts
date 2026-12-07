@@ -153,6 +153,13 @@ export function containerState(c: Container): "running" | "starting" | "crashed"
   if (c.state === "restarting") return "starting";
   return c.state === "exited" && c.exit_code ? "crashed" : "stopped";
 }
+/** An app's processes in a few words, the same in its header and on its Overview. */
+export const runSummary = (running: number, crashed: number) =>
+  [running && `${running} running`, crashed && `${crashed} crashed`].filter(Boolean).join(" · ") || "Stopped";
+
+/** How a process or container ended, wherever it is shown: "exited 1". */
+export const exitWord = (code: number | null | undefined) => (code == null ? "ended by a signal" : `exited ${code}`);
+
 export const DOT = { running: "on", starting: "amber", crashed: "bad", stopped: "" };
 
 /** The app's own server when it is a process, then every other process: what Dev runs. */
@@ -191,14 +198,12 @@ function drawRunBox(name, rows, containers) {
     const serving = rows.some((r) => r.running);
     $(".dot", box).className = `dot ${serving ? "on" : ""}`;
     text.textContent = serving ? "Serving" : "Not serving";
-    text.classList.remove("error-text");
     devAll.start = devAll.stop = false;
     $(".state", box).onmouseenter = null;
     return;
   }
   $(".dot", box).className = `dot ${crashed ? "bad" : running ? "on" : ""}`;
-  text.textContent = [running && `${running} running`, crashed && `${crashed} crashed`].filter(Boolean).join(", ") || "Stopped";
-  text.classList.toggle("error-text", !!crashed);
+  text.textContent = runSummary(running, crashed);
   // Done when everything Dev start would start runs; processes left out don't count.
   devAll.start = !(own.every((r) => r.running || r.manual) && containers.every(up));
   devAll.stop = !!running;
@@ -287,9 +292,8 @@ function procEnd(name: string, r: ProcessRow): Node[] {
   }
   // Running without a start time (no pid of ours, e.g. the site Caddy serves): no uptime.
   if (!r.crashed || r.running) return [el("span", "up", r.starting ? "starting" : r.running ? "running" : "stopped")];
-  const how = r.crashed.code == null ? "ended by a signal" : `exited ${r.crashed.code}`;
   return [
-    el("span", "up bad", `${how} · ${ago(new Date(r.crashed.at * 1000))}`),
+    el("span", "up bad", `${exitWord(r.crashed.code)} · ${ago(new Date(r.crashed.at * 1000))}`),
     procBtn("Restart", `Restart ${r.name}`, () => late.restartProc?.(name, r.id)),
   ];
 }
@@ -315,12 +319,7 @@ export function drawProcs(name) {
   box.replaceChildren();
   if (box.hidden) return syncUptime();
   const devTab = !$('#site .tabs [data-tab="dev"]')?.hidden;
-  const counts = (running: number, crashed: number) =>
-    el(
-      "span",
-      "run-card-count",
-      [running && `${running} running`, crashed && `${crashed} crashed`].filter(Boolean).join(" · ") || "none running",
-    );
+  const counts = (running: number, crashed: number) => el("span", "run-card-count", runSummary(running, crashed));
   if (dev.length) {
     const running = dev.filter((r) => r.running).length;
     const crashed = dev.filter((r) => r.crashed && !r.running).length;
@@ -339,7 +338,7 @@ export function drawProcs(name) {
       : counts(containers.filter((c) => c.state === "running").length, states.filter((s) => s === "crashed").length);
     const rows = containers.map((c, i): Entry => {
       const s = states[i];
-      const word = s === "crashed" ? `exited ${c.exit_code}` : s;
+      const word = s === "crashed" ? exitWord(c.exit_code) : s;
       return [
         DOT[s],
         c.service,

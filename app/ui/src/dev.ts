@@ -4,7 +4,7 @@ import { type Item as Proc, apply, items, labelSpan, plan } from "./confplan";
 import { type Tail, readTail, tail } from "./console";
 import { late } from "./late";
 import { icon } from "./icons";
-import { askProcs, confirmPop, devAll, devRows, drawProcs, loadProcs, procBtn, procCache } from "./processes";
+import { askProcs, confirmPop, devAll, devRows, drawProcs, exitWord, loadProcs, procBtn, procCache } from "./processes";
 import { type Sgr, sgr } from "./term";
 import { line, streamPane } from "./stream";
 
@@ -54,7 +54,6 @@ export function showRun(name: string, id: string) {
   showTab($("#site"), "dev");
   drawDev(name);
 }
-const exitText = (exit: { code: number | null } | null) => (exit?.code == null ? "Ended by a signal" : `Exited with code ${exit.code}`);
 
 const pane = streamPane({
   listCls: "dev-list",
@@ -241,7 +240,7 @@ function entry(name: string, x: Item) {
     const ok = x.run.exit?.code === 0;
     status = el("span", `dev-status ${ok ? "ok" : "bad"}`);
     status.append(icon(ok ? "check" : "x"));
-    status.title = ok ? "Succeeded" : exitText(x.run.exit);
+    status.title = ok ? "Succeeded" : exitWord(x.run.exit?.code);
   }
   const label =
     x.run?.source === "composer.json" && runItems(name).some((y) => y.key !== x.key && y.name === x.name) ? `composer ${x.name}` : x.name;
@@ -436,7 +435,7 @@ export function drawDev(name: string) {
   if (!one) pane.heading("All processes", `${running} of ${procs.length} running`);
   else if (one.run) {
     const c = one.run;
-    const bad = c.exit && !c.running && c.exit.code !== 0 ? [el("span", "dev-exit bad", exitText(c.exit))] : [];
+    const bad = c.exit && !c.running && c.exit.code !== 0 ? [el("span", "dev-exit bad", exitWord(c.exit.code))] : [];
     const actions = pane.heading(c.name, scriptLabel(c), ...bad);
     if (c.running) actions.append(procBtn([icon("stop"), "Stop"], `Stop ${scriptLabel(c)}`, () => dismiss(name, c)));
     else {
@@ -448,7 +447,7 @@ export function drawDev(name: string) {
   } else {
     const r = one.row!;
     // A crash says how it ended, as a one-off run's does.
-    const bad = r.crashed && !r.running ? [el("span", "dev-exit bad", exitText(r.crashed))] : [];
+    const bad = r.crashed && !r.running ? [el("span", "dev-exit bad", exitWord(r.crashed.code))] : [];
     const actions = pane.heading(r.name, r.command, ...bad);
     if (r.running || r.crashed) {
       actions.append(procBtn("Restart", `Restart ${r.name}`, () => runProc(name, one, "restart")));

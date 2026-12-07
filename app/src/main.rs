@@ -1232,7 +1232,11 @@ fn activity(app: State<App>) -> Res<Activity> {
                     name(&rest[1..])
                 };
                 let mut r = row(key.clone(), shown, "crashed", true);
-                r.detail = Some(exit_detail(exit));
+                // Short, as every other view says it: "exited 1".
+                r.detail = Some(match exit.code {
+                    Some(c) => format!("exited {c}"),
+                    None => "ended by a signal".into(),
+                });
                 rows.push(r);
             }
         }

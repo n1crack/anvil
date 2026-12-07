@@ -1321,6 +1321,10 @@ button.proc-name:hover { text-decoration: underline; }
 .dev-text:empty::before { content: "\200b"; }
 /* Containers: the list has room for each one's port and health. */
 .containers .dev-main { grid-template-columns: var(--list-w, 220px) 12px minmax(0, 1fr); }
+/* Narrow, as Dev's list is: the log keeps room for a line. */
+@container pane (max-width: 520px) {
+  .containers .dev-main { grid-template-columns: var(--list-w, 150px) 12px minmax(0, 1fr); }
+}
 /* A container's name never gives way to its port and health. */
 .containers .dev-item > .dev-name { flex: none; }
 .containers .dev-exit { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
@@ -2210,14 +2214,8 @@ input[type="checkbox"][role="switch"]:checked::after { transform: translateX(14p
 .hid-row { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px 0 56px; color: var(--muted); font-size: 12px; }
 .hid-row button.link { height: auto; padding: 0; border: 0; background: none; color: var(--text); text-decoration: underline; text-decoration-color: var(--line); }
 
-/* Starting: a green ring that is filling in; heat colours stay with the brand. */
-.dot.warm {
-  background: color-mix(in srgb, var(--ok) 35%, transparent);
-  box-shadow: inset 0 0 0 1.5px var(--ok);
-  animation: pulse 1.2s ease-in-out infinite;
-}
-
-@keyframes pulse { 50% { opacity: 0.35; } }
+/* Starting breathes, but stays an amber dot you can read in light too. */
+@keyframes pulse { 50% { opacity: 0.6; } }
 
 .row dd > select {
   height: 26px;
@@ -3676,12 +3674,17 @@ a.pkg-adv-title:hover { text-decoration: underline; }
 .logs-large-actions button:hover,
 .res-cells .del:hover,
 .clean-all:hover,
-.dev-bar button:hover,
+.dev-bar button:not(.seg button):hover,
 .dev-conf-foot button:hover,
 .git-btn:hover,
 .git-new:hover,
 .dev-run:hover,
-.dev-all:hover:not(:disabled) { border-color: var(--cold); }
+.dev-all:hover:not(:disabled),
+.page button:hover:not(:disabled),
+.sheet-actions button:not(.primary):hover,
+.upd-foot button:not(.primary):hover:not(:disabled),
+.proc-actions button:hover:not(:disabled),
+.inline-action:hover:not(:disabled) { border-color: var(--cold); }
 
 /* ---------- Processes window ---------- */
 
@@ -4017,6 +4020,7 @@ html.windows body { font-family: "Segoe UI Variable Text", "Segoe UI", system-ui
 .text-act { height: 22px; padding: 0 2px; border: 0; background: none; box-shadow: none; color: var(--muted); font-size: 12px; }
 .page button.text-act:hover,
 .text-act:hover { background: none; color: var(--text); }
+.pkg-pin-add { display: inline-flex; align-items: center; gap: 4px; }
 .page button.text-act.danger,
 .text-act.danger { color: var(--danger); font-weight: 600; }
 .text-act:disabled { opacity: 0.5; }

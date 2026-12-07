@@ -736,7 +736,7 @@ window.mockActivity = {
       rows: [
         actRow("shop@queue", "queue", "running", { pid: 9121, cpu: 0.8, memory: 61865984 }),
         actRow("shop@vite", "vite", "running", { pid: 9133, port: 5174, cpu: 2.4, memory: 142606336, web: "https://shop.test" }),
-        actRow("shop@logs", "logs", "crashed", { detail: "exited with code 1" }),
+        actRow("shop@logs", "logs", "crashed", { detail: "exited 1" }),
       ],
     },
     {

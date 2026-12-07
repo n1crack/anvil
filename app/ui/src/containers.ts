@@ -4,7 +4,7 @@ import { COLORS, barBtn } from "./dev";
 import { icon } from "./icons";
 import { line, streamPane } from "./stream";
 import { late } from "./late";
-import { DOT, containerRun, containerState, procBtn, procBusy, procCache } from "./processes";
+import { DOT, containerRun, exitWord, containerState, procBtn, procBusy, procCache } from "./processes";
 import { type Sgr, sgr } from "./term";
 
 /* Containers tab: a Docker Compose app's services on the left, the chosen one's log live
@@ -28,12 +28,12 @@ const items = (name: string): Item[] =>
     busy: procBusy.get(`${name}/${c.service}`),
   }));
 const up = (x: Item) => x.c.state === "running";
-/** ":5432 · healthy", or how it ended: "crashed (code 1)", the word the header counts. */
+/** ":5432 · healthy", or how it ended: "exited 1", as everywhere else. */
 const detail = (x: Item) =>
   up(x) || x.c.state === "restarting"
     ? [...x.c.ports.map((p) => `:${p}`), x.c.health ?? (up(x) ? "" : x.c.state)].filter(Boolean).join(" · ")
     : x.c.exit_code
-      ? `crashed (code ${x.c.exit_code})`
+      ? exitWord(x.c.exit_code)
       : x.c.state;
 
 /** docker's "2026-10-17T10:00:01.112345678Z text" lines after the time `after`, each
@@ -147,12 +147,13 @@ async function itemMenu(name: string, x: Item) {
   (await M.Menu.new({ items: await Promise.all(items) })).popup();
 }
 
-function entry(name: string, x: Item | null, running = 0, bad = false) {
+function entry(name: string, x: Item | null, running = 0, bad = false, starting = false) {
+  // All: crashed first, then starting, then running, as in Dev and the sidebar.
   let status: HTMLElement;
   if (x?.busy) {
     status = el("span", "dev-status");
     status.append(el("span", "spin-dot"));
-  } else status = el("span", `dot ${x ? DOT[x.state] : running ? "on" : bad ? "bad" : ""}`);
+  } else status = el("span", `dot ${x ? DOT[x.state] : bad ? "bad" : starting ? "amber" : running ? "on" : ""}`);
   status.title =
     x?.busy ?? (x ? { running: "Running", starting: "Starting", crashed: "Exited with an error", stopped: "Stopped" }[x.state] : "");
   const parts = [status, el("span", "dev-name", x?.name ?? "All")];
@@ -209,6 +210,7 @@ export function drawContainers(name: string) {
       null,
       running,
       all.some((x) => x.state === "crashed"),
+      all.some((x) => x.state === "starting"),
     ),
     ...all.map((x) => entry(name, x)),
   );

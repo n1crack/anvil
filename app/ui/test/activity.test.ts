@@ -100,7 +100,7 @@ describe("processes window", () => {
   test("a folded group says what it hides on its header line", async () => {
     const head = [...document.querySelectorAll(".act-app")].find((h) => h.textContent?.includes("vuefinder")) as HTMLElement;
     expect(head.getAttribute("aria-expanded")).toBe("false");
-    expect($(".act-app[aria-expanded=false] .act-sum").textContent).toBe("2 running, 1 crashed · dev, docs:dev, x");
+    expect($(".act-app[aria-expanded=false] .act-sum").textContent).toBe("2 running · 1 crashed · dev, docs:dev, x");
     expect($(".act-sum-crashed").textContent).toBe("1 crashed");
     expect(document.querySelector('tr[data-key="vuefinder@dev"]')).toBeNull();
     head.click();

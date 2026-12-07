@@ -100,7 +100,7 @@ function appHead(a) {
       const c = document.createElement("span");
       c.className = `act-sum-${st}`;
       c.textContent = `${n} ${st}`;
-      sum.append(i ? ", " : "", c);
+      sum.append(i ? " · " : "", c);
     });
     sum.append(`${counts.length ? " · " : ""}${a.rows.map((r) => r.name).join(", ")}`);
   }
@@ -207,7 +207,7 @@ export function row(r, inner?: boolean) {
     const d = document.createElement("span");
     d.className = "act-detail";
     d.textContent = r.detail;
-    st.append(" ", d);
+    st.append(" · ", d);
   }
   tr.append(name, td(r.port, "num"), td(r.pid, "num"), td(cpuText(r), "num"), td(memText(r), "num"), st);
   return tr;

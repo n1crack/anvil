@@ -617,7 +617,7 @@ describe("dev", () => {
     expect(item("once:preview").firstElementChild!.className).toBe("dev-status ok");
     expect(item("once:preview").querySelector(".dev-status svg")).not.toBeNull();
     const bad = item("once:format").firstElementChild as HTMLElement;
-    expect([bad.className, bad.title]).toEqual(["dev-status bad", "Exited with code 1"]);
+    expect([bad.className, bad.title]).toEqual(["dev-status bad", "exited 1"]);
     expect(item("app").firstElementChild!.className).toContain("dot");
   });
 
@@ -961,7 +961,7 @@ describe("dev", () => {
     // A crash says how it ended; its ✕ dismisses, the ■ only stops.
     item("proc:logs").click();
     await wait(80);
-    expect($(".dev-head .dev-exit.bad").textContent).toBe("Exited with code 1");
+    expect($(".dev-head .dev-exit.bad").textContent).toBe("exited 1");
     const dismiss = $$(".dev-head button").find((b) => b.getAttribute("aria-label") === "Dismiss logs")!;
     expect(dismiss.querySelector("path")!.getAttribute("d")).toBe("M4.5 4.5l7 7M11.5 4.5l-7 7");
     item("all").click();
@@ -988,7 +988,7 @@ describe("containers", () => {
     expect(card.querySelector(".run-card-title")!.textContent).toBe("Containers · 4");
     expect(card.querySelector(".run-card-count")!.textContent).toBe("3 running · 1 crashed");
     // The header counts the exited worker as crashed: red, never green.
-    expect($("#site .state-text").textContent).toBe("3 running, 1 crashed");
+    expect($("#site .state-text").textContent).toBe("3 running · 1 crashed");
     expect($("#site .run-box .dot").className).toBe("dot bad");
     expect($$(".run-card .proc .dot").map((d) => d.className)).toEqual(["dot on", "dot on", "dot amber", "dot bad"]);
     expect($$(".run-card .proc.crashed").map((p) => p.querySelector(".proc-name")!.textContent)).toEqual(["worker"]);
@@ -1004,8 +1004,10 @@ describe("containers", () => {
     expect($$(".containers .dev-item").map((i) => i.dataset.key)).toEqual(["all", "web", "db", "cache", "worker"]);
     const dot = (k: string) => item(k).firstElementChild!.className;
     expect([dot("web"), dot("db"), dot("cache"), dot("worker")]).toEqual(["dot on", "dot on", "dot amber", "dot bad"]);
+    // All: a crash wins over the running ones, as in Dev and the sidebar.
+    expect(dot("all")).toBe("dot bad");
     expect(item("db").querySelector(".dev-exit")!.textContent).toBe(":5432 · healthy");
-    expect(item("worker").querySelector(".dev-exit")!.textContent).toBe("crashed (code 1)");
+    expect(item("worker").querySelector(".dev-exit")!.textContent).toBe("exited 1");
     // Start, as in Dev: something is down. No Run nor Configure.
     expect($$(".containers .dev-bar button").map((b) => b.className)).toEqual(["dev-all dev-start"]);
   });
@@ -1033,7 +1035,7 @@ describe("containers", () => {
     await wait(50);
     expect(lines()).toEqual(["Starting queue worker", "Error: connect ECONNREFUSED 172.18.0.3:6379", "exited with code 1"]);
     expect($('[data-panel="containers"] .dev-out span.ansi1').textContent).toBe("Error:");
-    expect($('[data-panel="containers"] .dev-head .dev-cmd').textContent).toBe("crashed (code 1)");
+    expect($('[data-panel="containers"] .dev-head .dev-cmd').textContent).toBe("exited 1");
     const n = calls("container_run").length;
     keyDown("x"); // already stopped: nothing
     keyDown("s");
@@ -2137,7 +2139,8 @@ describe("packages", () => {
     expect(tile("updates")).toBe("Updates not checked");
     expect(tile("security")).toBe("Security not checked");
     expect($(".pkg-pins-sec h3").textContent).toBe("Key packages");
-    expect($(".pkg-pin-add").textContent).toBe("+ Add");
+    expect($(".pkg-pin-add").textContent).toBe("Add");
+    expect($(".pkg-pin-add svg")).not.toBeNull();
     expect(pins()).toEqual(["Laravel 11.36.1", "Livewire 3.5.18", "Tailwind 3.4.17", "Vite 6.0.6"]);
     // No list, no search, no Outdated · All: the tiles, the two checks and the key packages.
     expect($$(".pkg-list, .pkg-search, .pkg-tools")).toHaveLength(0);

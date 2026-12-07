@@ -22,6 +22,11 @@ contain breaking changes.
 - Starting a pnpm app no longer freezes the window while pnpm downloads.
 - The header's threads hold still while the window is in the background, so an idle Anvil uses far less CPU.
 - Open windows ask Docker and scan apps less often while nothing runs.
+- A process's state reads the same everywhere ("1 running · 1 crashed", "exited 1").
+- Containers' All row turns red when a container crashed, as Dev's does.
+- Plain buttons in Settings, sheets, Services and the Updates window show a hover.
+- In a narrow window the Containers list leaves the log more room, as Dev's does.
+- A starting app's badge in the sidebar no longer fades almost out of sight.
 
 ## [0.4.4] - 2026-11-12
 
