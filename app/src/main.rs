@@ -4366,6 +4366,18 @@ fn set_browser(handle: AppHandle, app: State<App>, site: String, on: bool) -> Re
     snapshot(&app)
 }
 
+/// The Settings tab's "Dumps": the web server restarts, so PHP and Caddy get the dump
+/// log's path (or lose it).
+#[tauri::command(async)]
+fn set_dumps(handle: AppHandle, app: State<App>, site: String, on: bool) -> Res<Snapshot> {
+    let (cfg, ()) = edit(|c| anvil::dumps::set(c, &site, on))?;
+    if running(&app) {
+        start(&app, &cfg);
+    }
+    changed(&handle);
+    snapshot(&app)
+}
+
 /// The Settings tab's "Shared dependencies", once the user confirmed: saved, then
 /// node_modules installed again that way, so turning it off leaves one of the app's own.
 #[tauri::command]
@@ -5724,6 +5736,7 @@ fn main() {
             set_request_log,
             set_mail_caught,
             set_browser,
+            set_dumps,
             set_shared_deps,
             switch_to_pnpm,
             package_run,

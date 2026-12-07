@@ -12,7 +12,7 @@ function anvil_dump_copy(array $vars, array $trace, string $kind): void {
             if (isset($fr['file']) && !str_contains($fr['file'], '/vendor/')) { $at = $fr; break; }
         }
         $file = $at['file'] ?? ''; $line = $at['line'] ?? 0;
-        if (str_contains($file, '/storage/framework/views/') && preg_match('#/\*\*PATH (.+?) ENDPATH\*\*/#', (string) @file_get_contents($file, false, null, max(0, filesize($file) - 512)), $m)) {
+        if (str_contains($file, '/storage/framework/views/') && preg_match('#/\*\*PATH (.+?) ENDPATH\*\*/#', (string) @file_get_contents($file, false, null, max(0, @filesize($file) - 512)), $m)) {
             $file = $m[1]; $line = 0; // a Blade view: its source file (the compiled line doesn't map)
         }
         $cloner = new \Symfony\Component\VarDumper\Cloner\VarCloner();

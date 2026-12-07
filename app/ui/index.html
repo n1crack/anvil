@@ -158,6 +158,7 @@
           <dt><label for="app-browser">Browser errors</label><small>This app's JavaScript errors and failed requests, for AI agents (MCP); Anvil adds one small script to its pages</small><small class="error browser-blocked" hidden>This app's Content-Security-Policy keeps the script out of its pages, so nothing arrives</small></dt>
           <dd><input id="app-browser" type="checkbox" role="switch"></dd>
         </div>
+        <div class="row php-only dumps-row"><dt><label for="app-dumps">Dumps</label><small>Copies this app's dump() and dd() to its Debug tab and to AI agents (MCP); they still show on the page</small></dt><dd><input id="app-dumps" type="checkbox" role="switch"></dd></div>
         <div class="row row-wide php-only serves-only">
           <dt><label for="app-root">Web root</label><small>The folder Anvil serves, inside the project folder</small></dt>
           <dd class="root-cell">

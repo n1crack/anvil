@@ -1573,6 +1573,19 @@ function drawHttps(s) {
 const bridgeSeen = new Map<string, { at: number; st: { errors: number; since: number | null; blocked: boolean } }>();
 const HM = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 
+/** The Settings tab's "Dumps" switch (PHP apps). */
+function dumpsSwitch(s, root) {
+  const row = $(".dumps-row", root);
+  if (!row) return;
+  if (!(PHP_KINDS.has(s.kind) && s.php)) {
+    row.remove();
+    return;
+  }
+  const box = $("#app-dumps", row);
+  box.checked = !!s.dumps;
+  box.onchange = () => call("set_dumps", { site: s.name, on: box.checked });
+}
+
 /** The Settings tab's "Browser errors" switch (PHP apps and dev servers, as
  * `browser::on`), the note when the app's CSP keeps the script out, and the Overview's
  * Browser line while it's on. */
@@ -1966,6 +1979,7 @@ export function renderSite() {
 
   if (!process && serves(s)) webRoot(s, root);
   browserBridge(s, root);
+  dumpsSwitch(s, root);
   sharedDeps(s, root);
   if (!process && s.php) appExtensions(s, root);
   else root.querySelector(".app-exts-row")?.remove();

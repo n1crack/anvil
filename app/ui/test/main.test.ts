@@ -4372,6 +4372,25 @@ describe("browser errors", () => {
   });
 });
 
+describe("dumps", () => {
+  const box = () => $("#app-dumps") as HTMLInputElement;
+
+  test("a PHP app's Settings have the switch, on; a static app's none", async () => {
+    await select("notes");
+    expect($("#app-dumps")).toBeNull();
+    await select("shop");
+    expect(box().checked).toBe(true);
+  });
+
+  test("unchecking sends set_dumps off", async () => {
+    await select("shop");
+    box().checked = false;
+    box().dispatchEvent(new Event("change"));
+    await wait(80);
+    expect(calls("set_dumps").at(-1)![1]).toEqual({ site: "shop", on: false });
+  });
+});
+
 describe("hide", () => {
   test("Hide from Anvil leaves a slim row in place with Undo, no toast; Undo brings the app back", async () => {
     $('.modes [data-mode="apps"]').click();

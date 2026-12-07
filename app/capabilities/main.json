@@ -88,6 +88,7 @@
     "allow-set-app",
     "allow-set-app-hooks",
     "allow-set-browser",
+    "allow-set-dumps",
     "allow-set-group",
     "allow-set-mail-caught",
     "allow-set-packages-pinned",

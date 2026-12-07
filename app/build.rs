@@ -99,6 +99,7 @@ const COMMANDS: &[&str] = &[
     "set_request_log",
     "set_mail_caught",
     "set_browser",
+    "set_dumps",
     "set_shared_deps",
     "switch_to_pnpm",
     "package_run",

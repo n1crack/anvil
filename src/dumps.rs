@@ -29,6 +29,23 @@ pub fn on(site: &Site) -> bool {
         && site.path.join("vendor/symfony/var-dumper").is_dir()
 }
 
+/// Turn an app's switch on or off. A worktree keeps its own choice; an app's on is unset.
+pub fn set(cfg: &mut crate::Config, site: &str, on: bool) -> anyhow::Result<()> {
+    let name = crate::site_name(site);
+    let Some(s) = crate::sites(cfg).into_iter().find(|s| s.name == name) else {
+        anyhow::bail!("No app named {site}");
+    };
+    if !apps::is_php(&s.kind) {
+        anyhow::bail!(
+            "Dumps works for PHP apps; {name} is a {} app",
+            apps::label(&s.kind)
+        );
+    }
+    let worktree = s.worktree_of.is_some();
+    cfg.sites.entry(name).or_default().dumps = (!on || worktree).then_some(on);
+    Ok(())
+}
+
 pub fn any(sites: &[Site]) -> bool {
     sites.iter().any(on)
 }
@@ -36,6 +53,32 @@ pub fn any(sites: &[Site]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn dumps_site(dir: &std::path::Path) -> Site {
+        std::fs::create_dir_all(dir.join("vendor/symfony/var-dumper")).unwrap();
+        let mut s = crate::tests::site("shop", dir.to_str().unwrap(), Some("8.4"));
+        s.kind = "laravel".into();
+        s.dumps = true;
+        s
+    }
+
+    #[test]
+    fn on_needs_the_switch_var_dumper_and_a_php_app_with_a_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = dumps_site(dir.path());
+        assert!(on(&s) && any(&[s.clone()]));
+        s.dumps = false;
+        assert!(!on(&s) && !any(&[s.clone()]));
+        s.dumps = true;
+        s.kind = "static".into();
+        assert!(!on(&s));
+        s.kind = "laravel".into();
+        s.php = None;
+        assert!(!on(&s));
+        s.php = Some("8.4".into());
+        std::fs::remove_dir_all(dir.path().join("vendor")).unwrap();
+        assert!(!on(&s));
+    }
 
     #[test]
     fn the_dump_file_and_the_prepend_line_are_written() {

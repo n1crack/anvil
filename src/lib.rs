@@ -2333,6 +2333,12 @@ pub fn caddyfile(cfg: &Config, sites: &[Site]) -> String {
             s += &browser::site_lines(&site.name);
             params.push(("ANVIL_INJECT".into(), "1".into()));
         }
+        if dumps::on(site) {
+            let p = caddy_path(&dumps::file(&site.name));
+            if !p.contains(['"', '\\', '\n', '\r']) {
+                params.push(("ANVIL_DUMPS".into(), p));
+            }
+        }
         let mut inner: String = params
             .iter()
             .map(|(k, v)| format!("\t\tenv {k} \"{v}\"\n"))
@@ -4589,6 +4595,60 @@ mod tests {
         let old: Config = toml::from_str("[sites.shop]\next = [\"xdebug\"]\n").unwrap();
         assert_eq!(old.sites["shop"].ext, Some(vec!["xdebug".into()]));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_dumps_switch_is_stored_as_unset_for_an_app_and_kept_for_a_worktree() {
+        let root = crate::worktrees::tests::tmp("dumps-set");
+        let shop = root.join("sites/shop");
+        app_repo(&shop);
+        add_worktree(&shop, &shop.join(".claude/worktrees/agent-1a2b"), "agent");
+        let plain = root.join("sites/plain");
+        fs::create_dir_all(&plain).unwrap();
+        fs::write(plain.join("index.html"), "").unwrap();
+        let mut cfg = Config::default();
+        cfg.paths.push(root.join("sites"));
+        let err = dumps::set(&mut cfg, "plain", true).unwrap_err().to_string();
+        assert!(
+            err.contains("Dumps works for PHP apps; plain is a"),
+            "{err}"
+        );
+        dumps::set(&mut cfg, "shop", false).unwrap();
+        assert_eq!(cfg.sites["shop"].dumps, Some(false));
+        dumps::set(&mut cfg, "shop", true).unwrap();
+        assert_eq!(cfg.sites["shop"].dumps, None);
+        dumps::set(&mut cfg, "shop--agent-1a2b", true).unwrap();
+        assert_eq!(cfg.sites["shop--agent-1a2b"].dumps, Some(true));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_dumps_app_gets_its_log_as_a_fastcgi_param() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = lock(&ENV_LOCK);
+        // SAFETY: every test that sets ANVIL_HOME holds ENV_LOCK.
+        unsafe { std::env::set_var("ANVIL_HOME", dir.path().join("home")) };
+        let app = dir.path().join("shop");
+        fs::create_dir_all(app.join("vendor/symfony/var-dumper")).unwrap();
+        let mut shop = site("shop", app.to_str().unwrap(), Some("8.4"));
+        shop.kind = "laravel".into();
+        shop.dumps = true;
+        let cfg = Config::default();
+        let want = format!(
+            "\t\tenv ANVIL_DUMPS \"{}\"\n",
+            caddy_path(&dumps::file("shop"))
+        );
+        assert!(caddyfile(&cfg, &[shop.clone()]).contains(&want));
+        let mut off = shop.clone();
+        off.dumps = false;
+        assert!(!caddyfile(&cfg, &[off]).contains("ANVIL_DUMPS"));
+        fs::remove_dir_all(app.join("vendor")).unwrap();
+        assert!(!caddyfile(&cfg, &[shop.clone()]).contains("ANVIL_DUMPS"));
+        fs::create_dir_all(app.join("vendor/symfony/var-dumper")).unwrap();
+        // A quote in the log's path stays out of the Caddyfile.
+        // SAFETY: as above.
+        unsafe { std::env::set_var("ANVIL_HOME", dir.path().join("q\"home")) };
+        assert!(!caddyfile(&cfg, &[shop.clone()]).contains("ANVIL_DUMPS"));
     }
 
     #[test]

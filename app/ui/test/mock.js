@@ -26,6 +26,7 @@ const mockSite = (name, kind, extra = {}) => ({
   runtime_version: kind === "laravel" ? null : "22.1.0",
   runtime_pinned: false,
   browser: false,
+  dumps: true,
   packages_pinned: null,
   worktree_of: null,
   branch: null,
@@ -1253,6 +1254,10 @@ const mockHandle = (cmd, a) => {
       return mockSnap;
     case "set_browser": {
       mockSnap.sites.find((x) => x.name === a.site).browser = a.on;
+      return mockSnap;
+    }
+    case "set_dumps": {
+      mockSnap.sites.find((x) => x.name === a.site).dumps = a.on;
       return mockSnap;
     }
     case "browser_status":
