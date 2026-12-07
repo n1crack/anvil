@@ -2293,8 +2293,8 @@ fn run() -> Result<()> {
         },
         Cmd::Runtime { cmd } => match cmd {
             RuntimeCmd::List => {
-                for id in runtimes::RUNTIMES {
-                    let info = runtimes::info(id, true);
+                for info in runtimes::infos(true) {
+                    let id = info.id;
                     let avail: Vec<_> = info.available.iter().take(6).cloned().collect();
                     println!(
                         "{} installed: {:<20} {}",

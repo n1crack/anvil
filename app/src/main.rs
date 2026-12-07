@@ -2596,14 +2596,13 @@ async fn clean_all_safe() -> Res<(u64, Vec<String>)> {
 async fn runtimes() -> Res<Vec<anvil::runtimes::RuntimeInfo>> {
     tauri::async_runtime::spawn_blocking(|| {
         let cfg = anvil::load().map_err(err)?;
-        Ok(anvil::runtimes::RUNTIMES
-            .iter()
-            .map(|id| {
-                let mut info = anvil::runtimes::info(id, true);
+        Ok(anvil::runtimes::infos(true)
+            .into_iter()
+            .map(|mut info| {
                 info.pinned_by = info
                     .installed
                     .iter()
-                    .map(|v| (v.clone(), anvil::pinned_to(&cfg, id, v)))
+                    .map(|v| (v.clone(), anvil::pinned_to(&cfg, info.id, v)))
                     .filter(|(_, apps)| !apps.is_empty())
                     .collect();
                 info

@@ -505,6 +505,20 @@ pub fn env(id: &str, version: &str) -> Vec<(String, String)> {
     e
 }
 
+/// `info` of each of `RUNTIMES`, their version lists (`available`, from the network)
+/// fetched side by side: one after another they took as long as all of them together.
+pub fn infos(with_available: bool) -> Vec<RuntimeInfo> {
+    std::thread::scope(|s| {
+        let each: Vec<_> = RUNTIMES
+            .map(|id| s.spawn(move || info(id, with_available)))
+            .into_iter()
+            .collect();
+        each.into_iter()
+            .map(|h| h.join().expect("runtime info"))
+            .collect()
+    })
+}
+
 pub fn info(id: &'static str, with_available: bool) -> RuntimeInfo {
     let available = if with_available {
         available(id).unwrap_or_default()
