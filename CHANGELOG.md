@@ -16,6 +16,12 @@ contain breaking changes.
 - The `laravel` command reaches the Laravel CLI even when Anvil has no PHP installed.
 - A Rust or Go app's other processes build with the app's own toolchain instead of a second copy.
 - Processes of one app starting together install its node_modules once instead of each at the same time.
+- Stop, Restart and Quit give Vite, Next and queue workers time to shut down cleanly.
+- A log line that looks almost like a timestamp no longer breaks the log view.
+- Stalled downloads give up instead of hanging a start or Quit.
+- Starting a pnpm app no longer freezes the window while pnpm downloads.
+- The header's threads hold still while the window is in the background, so an idle Anvil uses far less CPU.
+- Open windows ask Docker and scan apps less often while nothing runs.
 
 ## [0.4.4] - 2026-11-12
 
