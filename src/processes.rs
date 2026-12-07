@@ -2507,6 +2507,8 @@ echo '{DEV_JSON}'
 
     #[test]
     fn a_rust_apps_rows_build_with_its_toolchain() {
+        // Tests beside it set ANVIL_HOME: `home()` must be the same for `env` and the check.
+        let _env = crate::lock(&crate::ENV_LOCK);
         let mut s = site(Path::new("/s"), "laravel-rust");
         s.php = None;
         s.runtime_version = Some("stable".into());

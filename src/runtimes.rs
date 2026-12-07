@@ -190,11 +190,17 @@ fn own_bin_in(
                     .map_or_else(|| user.join(dir), Path::to_path_buf)
             };
             let bin = home(cargo_home, ".cargo").join("bin");
-            // rustup's cargo runs nothing before rustup has a toolchain.
-            let toolchains = home(rustup_home, ".rustup").join("toolchains");
+            // rustup's cargo runs nothing without a toolchain, and outside a project with
+            // rust-toolchain.toml nothing without a default one (`rustup default`).
+            let rustup = home(rustup_home, ".rustup");
             let runs = |c: &PathBuf| {
-                !c.with_file_name(platform::exe("rustup")).exists()
-                    || fs::read_dir(&toolchains).is_ok_and(|mut d| d.next().is_some())
+                if !c.with_file_name(platform::exe("rustup")).exists() {
+                    return true;
+                }
+                let settings = fs::read_to_string(rustup.join("settings.toml")).ok();
+                let settings = settings.and_then(|t| toml::from_str::<toml::Table>(&t).ok());
+                settings.is_some_and(|t| t.get("default_toolchain").is_some_and(|v| v.is_str()))
+                    && fs::read_dir(rustup.join("toolchains")).is_ok_and(|mut d| d.next().is_some())
             };
             exe(bin.join(platform::exe("cargo")))
                 .filter(runs)
@@ -1555,16 +1561,23 @@ mod tests {
         assert_eq!(found("rust", &user, None, ""), None);
         let toolchain = "toolchains/stable-aarch64-apple-darwin";
         fs::create_dir_all(user.join(".rustup").join(toolchain)).unwrap();
+        // A toolchain but no default (`rustup default none`): a project without
+        // rust-toolchain.toml still gets "no default is configured".
+        assert_eq!(found("rust", &user, None, ""), None);
+        let default = "version = \"12\"\ndefault_toolchain = \"stable-aarch64-apple-darwin\"\n";
+        fs::write(user.join(".rustup/settings.toml"), default).unwrap();
         assert_eq!(
             found("rust", &user, None, ""),
             Some(user.join(".cargo/bin/cargo"))
         );
-        // RUSTUP_HOME elsewhere: its toolchains count, not ~/.rustup's.
+        // RUSTUP_HOME elsewhere: its toolchains and default count, not ~/.rustup's.
         let rustup_home = d.path().join("rustup");
         fs::create_dir_all(rustup_home.join("toolchains")).unwrap();
         let with = |r: &Path| own_bin_in("rust", &user, None, Some(r), "").map(|f| f.0);
         assert_eq!(with(&rustup_home), None);
         fs::create_dir_all(rustup_home.join(toolchain)).unwrap();
+        assert_eq!(with(&rustup_home), None);
+        fs::write(rustup_home.join("settings.toml"), default).unwrap();
         assert_eq!(with(&rustup_home), Some(user.join(".cargo/bin/cargo")));
     }
 
