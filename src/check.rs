@@ -2,7 +2,7 @@
 //! cursor the caller holds. Each call reads only the bytes after the cursor's
 //! offsets, so its cost follows what's new, not the size of the logs.
 
-use crate::{Site, apps, browser, logs, requests};
+use crate::{Site, apps, browser, dumps, logs, requests};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -18,6 +18,9 @@ pub struct Cursor {
     /// How far the app's browser log was read (`browser::file`).
     #[serde(default)]
     pub browser: u64,
+    /// How far the app's dump log was read (`dumps::file`).
+    #[serde(default)]
+    pub dumps: u64,
 }
 
 /// One of the app's processes as the caller (the running app) knows it.
@@ -60,10 +63,15 @@ pub struct Check {
     /// Errors on the app's pages while its browser bridge is on, at most `MAX_ENTRIES`,
     /// most recently seen last.
     pub browser: Vec<browser::Group>,
+    /// The newest `MAX_DUMPS` dumps while the app's Dumps switch is on, oldest first, text
+    /// cut at `MAX_DUMP_TEXT`.
+    pub dumps: Vec<dumps::Dump>,
     pub cursor: Cursor,
 }
 
 const MAX_ENTRIES: usize = 50;
+const MAX_DUMPS: usize = 5;
+const MAX_DUMP_TEXT: usize = 2048;
 const LAST_LINES: usize = 20;
 /// The last lines of an exited process come from this much of its log's end.
 const LAST_BYTES: u64 = 16 * 1024;
@@ -74,6 +82,7 @@ pub fn check(site: &Site, procs: &[ProcState], since: Option<&Cursor>, now: u64)
         offsets: BTreeMap::new(),
         requests: 0,
         browser: 0,
+        dumps: 0,
     };
     let (path, errors) = (
         requests::file(&site.name),
@@ -107,6 +116,27 @@ pub fn check(site: &Site, procs: &[ProcState], since: Option<&Cursor>, now: u64)
                     cursor.browser = r.end;
                     page_errors = r.errors().cloned().collect();
                     page_errors.drain(..page_errors.len().saturating_sub(MAX_ENTRIES));
+                }
+            }
+        }
+    }
+    let (mut new_dumps, mut dumps_since) = (Vec::new(), 0);
+    if dumps::on(site) {
+        let file = dumps::file(&site.name);
+        if let Ok(r) = dumps::read(&file, since.map_or(u64::MAX, |c| c.dumps)) {
+            cursor.dumps = r.end;
+            if since.is_some() {
+                dumps_since = r.dumps.len();
+                new_dumps = r.dumps;
+                new_dumps.drain(..new_dumps.len().saturating_sub(MAX_DUMPS));
+                for d in &mut new_dumps {
+                    if d.text.len() > MAX_DUMP_TEXT {
+                        let mut end = MAX_DUMP_TEXT;
+                        while !d.text.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        d.text.truncate(end);
+                    }
                 }
             }
         }
@@ -192,6 +222,9 @@ pub fn check(site: &Site, procs: &[ProcState], since: Option<&Cursor>, now: u64)
             if n > 0 {
                 parts.push(plural(n as usize, "browser error"));
             }
+            if dumps_since > 0 {
+                parts.push(plural(dumps_since, "dump"));
+            }
             for (label, errors, warnings) in &counts {
                 let mut n = Vec::new();
                 if *errors > 0 {
@@ -216,6 +249,7 @@ pub fn check(site: &Site, procs: &[ProcState], since: Option<&Cursor>, now: u64)
         entries,
         requests: failed,
         browser: page_errors,
+        dumps: new_dumps,
         cursor,
     }
 }
@@ -427,6 +461,37 @@ mod tests {
     }
 
     #[test]
+    fn new_dumps_are_counted_and_the_newest_five_cut_to_2k() {
+        let mut e = env();
+        e.1.dumps = true;
+        e.1.php = Some("8.4".into());
+        std::fs::create_dir_all(e.1.path.join("vendor/symfony/var-dumper")).unwrap();
+        let file = crate::dumps::file("shop");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let line = |i: usize, size: usize| {
+            format!(
+                "{}\n",
+                serde_json::json!({"t": 1.0, "kind": "dump", "file": "a.php", "line": i,
+                    "method": null, "url": null, "text": "é".repeat(size)})
+            )
+        };
+        append(&file, &line(0, 1));
+        let first = check(&e.1, &[], None, 1000);
+        assert!(first.dumps.is_empty());
+        assert!(first.cursor.dumps > 0);
+        for i in 1..=7 {
+            append(&file, &line(i, if i == 7 { 2000 } else { 1 }));
+        }
+        let c = check(&e.1, &[], Some(&first.cursor), 1100);
+        assert_eq!(c.dumps.len(), 5);
+        assert_eq!(c.dumps[0].line, 3);
+        assert_eq!(c.dumps[4].line, 7);
+        assert!(c.dumps[4].text.len() <= 2048 && c.dumps[4].text.len() > 2000);
+        assert!(c.summary.contains("7 dumps"), "{}", c.summary);
+        assert!(check(&e.1, &[], Some(&c.cursor), 1200).dumps.is_empty());
+    }
+
+    #[test]
     fn new_error_lines_are_reported() {
         let e = env();
         append(&log(&e), "[2026-10-19 14:00:00] local.ERROR: old\n");
@@ -483,6 +548,7 @@ mod tests {
             offsets: [("laravel.log".to_string(), 500)].into(),
             requests: 0,
             browser: 0,
+            dumps: 0,
         };
         let c = check(&e.1, &[], Some(&since), 1100);
         assert_eq!(c.restarted, ["laravel.log"]);
@@ -503,6 +569,7 @@ mod tests {
             offsets: Default::default(),
             requests: 0,
             browser: 0,
+            dumps: 0,
         };
         let procs = [
             proc("api", "crashed", Some((1, 1050))),
