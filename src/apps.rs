@@ -682,10 +682,11 @@ fn rustc_error(lines: &[String]) -> Option<usize> {
     let summary = lines
         .iter()
         .rposition(|l| l.contains("could not compile"))?;
-    if lines[summary + 1..]
-        .iter()
-        .any(|l| !l.is_empty() && !l.starts_with('['))
-    {
+    if lines[summary + 1..].iter().any(|l| {
+        !l.is_empty()
+            && !l.starts_with('[')
+            && !l.starts_with("warning: build failed, waiting for other jobs")
+    }) {
         return None;
     }
     let restart = |l: &str| l.starts_with("[nodemon] restarting") || l.starts_with("[Running");
@@ -1364,6 +1365,19 @@ mod tests {
                 "{}[nodemon] restarting due to changes...\n{}[nodemon] app crashed - waiting for file changes\n",
                 build("error[E0425]: cannot find value `y` in this scope", "src/main.rs:4:5"),
                 build("error[E0308]: mismatched types", "src/db.rs:9:1"),
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            last_line_of(&f, true).as_deref(),
+            Some("error[E0308]: mismatched types (src/db.rs:9:1)")
+        );
+        // A workspace's job warning after the summary doesn't hide the error.
+        fs::write(
+            &f,
+            format!(
+                "{}warning: build failed, waiting for other jobs to finish...\n",
+                build("error[E0308]: mismatched types", "src/db.rs:9:1")
             ),
         )
         .unwrap();

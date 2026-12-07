@@ -401,6 +401,17 @@ fn wordpress(line: &str) -> Option<Header<'_>> {
     let inner = line[1..inner_end].strip_suffix(" UTC")?;
     let time = fpm_time(inner)?;
     let rest = line[inner_end + 1..].strip_prefix(' ')?;
+    // Xdebug's stack, a stamped line per frame, stays with the error above it.
+    let frame = rest.strip_prefix("PHP ").is_some_and(|r| {
+        let n = r.trim_start();
+        n.starts_with("Stack trace:")
+            || (n.len() < r.len()
+                && n.split_once(". ")
+                    .is_some_and(|(d, _)| d.bytes().all(|b| b.is_ascii_digit()) && !d.is_empty()))
+    });
+    if frame {
+        return None;
+    }
     let level = guess_level(rest).to_ascii_uppercase();
     // The level is a word out of `guess_level`: static, so the header can borrow it.
     let level = ["ERROR", "WARNING", "DEBUG", "INFO"]
@@ -1273,7 +1284,7 @@ mod tests {
         site.kind = "wordpress".into();
         assert!(sources(&site).is_empty());
         fs::create_dir_all(dir.path().join("wp-content")).unwrap();
-        let text = "[07-Dec-2026 10:00:00 UTC] PHP Fatal error:  Uncaught Error: Call to undefined function x() in /app/wp-content/themes/t/f.php:3\nStack trace:\n#0 {main}\n  thrown in /app/f.php on line 3\n[07-Dec-2026 10:00:01 UTC] PHP Warning:  Undefined variable $error in /app/f.php on line 9\n[07-Dec-2026 10:00:02 UTC] PHP Notice:  Undefined index in /app/f.php on line 10\n[07-Dec-2026 10:00:03 UTC] WordPress database error Table 'wp.wp_x' doesn't exist for query SELECT 1 made by require('wp-blog-header.php')\n[07-Dec-2026 10:00:04 UTC] my-plugin: cache warmed\n[07-Dec-2026 10:00:05 UTC] PHP Recoverable fatal error:  Object of class X could not be converted to string in /app/f.php on line 4\n";
+        let text = "[07-Dec-2026 10:00:00 UTC] PHP Fatal error:  Uncaught Error: Call to undefined function x() in /app/wp-content/themes/t/f.php:3\nStack trace:\n#0 {main}\n  thrown in /app/f.php on line 3\n[07-Dec-2026 10:00:01 UTC] PHP Warning:  Undefined variable $error in /app/f.php on line 9\n[07-Dec-2026 10:00:02 UTC] PHP Notice:  Undefined index in /app/f.php on line 10\n[07-Dec-2026 10:00:03 UTC] WordPress database error Table 'wp.wp_x' doesn't exist for query SELECT 1 made by require('wp-blog-header.php')\n[07-Dec-2026 10:00:04 UTC] my-plugin: cache warmed\n[07-Dec-2026 10:00:05 UTC] PHP Recoverable fatal error:  Object of class X could not be converted to string in /app/f.php on line 4\n[07-Dec-2026 10:00:06 UTC] PHP Warning:  Undefined variable $x in /app/f.php on line 9\n[07-Dec-2026 10:00:06 UTC] PHP Stack trace:\n[07-Dec-2026 10:00:06 UTC] PHP   1. {main}() /app/index.php:0\n[07-Dec-2026 10:00:06 UTC] PHP   2. require() /app/index.php:17\n[07-Dec-2026 10:00:06 UTC] PHP   3. t_render($message = 'Failed to load') /app/f.php:9\n";
         fs::write(dir.path().join("wp-content/debug.log"), text).unwrap();
         let ids: Vec<String> = sources(&site).into_iter().map(|s| s.id).collect();
         assert_eq!(ids, ["debug.log"]);
@@ -1293,6 +1304,7 @@ mod tests {
                 ("error", Some("2026-12-07 10:00:03 UTC")),
                 ("info", Some("2026-12-07 10:00:04 UTC")),
                 ("fatal", Some("2026-12-07 10:00:05 UTC")),
+                ("warning", Some("2026-12-07 10:00:06 UTC")),
             ]
         );
         assert_eq!(group(&e[0].level), "error");
