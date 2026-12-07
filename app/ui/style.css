@@ -4085,21 +4085,23 @@ body.updates:has(.upd-notes[hidden]) .upd-head { margin: auto 0; padding-bottom:
 /* ---------- Debug: dumps and browser errors, in the Logs tab's rows ---------- */
 
 .dbg-list .log { position: relative; }
-.dbg-list .log-head { padding-right: 300px; }
+.dbg-list .log-level { width: 100px; }
 .dbg-req { flex: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
 /* The file sits in the row's right edge, outside the head button (a link can't be inside one). */
-.dbg-where {
+.dbg-where,
+button.dbg-where {
   position: absolute;
   top: 6px;
   right: 8px;
-  max-width: 284px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  padding: 0;
+  border: 0;
+  background: none;
   white-space: nowrap;
-  font: 11px/1.5 ui-monospace, "SF Mono", Menlo, monospace;
+  font: 400 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace;
   color: var(--muted);
 }
-button.dbg-where { color: var(--text); font-weight: 400; }
+button.dbg-where { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 2px; }
+button.dbg-where:hover { color: var(--text); text-decoration-color: currentColor; }
 .dbg-none { padding: 10px 8px; font-size: 12px; }
 .lv-dump .log-dot { background: var(--pc0); }
 .dbg-live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }

@@ -4735,6 +4735,27 @@ describe("debug", () => {
     expect(rows().map((r) => r.querySelector(".log-msg")!.textContent!.slice(0, 5))).toEqual(["TypeE", '"cart', "Depre", "array"]);
   });
 
+  test("switching apps clears the last app's rows at once, even while its answer is slow", async () => {
+    await open();
+    expect(rows()).toHaveLength(4);
+    // shop's next answer is still on its way when the app changes
+    w.mockDelay = { dumps: 300 };
+    $('.tabs [data-tab="overview"]').click();
+    $('.tabs [data-tab="debug"]').click();
+    const other = w.mockSnap.sites.find((x: any) => x.name === "vuefinder");
+    other.browser = true; // a dev server with the bridge on has the tab too
+    await state();
+    await select("vuefinder");
+    $('.tabs [data-tab="debug"]').click();
+    expect($('.tabs [data-tab="debug"]').getAttribute("aria-selected")).toBe("true");
+    expect(rows()).toHaveLength(0);
+    expect($$('[data-panel="debug"] button')).toHaveLength(0);
+    await wait(700);
+    expect(calls("dumps").some(([, a]) => a.site === "vuefinder")).toBe(true);
+    w.mockDelay = undefined;
+    other.browser = false;
+  });
+
   test("a filter leaves its kind", async () => {
     await open();
     $$('[data-panel="debug"] .seg button')[1].click();

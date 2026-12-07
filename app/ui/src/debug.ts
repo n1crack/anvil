@@ -28,15 +28,16 @@ type View = {
   filter: string;
   open: Set<string>;
   loaded: boolean;
+  busy: boolean;
 };
 
 const SHOWN = 500; // rows drawn; the rest are older
+const WHERE = 36; // characters of a file label before it is cut
 const LINES = 200; // DOM lines of a dump before a fold or "more lines" is opened
 
 let view: View | null = null;
 let root: HTMLElement | null = null;
 let timer: ReturnType<typeof setInterval> | null = null;
-let busy = false;
 
 const site = () => snap?.sites.find((x) => x.name === selected);
 const cutKey = (name: string) => `debug-cleared:${name}`;
@@ -48,8 +49,11 @@ window.debugTab = (r, visible) => {
   const s = site();
   if (!visible || !s) return poll(false);
   root = r;
-  if (view?.site !== s.name)
-    view = { site: s.name, dumps: [], groups: [], dEnd: 0, bEnd: null, filter: "all", open: new Set(), loaded: false };
+  if (view?.site !== s.name) {
+    view = { site: s.name, dumps: [], groups: [], dEnd: 0, bEnd: null, filter: "all", open: new Set(), loaded: false, busy: false };
+    // The last app's rows must not stay under this app's header until its first answer.
+    $('[data-panel="debug"]', r)?.replaceChildren();
+  }
   draw();
   void load();
   poll(true);
@@ -70,8 +74,8 @@ async function tick() {
 async function load() {
   const v = view;
   const s = site();
-  if (!v || !s || busy) return;
-  busy = true;
+  if (!v || !s || v.busy) return;
+  v.busy = true;
   try {
     const [d, b] = await Promise.all([
       invoke("dumps", { site: v.site, from: v.dEnd }).catch(() => null),
@@ -94,7 +98,7 @@ async function load() {
     v.loaded = true;
     if (changed) draw();
   } finally {
-    busy = false;
+    v.busy = false;
   }
 }
 
@@ -217,6 +221,13 @@ function row(i: Item, s, v: View) {
     where.title = g.source ?? "";
   }
   where.classList.add("dbg-where");
+  // Cut from the start, so the file's name and line stay: "…/CheckoutController.php:42".
+  const full = where.textContent!;
+  if (full.length > WHERE) where.textContent = `…${full.slice(-(WHERE - 1))}`;
+  if (full) {
+    where.title ||= full;
+    head.style.paddingRight = `${Math.ceil(Math.min(full.length, WHERE) * 7.3) + 28}px`;
+  }
   li.append(head, where);
   const detail = () => {
     $(".log-detail", li)?.remove();
@@ -247,7 +258,7 @@ function dumpDetail(d: Dump, s) {
   const text = `${head}\n${req ? `${req} · ` : ""}${clock(d.t)}\n\n\`\`\`\n${d.text.slice(0, 8192)}\n\`\`\``;
   const pre = el("pre", "log-text dbg-dump");
   pre.append(...dumpLines(d.text));
-  box.append(metaLine(`${d.kind}()${req ? ` · ${req}` : ""} · ${clock(d.t)}`, text), pre);
+  box.append(metaLine(`${d.kind}()${req ? ` · ${req}` : ""} · ${clock(d.t)}${d.url ? " · also shown on the page" : ""}`, text), pre);
   return box;
 }
 
