@@ -20,7 +20,7 @@ contain breaking changes.
 - A log line that looks almost like a timestamp no longer breaks the log view.
 - Stalled downloads give up instead of hanging a start or Quit.
 - Starting a pnpm app no longer freezes the window while pnpm downloads.
-- The header's threads hold still while the window is in the background, so an idle Anvil uses far less CPU.
+- The header's threads, the running-app rings and the Serving glow hold still while the window is in the background, so an idle Anvil uses far less of the Mac.
 - Open windows ask Docker and scan apps less often while nothing runs.
 - A process's state reads the same everywhere ("1 running · 1 crashed", "exited 1").
 - Containers' All row turns red when a container crashed, as Dev's does.
@@ -37,7 +37,6 @@ contain breaking changes.
 - `php`, `composer`, `laravel` and `anvil` start sooner in a terminal (about 16 ms for the PHP ones).
 - Settings' language pages show the installed versions at once and the others about a third sooner; `anvil runtime list` is faster too.
 - Settings › Node.js lists npm, pnpm, yarn and bun sooner, and one that doesn't answer no longer holds up the others.
-- Anvil's window uses far less of the Mac while it sits behind another window: its running-app rings and Serving glow hold still there.
 
 ## [0.4.4] - 2026-11-12
 
