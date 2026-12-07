@@ -2296,10 +2296,25 @@ fn run() -> Result<()> {
                 for info in runtimes::infos(true) {
                     let id = info.id;
                     let avail: Vec<_> = info.available.iter().take(6).cloned().collect();
+                    // "system (your own, 1.91.0)": the id `anvil app runtime` takes, and what it is.
+                    let installed: Vec<String> = info
+                        .installed
+                        .iter()
+                        .map(|v| match &info.own {
+                            Some(own) if v == runtimes::SYSTEM => format!(
+                                "{v} (your own{})",
+                                own.version
+                                    .as_ref()
+                                    .map(|o| format!(", {o}"))
+                                    .unwrap_or_default()
+                            ),
+                            _ => v.clone(),
+                        })
+                        .collect();
                     println!(
                         "{} installed: {:<20} {}",
                         bold(format!("{id:<8}")),
-                        info.installed.join(", "),
+                        installed.join(", "),
                         dim(format!("available: {}", avail.join(", ")))
                     );
                 }

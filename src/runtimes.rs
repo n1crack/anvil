@@ -1,6 +1,7 @@
 //! Language toolchains for apps that run their own server: Node.js, Go, Rust,
 //! .NET and Python. Each lives inside `~/.anvil` and is only put on PATH for the
-//! apps Anvil runs, so system installs are never touched.
+//! apps Anvil runs, so system installs are never touched. Rust and Go are the
+//! developer's own when they have one (`SYSTEM`), run as their terminal runs them.
 //!
 //! Python comes through uv, which installs Python versions and runs projects
 //! with their dependencies, all inside Anvil's folder.
@@ -13,6 +14,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub const RUNTIMES: [&str; 5] = ["node", "go", "rust", "dotnet", "python"];
+
+/// The version id of the developer's own Rust or Go, as nvm and pyenv name theirs.
+pub const SYSTEM: &str = "system";
 
 /// uv, pinned with the SHA-256 its release publishes per platform.
 const UV_VERSION: &str = "0.13.1";
@@ -47,6 +51,17 @@ pub struct RuntimeInfo {
     pub pinned_by: std::collections::BTreeMap<String, Vec<String>>,
     /// Offered versions this Mac is too old for, with why.
     pub unsupported: std::collections::BTreeMap<String, String>,
+    /// The developer's own Rust or Go, listed first in `installed` as `SYSTEM`.
+    pub own: Option<Own>,
+}
+
+/// The developer's own Rust or Go.
+#[derive(Serialize)]
+pub struct Own {
+    /// `cargo --version`'s or `go env GOVERSION`'s, e.g. "1.91.0".
+    pub version: Option<String>,
+    /// The folder of its `cargo` or `go`.
+    pub dir: String,
 }
 
 pub fn name(id: &str) -> &'static str {
@@ -92,8 +107,10 @@ fn subdirs(dir: &PathBuf) -> Vec<String> {
     v
 }
 
+/// The versions apps can run on: the developer's own Rust or Go first (`SYSTEM`), then
+/// Anvil's, newest first.
 pub fn installed(id: &str) -> Vec<String> {
-    match id {
+    let anvils = match id {
         // rustup manages toolchains itself; one Anvil install serves every project.
         "rust" if cargo_bin().join("cargo").exists() => vec!["stable".into()],
         "rust" => vec![],
@@ -121,7 +138,105 @@ pub fn installed(id: &str) -> Vec<String> {
                 acc
             }),
         _ => subdirs(&root(id)),
+    };
+    let own = own_bin(id).map(|_| SYSTEM.to_string());
+    own.into_iter().chain(anvils).collect()
+}
+
+/// The developer's own `cargo` or `go`, as their terminal finds it; never Anvil's.
+pub fn own_bin(id: &str) -> Option<PathBuf> {
+    let cargo_home = std::env::var_os("CARGO_HOME").map(PathBuf::from);
+    own_bin_in(
+        id,
+        &crate::user_home(),
+        cargo_home.as_deref(),
+        &crate::env_path(),
+    )
+}
+
+/// `own_bin` in `user`'s home with `cargo_home` and `path`. In the app, PATH is the login
+/// shell's: it is merged into the app's own at start (app/src/main.rs `main`).
+fn own_bin_in(id: &str, user: &Path, cargo_home: Option<&Path>, path: &str) -> Option<PathBuf> {
+    let anvil = home();
+    // An app Anvil runs has Anvil's toolchain first on its PATH, and the shims are Anvil's.
+    let path = path
+        .split(platform::PATH_SEP)
+        .filter(|d| !Path::new(d).starts_with(&anvil))
+        .collect::<Vec<_>>()
+        .join(&platform::PATH_SEP.to_string());
+    let exe = |p: PathBuf| {
+        fs::metadata(&p)
+            .is_ok_and(|m| platform::is_executable(&p, &m))
+            .then_some(p)
+    };
+    let found = match id {
+        // rustup's place, then another cargo (Homebrew's).
+        "rust" => exe(cargo_home
+            .map_or_else(|| user.join(".cargo"), Path::to_path_buf)
+            .join("bin")
+            .join(platform::exe("cargo")))
+        .or_else(|| which("cargo", &path)),
+        // go.dev's installer, Homebrew on Apple silicon and on Intel.
+        "go" => which("go", &path).or_else(|| {
+            [
+                "/usr/local/go/bin/go",
+                "/opt/homebrew/bin/go",
+                "/usr/local/bin/go",
+            ]
+            .into_iter()
+            .find_map(|p| exe(p.into()))
+        }),
+        _ => None,
+    };
+    // CARGO_HOME is Anvil's in what an app Anvil runs starts.
+    found.filter(|p| !p.starts_with(&anvil))
+}
+
+/// The developer's own Rust or Go with its version, asked once per program: only
+/// Settings, the Overview, the CLI and MCP show it. The question never downloads a
+/// toolchain (rustup's auto-install, Go's toolchain switch).
+pub fn own(id: &str) -> Option<Own> {
+    static SEEN: std::sync::Mutex<std::collections::BTreeMap<PathBuf, Option<String>>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let bin = own_bin(id)?;
+    let dir = bin.parent()?.display().to_string();
+    // Homebrew's go resolves into its Cellar folder, which an upgrade changes.
+    let key = platform::canonicalize(&bin).unwrap_or_else(|_| bin.clone());
+    let seen = crate::lock(&SEEN).get(&key).cloned();
+    let version = seen.unwrap_or_else(|| {
+        let mut cmd = platform::command(&bin);
+        if id == "rust" {
+            cmd.arg("--version").env("RUSTUP_AUTO_INSTALL", "0");
+        } else {
+            cmd.args(["env", "GOVERSION"]).env("GOTOOLCHAIN", "local");
+        }
+        // "cargo 1.91.0 (ea2d97820 2025-10-10)", "go1.26.0"
+        let out = crate::output_within(
+            cmd.current_dir(std::env::temp_dir()),
+            std::time::Duration::from_secs(5),
+        );
+        let v = out
+            .as_deref()
+            .and_then(|o| o.split_whitespace().nth(usize::from(id == "rust")))
+            .map(|w| w.trim_start_matches("go").to_string())
+            .filter(|v| v.starts_with(|c: char| c.is_ascii_digit()));
+        crate::lock(&SEEN).insert(key, v.clone());
+        v
+    });
+    Some(Own { version, dir })
+}
+
+/// A version as people read it: "Go 1.27.2", "Rust (your own, 1.91.0)".
+pub fn label(id: &str, version: &str) -> String {
+    if version != SYSTEM {
+        return format!("{} {version}", name(id));
     }
+    let v = own(id).and_then(|o| o.version);
+    format!(
+        "{} (your own{})",
+        name(id),
+        v.map(|v| format!(", {v}")).unwrap_or_default()
+    )
 }
 
 /// What can be installed. Node majors and Go releases come from the official indexes.
@@ -223,7 +338,12 @@ fn cargo_bin() -> PathBuf {
 /// "stable" for Rust, a .NET channel like "10.0").
 pub fn install(id: &str, version: &str) -> Result<()> {
     check(id)?;
-    if version.is_empty() || version.contains(['/', '\\']) || version.starts_with('.') {
+    // `SYSTEM` is the developer's own: never installed over.
+    if version.is_empty()
+        || version.contains(['/', '\\'])
+        || version.starts_with('.')
+        || version == SYSTEM
+    {
         bail!("Invalid version {version}");
     }
     let (_, caddy_plat) = platform()?;
@@ -404,6 +524,9 @@ pub fn uninstall(id: &str, version: &str) -> Result<()> {
     if !installed(id).iter().any(|v| v == version) {
         bail!("{} {version} is not installed", name(id));
     }
+    if version == SYSTEM {
+        bail!("Your own {} isn't Anvil's to remove", name(id));
+    }
     match id {
         "rust" => fs::remove_dir_all(root("rust")),
         "python" => {
@@ -429,6 +552,17 @@ pub fn uninstall(id: &str, version: &str) -> Result<()> {
 /// Environment that puts one runtime version first on PATH and keeps its
 /// caches inside Anvil.
 pub fn env(id: &str, version: &str) -> Vec<(String, String)> {
+    // The developer's own Rust or Go runs as in their terminal: only its folder first on
+    // PATH, none of Anvil's folders, so rust-toolchain.toml, ~/.cargo/config.toml and
+    // go.mod's toolchain line work as there.
+    if version == SYSTEM {
+        let bin = own_bin(id);
+        return bin
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|d| vec![("PATH".into(), crate::prepend_path(d, &crate::env_path()))])
+            .unwrap_or_default();
+    }
     let path = crate::env_path();
     let d = |p: PathBuf| p.display().to_string();
     let mut e: Vec<(String, String)> = Vec::new();
@@ -541,6 +675,7 @@ pub fn info(id: &'static str, with_available: bool) -> RuntimeInfo {
         available,
         pinned_by: Default::default(),
         unsupported,
+        own: own(id),
     }
 }
 
@@ -1228,6 +1363,98 @@ mod tests {
             "pnpm-win32-x64.zip"
         );
         assert!(pnpm_asset("windows", "aarch64").is_err());
+    }
+
+    /// Stubs of the developer's own `cargo` and `go` first on PATH, beside Anvil's.
+    #[test]
+    #[cfg(unix)]
+    fn own_rust_and_go_come_first_with_their_own_env() {
+        let _env = crate::lock(&crate::ENV_LOCK);
+        let d = tempfile::tempdir().unwrap();
+        let (anvil, own) = (d.path().join("anvil"), d.path().join("own"));
+        fs::create_dir_all(anvil.join("runtimes/go/1.27.2")).unwrap();
+        fs::create_dir_all(anvil.join("runtimes/rust/cargo/bin")).unwrap();
+        fs::create_dir_all(&own).unwrap();
+        let anvils_cargo = anvil.join("runtimes/rust/cargo/bin/cargo");
+        for f in [own.join("go"), own.join("cargo"), anvils_cargo] {
+            fs::write(&f, "#!/bin/sh\n").unwrap();
+            crate::platform::set_mode(&f, 0o755).unwrap();
+        }
+        let old = crate::env_path();
+        // SAFETY: every test that sets ANVIL_HOME or PATH holds ENV_LOCK.
+        unsafe {
+            std::env::set_var("ANVIL_HOME", &anvil);
+            // The real PATH stays after it: tests without ENV_LOCK run git meanwhile.
+            std::env::set_var("PATH", format!("{}:{old}", own.display()));
+        }
+        let (go, rust) = (installed("go"), installed("rust"));
+        let (go_env, rust_env) = (env("go", "system"), env("rust", "system"));
+        let anvils_go = env("go", "1.27.2");
+        let remove = uninstall("rust", SYSTEM);
+        unsafe { std::env::set_var("PATH", old) };
+        // Removing "your own" would have removed Anvil's Rust.
+        assert!(
+            format!("{remove:?}").contains("isn't Anvil's"),
+            "{remove:?}"
+        );
+        assert!(anvil.join("runtimes/rust/cargo/bin/cargo").exists());
+        assert_eq!(go, ["system", "1.27.2"]);
+        assert_eq!(rust, ["system", "stable"]);
+        // Nothing of Anvil's: the developer's caches, rust-toolchain.toml and go.mod's
+        // toolchain line work as in their terminal.
+        let keys = |e: &[(String, String)]| e.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>();
+        assert_eq!(keys(&go_env), ["PATH"]);
+        assert!(
+            go_env[0].1.starts_with(&format!("{}:", own.display())),
+            "{go_env:?}"
+        );
+        assert_eq!(keys(&rust_env), ["PATH"]);
+        // Anvil's own Go keeps its environment.
+        assert_eq!(
+            keys(&anvils_go),
+            ["GOROOT", "GOPATH", "GOCACHE", "GOTOOLCHAIN", "PATH"]
+        );
+    }
+
+    /// rustup's `~/.cargo/bin/cargo`, or `$CARGO_HOME/bin/cargo`, then PATH; never Anvil's.
+    #[test]
+    #[cfg(unix)]
+    fn own_cargo_is_rustups_then_paths_never_anvils() {
+        let _env = crate::lock(&crate::ENV_LOCK);
+        let d = tempfile::tempdir().unwrap();
+        // SAFETY: every test that sets ANVIL_HOME holds ENV_LOCK.
+        unsafe { std::env::set_var("ANVIL_HOME", d.path().join("anvil")) };
+        let (user, path) = (d.path().join("home"), d.path().join("brew"));
+        let stub = |f: PathBuf| {
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(&f, "#!/bin/sh\n").unwrap();
+            crate::platform::set_mode(&f, 0o755).unwrap();
+            f
+        };
+        let path_str = path.display().to_string();
+        assert_eq!(own_bin_in("rust", &user, None, ""), None);
+        let brew = stub(path.join("cargo"));
+        assert_eq!(own_bin_in("rust", &user, None, &path_str), Some(brew));
+        let rustup = stub(user.join(".cargo/bin/cargo"));
+        assert_eq!(own_bin_in("rust", &user, None, &path_str), Some(rustup));
+        let elsewhere = stub(d.path().join("cargo-home/bin/cargo"));
+        let cargo_home = d.path().join("cargo-home");
+        assert_eq!(
+            own_bin_in("rust", &user, Some(&cargo_home), ""),
+            Some(elsewhere)
+        );
+        // Anvil's CARGO_HOME (an app Anvil runs) and Anvil's folders on PATH are skipped.
+        let anvils = home().join("runtimes/rust/cargo");
+        stub(anvils.join("bin/cargo"));
+        assert_eq!(own_bin_in("rust", &user, Some(&anvils), ""), None);
+        let bin = anvils.join("bin").display().to_string();
+        assert_eq!(own_bin_in("rust", &d.path().join("x"), None, &bin), None);
+        let go = stub(path.join("go"));
+        assert_eq!(own_bin_in("go", &user, None, &path_str), Some(go));
+        assert_eq!(own_bin_in("node", &user, None, &path_str), None);
+        // Never installed over, never removed by Anvil.
+        assert!(install("rust", SYSTEM).is_err());
+        assert!(install("go", SYSTEM).is_err());
     }
 
     #[test]

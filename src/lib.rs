@@ -5185,6 +5185,41 @@ mod tests {
         assert_ne!(site.runtime_version.as_deref(), Some("10.0"));
     }
 
+    /// The developer's own Go is the default; a pin to one of Anvil's still wins.
+    #[test]
+    #[cfg(unix)]
+    fn a_go_app_runs_on_the_developers_own_go_unless_pinned() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, own) = (dir.path().join("svc"), dir.path().join("own"));
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join("go.mod"), "module svc\n\ngo 1.26\n").unwrap();
+        fs::create_dir_all(dir.path().join("home/runtimes/go/1.27.2")).unwrap();
+        fs::create_dir_all(&own).unwrap();
+        fs::write(own.join("go"), "#!/bin/sh\n").unwrap();
+        platform::set_mode(&own.join("go"), 0o755).unwrap();
+        let _env = crate::lock(&ENV_LOCK);
+        let old = env_path();
+        // SAFETY: every test that sets ANVIL_HOME or PATH holds ENV_LOCK.
+        unsafe {
+            std::env::set_var("ANVIL_HOME", dir.path().join("home"));
+            std::env::set_var("PATH", format!("{}:{old}", own.display()));
+        }
+        let mut cfg = Config::default();
+        cfg.links.insert("svc".into(), app.clone());
+        let at = |cfg: &Config| {
+            let own = cfg.sites.get("svc");
+            site_at(cfg, &[], "svc".into(), app.clone(), None, own)
+        };
+        let auto = at(&cfg);
+        cfg.sites.entry("svc".into()).or_default().runtime = Some("1.27.2".into());
+        let pinned = at(&cfg);
+        unsafe { std::env::set_var("PATH", old) };
+        assert_eq!(auto.runtime_version.as_deref(), Some("system"));
+        assert!(!auto.runtime_pinned);
+        assert_eq!(pinned.runtime_version.as_deref(), Some("1.27.2"));
+        assert!(pinned.runtime_pinned);
+    }
+
     #[test]
     fn a_worktree_with_its_own_entry_still_follows_its_app() {
         let root = crate::worktrees::tests::tmp("own-entry");

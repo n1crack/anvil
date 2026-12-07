@@ -71,6 +71,8 @@ export interface Snapshot {
   kinds: [string, string][];
   paths: string[];
   runtimes: Record<string, string[]>;
+  /** The developer's own Rust and Go by runtime id (the "system" version), those they have only. */
+  own_runtimes: Record<string, { version: string | null; dir: string }>;
   /** What an app's .anvil.toml asks for, by app name; apps with one only. */
   projects: Record<string, Need[]>;
   /** The Anvil Mailpit each app's .env sends mail to, by app name; apps that send there only. */

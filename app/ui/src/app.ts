@@ -1464,6 +1464,23 @@ const RUNTIME = {
   fastapi: "Python",
   flask: "Python",
 };
+/** Each kind's runtime id, as `RUNTIME` names it. */
+const RUNTIME_ID = {
+  next: "node",
+  nuxt: "node",
+  vite: "node",
+  node: "node",
+  "laravel-rust": "rust",
+  "laravel-go": "go",
+  rust: "rust",
+  go: "go",
+  dotnet: "dotnet",
+  django: "python",
+  fastapi: "python",
+  flask: "python",
+};
+/** The developer's own Rust or Go (runtimes.rs SYSTEM, "system") as it reads: "your own, 1.91.0". */
+const yours = (kind: string, own = "your own") => [own, snap.own_runtimes?.[RUNTIME_ID[kind]]?.version].filter(Boolean).join(", ");
 
 /** A run card's header: a button with the title and the state at its end, opening `tab`. */
 export function cardHead(title: string, state: Node, tab: string) {
@@ -2100,7 +2117,9 @@ export function renderSite() {
 
   // Overview: the type and what runs it in one line, e.g. "Laravel on PHP 8.4".
   const engine = process
-    ? `${RUNTIME[s.kind]}${s.runtime_version && !["dotnet", "rust", "laravel-rust"].includes(s.kind) ? ` ${s.runtime_version}` : ""}${s.runtime_version ? "" : " (not installed)"}`
+    ? s.runtime_version === "system"
+      ? `${RUNTIME[s.kind]} (${yours(s.kind)})`
+      : `${RUNTIME[s.kind]}${s.runtime_version && !["dotnet", "rust", "laravel-rust"].includes(s.kind) ? ` ${s.runtime_version}` : ""}${s.runtime_version ? "" : " (not installed)"}`
     : s.php
       ? `PHP ${s.php}${s.php_pinned ? "" : fromFile(s, "php") === s.php ? " (.anvil.toml)" : " (default)"}`
       : PHP_KINDS.has(s.kind)
@@ -3142,32 +3161,21 @@ function renderRunState(s, root) {
 }
 
 function renderRunSettings(s, root) {
-  // Language version: automatic (project file or newest) or pinned.
-  const rtId = {
-    next: "node",
-    nuxt: "node",
-    vite: "node",
-    node: "node",
-    "laravel-rust": "rust",
-    "laravel-go": "go",
-    rust: "rust",
-    go: "go",
-    dotnet: "dotnet",
-    django: "python",
-    fastapi: "python",
-    flask: "python",
-  }[s.kind];
+  // Language version: automatic (project file, your own, or newest) or pinned.
+  const rtId = RUNTIME_ID[s.kind];
   const versions = snap.runtimes?.[rtId] ?? [];
   const rt = $("#app-runtime", root);
   $("#app-runtime-label", root).textContent = `${RUNTIME[s.kind]} version`;
   const autoVersion = s.runtime_pinned ? versions[0] : s.runtime_version;
-  rt.add(new Option(autoVersion ? `Automatic (${autoVersion})` : "Automatic", ""));
-  for (const v of versions) rt.add(new Option(v, v));
+  rt.add(new Option(autoVersion ? `Automatic (${autoVersion === "system" ? yours(s.kind) : autoVersion})` : "Automatic", ""));
+  for (const v of versions) rt.add(new Option(v === "system" ? yours(s.kind, "Your own") : v, v));
   rt.value = s.runtime_pinned ? s.runtime_version : "";
   const pinFile = { node: ".anvil.toml, .nvmrc or .node-version", python: ".python-version" }[rtId];
   rt.title = pinFile
     ? `Automatic uses ${pinFile} when the project has one, otherwise the newest installed`
-    : "Automatic uses the newest installed";
+    : rtId === "rust" || rtId === "go"
+      ? "Automatic uses your own when you have one, otherwise the newest installed"
+      : "Automatic uses the newest installed";
   rt.disabled = versions.length < 2;
   fieldNote(rt, `${s.name}/runtime`);
   rt.onchange = () => setRun(s, rt, "runtime", "set_runtime", { version: rt.value || null });

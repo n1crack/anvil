@@ -4,7 +4,7 @@
 //! drop, no service data removal, no clean, no uninstall; a worktree is only removed
 //! when git keeps all it holds.
 
-use crate::{Config, Site, apps, check, control, logs, requests, worktrees};
+use crate::{Config, Site, apps, check, control, logs, requests, runtimes, worktrees};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
@@ -714,7 +714,8 @@ fn call(name: &str, args: &Value, client: &str) -> Result<Value> {
                 a["php"] = json!(s.php);
             }
             if let Some(rt) = apps::runtime(&s.kind) {
-                a["runtime"] = json!({"id": rt, "version": s.runtime_version});
+                let label = s.runtime_version.as_deref().map(|v| runtimes::label(rt, v));
+                a["runtime"] = json!({"id": rt, "version": s.runtime_version, "label": label});
             }
             if let Some(main) = &s.worktree_of {
                 a["worktree_of"] = json!(main);
@@ -1115,6 +1116,10 @@ fn settings(cfg: &Config, s: &Site) -> Result<Value> {
         "php": s.php,
         "php_pinned": s.php_pinned,
         "runtime_version": s.runtime_version,
+        // "Rust (your own, 1.91.0)" where the version is the developer's own ("system").
+        "runtime_label": apps::runtime(&s.kind)
+            .zip(s.runtime_version.as_deref())
+            .map(|(rt, v)| runtimes::label(rt, v)),
         "runtime_pinned": s.runtime_pinned,
         "https": s.secure,
         "aliases": alias_names(cfg, s),

@@ -3512,6 +3512,34 @@ describe("run settings", () => {
     }
   });
 
+  test("a Go app on the developer's own Go says so in Runs on and in its version picker", async () => {
+    w.mockSnap.sites.push(w.mockSite("svc", "go", { runtime_version: "system" }));
+    w.mockSnap.kinds.push(["go", "Go"]);
+    w.mockSnap.runtimes.go = ["system", "1.27.2"];
+    w.mockSnap.own_runtimes = { go: { version: "1.26.0", dir: "/usr/local/go/bin" } };
+    const state = async () => {
+      await (await import("../src/app")).call("state");
+      await wait(40);
+    };
+    try {
+      await state();
+      await select("svc");
+      expect($('#site [data-field="runtime"]').textContent).toBe("Go (your own, 1.26.0)");
+      const options = [...($("#site #app-runtime") as HTMLSelectElement).options].map((o) => [o.textContent, o.value]);
+      expect(options).toEqual([
+        ["Automatic (your own, 1.26.0)", ""],
+        ["Your own, 1.26.0", "system"],
+        ["1.27.2", "1.27.2"],
+      ]);
+    } finally {
+      w.mockSnap.sites.pop();
+      w.mockSnap.kinds.pop();
+      delete w.mockSnap.runtimes.go;
+      delete w.mockSnap.own_runtimes;
+      await state();
+    }
+  });
+
   test("a change that restarts the running app says so beside the field; stopped, nothing; refused, why", async () => {
     const state = async () => {
       await (await import("../src/app")).call("state");

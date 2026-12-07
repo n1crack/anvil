@@ -50,7 +50,11 @@ const LANGS = [
     "Node.js",
     "Applications use the version their .nvmrc or .node-version asks for, otherwise the newest. An application can pin one in its settings.",
   ],
-  ["go", "Go", "Applications use the newest installed version unless one pins another in its settings."],
+  [
+    "go",
+    "Go",
+    "Applications use your own Go when you have one, otherwise the newest installed version, unless one pins another in its settings.",
+  ],
   ["rust", "Rust", "One toolchain serves every application."],
   ["dotnet", ".NET", "Each project uses the SDK its global.json names, otherwise the newest."],
   ["python", "Python", "Each project uses the version its .python-version asks for, unless an application pins one in its settings."],
@@ -64,7 +68,10 @@ for (const [id, name, note] of LANGS) {
   page.hidden = true;
   page.innerHTML = `<h1></h1><p class="hint"></p><h2>Versions</h2><div class="group versions"><div class="row"><span class="muted">Loading versions…</span></div></div><p class="hint note"></p>`;
   $("h1", page).textContent = name;
-  $(".hint", page).textContent = `Used only by your applications in Anvil. A ${name} you installed yourself is left alone.`;
+  $(".hint", page).textContent =
+    id === "go" || id === "rust"
+      ? `Your own ${name} is used when you have one; Anvil installs one only if you don't. It is never changed.`
+      : `Used only by your applications in Anvil. A ${name} you installed yourself is left alone.`;
   $(".note", page).textContent = note;
   if (id === "node") {
     // Rarely needed: npm comes with Node.js, and the others arrive when an app needs them.
@@ -97,7 +104,7 @@ function versionRow(
   v: { installed: boolean; default?: boolean; pinned_by?: string[]; unsupported?: string },
   busy: boolean,
   blocked: boolean,
-  act: { install: () => void; uninstall: () => void; makeDefault?: () => void; note?: string },
+  act: { install: () => void; uninstall?: () => void; makeDefault?: () => void; note?: string },
   extra?: {
     slot?: HTMLElement;
     note?: HTMLElement;
@@ -141,14 +148,16 @@ function versionRow(
   // Make default and Uninstall wait in a menu at the row's far end; Uninstall then asks
   // in the row.
   let more: HTMLElement | undefined;
-  if (v.installed && !busy && !v.default && (act.makeDefault || !pinned)) {
+  // The developer's own Rust or Go has none: it isn't Anvil's to remove.
+  const uninstall = pinned ? undefined : act.uninstall;
+  if (v.installed && !busy && !v.default && (act.makeDefault || uninstall)) {
     const idle = () => actions.replaceChildren();
     const items: { text: string; action: () => void }[] = [];
     if (act.makeDefault) items.push({ text: "Make default", action: act.makeDefault });
-    if (!pinned)
+    if (uninstall)
       items.push({
         text: "Uninstall…",
-        action: () => confirmInRow(actions, `Uninstall? ${act.note ?? ""}`.trim(), "Uninstall", act.uninstall, idle),
+        action: () => confirmInRow(actions, `Uninstall? ${act.note ?? ""}`.trim(), "Uninstall", uninstall, idle),
       });
     more = moreButton(`More for ${label}`, items);
   }
@@ -238,9 +247,20 @@ function renderLanguages() {
   for (const rt of runtimes ?? []) {
     const list = $(`#${rt.id} .versions`);
     if (!list) continue;
-    const all = [...new Set<string>([...rt.available, ...rt.installed])].sort(newest);
+    // "system" is the developer's own Rust or Go (runtimes.rs SYSTEM): its own row, first.
+    const all = [...new Set<string>([...rt.available, ...rt.installed])].filter((v) => v !== "system").sort(newest);
     const blocked = [...installing].some((k) => k.startsWith(`${rt.id}@`));
+    const own = rt.own
+      ? versionRow(
+          ["Your own", rt.own.version, tilde(rt.own.dir)].filter(Boolean).join(" · "),
+          { installed: true, pinned_by: rt.pinned_by?.system },
+          false,
+          blocked,
+          { install: () => {} },
+        )
+      : undefined;
     list.replaceChildren(
+      ...(own ? [own] : []),
       ...all.map((v) =>
         versionRow(
           `${rt.name} ${v}`,
@@ -258,7 +278,10 @@ function renderLanguages() {
     );
     if (!runtimesFull) list.insertAdjacentHTML("beforeend", `<div class="row"><span class="muted">Loading versions…</span></div>`);
     else if (!all.length)
-      list.innerHTML = `<div class="row"><span class="muted">No versions found. Check the internet connection.</span></div>`;
+      list.insertAdjacentHTML(
+        "beforeend",
+        `<div class="row"><span class="muted">No versions found. Check the internet connection.</span></div>`,
+      );
   }
 }
 

@@ -93,8 +93,11 @@ struct Snapshot {
     kinds: Vec<(&'static str, &'static str)>,
     /// Parked folders, where new applications can be created.
     paths: Vec<std::path::PathBuf>,
-    /// Installed language versions by runtime id, newest first.
+    /// Installed language versions by runtime id: the developer's own first ("system"),
+    /// then Anvil's, newest first.
     runtimes: std::collections::BTreeMap<&'static str, Vec<String>>,
+    /// The developer's own Rust and Go, by runtime id, those they have only.
+    own_runtimes: std::collections::BTreeMap<&'static str, anvil::runtimes::Own>,
     /// What each app's `.anvil.toml` asks for (PHP, Node.js, services), apps with one only.
     projects: std::collections::BTreeMap<String, Vec<anvil::project::Need>>,
     /// The Anvil Mailpit each app's .env sends mail to, apps that send there only.
@@ -457,6 +460,10 @@ fn snapshot(app: &App) -> Res<Snapshot> {
         runtimes: anvil::runtimes::RUNTIMES
             .iter()
             .map(|id| (*id, anvil::runtimes::installed(id)))
+            .collect(),
+        own_runtimes: anvil::runtimes::RUNTIMES
+            .iter()
+            .filter_map(|id| Some((*id, anvil::runtimes::own(id)?)))
             .collect(),
         projects: sites
             .iter()

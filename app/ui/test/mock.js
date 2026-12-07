@@ -1431,7 +1431,14 @@ const mockHandle = (cmd, a) => {
             ? Object.fromEntries(["26", "24"].map((v) => [v, `Node.js ${v} needs macOS 13.5 or later; this Mac has 13.4.`]))
             : {},
         },
-        { id: "go", name: "Go", installed: [], available: ["1.27.2", "1.26.8"] },
+        // The developer's own Go ("system", runtimes.rs SYSTEM) beside none of Anvil's.
+        {
+          id: "go",
+          name: "Go",
+          installed: ["system"],
+          available: ["1.27.2", "1.26.8"],
+          own: { version: "1.26.0", dir: "/Users/x/sdk/go1.26.0/bin" },
+        },
         { id: "rust", name: "Rust", installed: ["stable"], available: ["stable"] },
         { id: "dotnet", name: ".NET", installed: ["10.0"], available: ["10.0", "9.0", "8.0"] },
         { id: "python", name: "Python", installed: ["3.13"], available: ["3.14", "3.13", "3.12", "3.11"] },

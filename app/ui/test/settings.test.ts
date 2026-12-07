@@ -549,6 +549,27 @@ describe("versions", () => {
     expect(text("#rust .ver-label")).toEqual(["Rust stable"]);
   });
 
+  test("Go: your own first, never removed; the hint says Anvil installs one only without it", async () => {
+    await open("go");
+    const rows = $$("#go .ver");
+    expect(rows.map((r) => r.querySelector(".ver-label")?.textContent)).toEqual([
+      "Your own · 1.26.0 · ~/sdk/go1.26.0/bin",
+      "Go 1.27.2",
+      "Go 1.26.8",
+    ]);
+    expect(rows.map((r) => r.classList.contains("missing"))).toEqual([false, true, true]);
+    // No Install, no menu with Uninstall: only its place at the row's end.
+    expect(rows[0].querySelectorAll("button").length).toBe(0);
+    expect(rows[0].querySelector(".ver-more")).not.toBeNull();
+    expect($("#go .hint").textContent).toBe(
+      "Your own Go is used when you have one; Anvil installs one only if you don't. It is never changed.",
+    );
+    expect($("#rust .hint").textContent).toBe(
+      "Your own Rust is used when you have one; Anvil installs one only if you don't. It is never changed.",
+    );
+    expect($("#node .hint").textContent).toBe("Used only by your applications in Anvil. A Node.js you installed yourself is left alone.");
+  });
+
   test("a failed Install says why in its row, not at the top; the next action clears it", async () => {
     await open("node");
     const nodeRow = (i: number) => $$("#node .ver")[i];

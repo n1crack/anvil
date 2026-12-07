@@ -983,10 +983,11 @@ mod tests {
         assert_eq!(missing("laravel", &parent, &none), Some("php"));
         let php = Options::from([("php".into(), "8.4".into())]);
         assert_eq!(missing("laravel", &parent, &php), None);
-        assert_eq!(missing("go", &parent, &none), Some("go"));
+        // Python: only Anvil installs it, where a Go of the developer's own would count.
+        assert_eq!(missing("flask", &parent, &none), Some("python"));
         assert_eq!(missing("static", &parent, &none), None);
-        let err = create("go", "svc", &parent, &none, LOG_SIZE).unwrap_err();
-        assert_eq!(err.to_string(), "Install Go in Settings › Go first");
+        let err = create("flask", "svc", &parent, &none, LOG_SIZE).unwrap_err();
+        assert_eq!(err.to_string(), "Install Python in Settings › Python first");
         assert!(!log_file("svc").exists());
         unsafe { std::env::remove_var("ANVIL_HOME") };
     }
