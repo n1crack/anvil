@@ -233,6 +233,9 @@ fn newest_php() -> Option<PathBuf> {
         .find(|p| p.exists())
 }
 
+/// The tests here one at a time: one sets the process env its children inherit.
+static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn lines(log: &Path) -> Vec<String> {
     std::fs::read_to_string(log)
         .map(|s| s.lines().map(String::from).collect())
@@ -242,6 +245,7 @@ fn lines(log: &Path) -> Vec<String> {
 #[test]
 #[ignore = "live: needs the network, Anvil's PHP and Composer"]
 fn dumps_live() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(php) = newest_php() else {
         println!("skipped: no PHP under ~/.anvil/php");
         return;
@@ -249,9 +253,16 @@ fn dumps_live() {
     let composer = PathBuf::from(std::env::var("HOME").unwrap()).join(".anvil/bin/composer.phar");
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
-    std::fs::create_dir_all(&home).unwrap();
-    // This binary has only this test, so setting the env is safe.
-    unsafe { std::env::set_var("ANVIL_HOME", &home) };
+    // Anvil's home and the XDG ones, for this process and every child (PHP, Composer).
+    for (k, v) in [
+        ("ANVIL_HOME", home.clone()),
+        ("XDG_DATA_HOME", tmp.path().join("xdg-data")),
+        ("XDG_CONFIG_HOME", tmp.path().join("xdg-config")),
+    ] {
+        std::fs::create_dir_all(&v).unwrap();
+        // SAFETY: the tests here run one at a time (`ONE`), and nothing else of this binary runs.
+        unsafe { std::env::set_var(k, v) };
+    }
     anvil::browser::write_files().unwrap();
     let wrap = tmp.path().join("wrap.php");
     let log = home.join("log/dumps/t.log");
