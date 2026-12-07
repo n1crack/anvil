@@ -24,6 +24,7 @@ contain breaking changes.
 
 ### Fixed
 
+- Rust and Go compiler errors show as errors in Logs, with their file and line, and agents see them in `check`.
 - WordPress apps list `wp-content/debug.log` in Logs, with PHP fatal errors and warnings at the right level.
 - A crashed Rust build says its first compiler error and where, not cargo's summary.
 - Go apps that keep their main package in `cmd/<name>`, and Rust crates with a second binary beside the main one, run without a custom command.

@@ -489,10 +489,26 @@ pub fn split(text: &str) -> Vec<&str> {
     let monolog = text.lines().any(|l| header(l).is_some());
     let mut out = Vec::new();
     let mut start: Option<usize> = None;
+    // A rustc diagnostic in plain output: its start, until a line that isn't part of it.
+    let mut diag: Option<usize> = None;
     let mut pos = 0;
     for line in text.split_inclusive('\n') {
         let here = pos;
         pos += line.len();
+        if !monolog {
+            let plain = strip_ansi(line);
+            if let Some(d) = diag {
+                if rustc_continues(&plain) {
+                    continue;
+                }
+                out.push(text[d..here].trim_end_matches(['\r', '\n']));
+                diag = None;
+            }
+            if rustc_starts(&plain) {
+                diag = Some(here);
+                continue;
+            }
+        }
         if monolog && header(line).is_none() {
             if start.is_none() && !line.trim().is_empty() {
                 out.push(line);
@@ -511,7 +527,42 @@ pub fn split(text: &str) -> Vec<&str> {
     if let Some(s) = start {
         out.push(&text[s..]);
     }
+    if let Some(d) = diag {
+        out.push(&text[d..]);
+    }
     out
+}
+
+/// First line of a rustc or cargo diagnostic: `error[E0425]: ...`, `warning: ...`.
+fn rustc_starts(plain: &str) -> bool {
+    ["error[", "error:", "warning[", "warning:"]
+        .iter()
+        .any(|p| plain.starts_with(p))
+}
+
+/// A line that belongs to the diagnostic above it: ` --> file:l:c`, the source
+/// snippet (`  |`, `3 |  code`, `  = help: ...`) or a blank line.
+fn rustc_continues(plain: &str) -> bool {
+    let t = plain.trim_start();
+    let rest = t.trim_start_matches(|c: char| c.is_ascii_digit());
+    t.is_empty()
+        || t.starts_with("--> ")
+        || t.starts_with(['|', '='])
+        || (rest.len() < t.len() && rest.trim_start().starts_with('|'))
+}
+
+/// `./main.go:4:2: undefined: y`, a Go compiler error.
+fn go_error(plain: &str) -> bool {
+    let Some((file, rest)) = plain.split_once(".go:") else {
+        return false;
+    };
+    let mut n = rest.splitn(3, ':');
+    let num =
+        |s: Option<&str>| s.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
+    !file.contains(char::is_whitespace)
+        && num(n.next())
+        && num(n.next())
+        && n.next().is_some_and(|r| r.starts_with(' '))
 }
 
 /// Lowercase level of a raw entry, guessed from keywords when it has no header.
@@ -519,6 +570,13 @@ fn level_of(raw: &str) -> String {
     let first = raw.lines().next().unwrap_or("");
     if let Some(h) = header(first) {
         return h.level.to_ascii_lowercase();
+    }
+    let plain = strip_ansi(first);
+    if go_error(&plain) {
+        return "error".into();
+    }
+    if plain.starts_with("For more information about this error") {
+        return "info".into();
     }
     guess_level(first).into()
 }
@@ -559,7 +617,8 @@ pub fn group(level: &str) -> &'static str {
 pub fn entry(raw: &str) -> Entry {
     let raw = raw.trim_end();
     let Some(h) = header(raw.lines().next().unwrap_or("")) else {
-        let line = strip_ansi(raw);
+        // Per line: strip_ansi keeps only the last `\r` part of what it is given.
+        let line = raw.lines().map(strip_ansi).collect::<Vec<_>>().join("\n");
         let (time, message) = iso_time(&line);
         return Entry {
             time,
@@ -1523,5 +1582,55 @@ mod tests {
         fs::write(&p, &long).unwrap();
         assert_eq!(tail_text(&p, 0).unwrap().text, "last\n");
         fs::remove_file(p).unwrap();
+    }
+
+    fn levels(text: &str) -> Vec<(String, String)> {
+        split(text)
+            .into_iter()
+            .map(|r| {
+                let e = entry(r);
+                (group(&e.level).to_string(), e.message)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_go_compile_error_is_an_error() {
+        let e = levels("# t\n./main.go:4:7: undefined: y\n\x1b[31m./a/b.go:1:2: x\x1b[0m\n");
+        assert_eq!(e[0].0, "info");
+        assert_eq!(e[1], ("error".into(), "./main.go:4:7: undefined: y".into()));
+        assert_eq!(e[2].0, "error");
+        assert_eq!(levels("see main.go:4 now\n")[0].0, "info");
+    }
+
+    #[test]
+    fn a_rustc_diagnostic_is_one_entry_with_its_location() {
+        let text = "   Compiling t v0.1.0\nerror[E0425]: cannot find value `y` in this scope\n --> src/main.rs:3:5\n  |\n3 |     let x = y;\n  |         ^ not found\n  = help: try\n\nFor more information about this error, try `rustc --explain E0425`.\nerror: could not compile `t` (bin \"t\") due to 1 previous error\n";
+        let e = levels(text);
+        assert_eq!(e.len(), 4);
+        assert_eq!(e[1].0, "error");
+        assert!(e[1].1.contains("src/main.rs:3:5") && e[1].1.contains("let x = y;"));
+        assert_eq!(e[2].0, "info");
+        assert_eq!(e[3].0, "error");
+        assert!(e[3].1.starts_with("error: could not compile"));
+    }
+
+    #[test]
+    fn a_rustc_warning_folds_at_warning_level() {
+        let e = levels(
+            "warning: unused variable: `z`\n --> src/main.rs:3:9\n  |\n3 |     let z = 1;\n  |         ^ help\nwarning: `t` (bin \"t\") generated 1 warning\n",
+        );
+        assert_eq!(e.len(), 2);
+        assert_eq!(e[0].0, "warning");
+        assert!(e[0].1.contains("src/main.rs:3:9"));
+        assert_eq!(e[1].0, "warning");
+    }
+
+    #[test]
+    fn plain_node_output_is_unchanged() {
+        let e = levels("Error: boom\n  at x (a.js:1:1)\nlistening\n");
+        assert_eq!(e.len(), 3);
+        assert_eq!(e[0].0, "error");
+        assert_eq!(e[2].0, "info");
     }
 }
