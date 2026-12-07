@@ -2325,6 +2325,17 @@ async fn git_info(site: String) -> Res<Option<anvil::git::GitInfo>> {
     .map_err(|e| e.to_string())?
 }
 
+/// Whether the app's own folder has a `.git`: the right-click menu decides on it, and git_info's
+/// two git processes stay out of the way.
+#[tauri::command]
+async fn is_git_repo(site: String) -> Res<bool> {
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(anvil::git::git_dir(&find_site(&site)?.path).is_some())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn site_dir(site: &str) -> Res<std::path::PathBuf> {
     find_site(site).map(|s| s.path)
 }
@@ -5741,6 +5752,7 @@ fn main() {
             set_terminal,
             set_git_client,
             git_info,
+            is_git_repo,
             set_theme,
             set_tld,
             processes,

@@ -54,7 +54,7 @@ beforeAll(async () => {
       },
     },
     menu: {
-      Menu: { new: async ({ items }) => ({ popup: () => (w.mockMenu = items) }) },
+      Menu: { new: async ({ items }) => ({ popup: () => (w.mockMenu = items), close: async () => {} }) },
       MenuItem: { new: async (o) => o },
       PredefinedMenuItem: { new: async (o) => o },
     },

@@ -58,6 +58,26 @@ describe("the app list under refresh", () => {
     expect(document.activeElement).toBe(row);
   });
 
+  test("the right-click menu pops up without git_info, keeps its items, and is closed after use", async () => {
+    const names = (items: any[]) => items.map((i) => i.text ?? "—");
+    const rightClick = async (name: string) => {
+      w.mockCalls.length = 0;
+      w.mockMenu = null;
+      w.mockMenusClosed = 0;
+      $(`#list [data-name="${name}"]`).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+      await wait(40);
+    };
+    await rightClick("shop");
+    expect((w.mockCalls as [string, any][]).filter(([c]) => c === "git_info")).toEqual([]);
+    expect(names(w.mockMenu)).toContain("New Worktree…");
+    expect(w.mockMenusClosed).toBe(1);
+    const hide = (w.mockMenu as any[]).find((i) => i.text === "Hide from Anvil");
+    expect(hide).toBeTruthy(); // closed menus' items still carry their actions
+    await rightClick("notes");
+    expect(names(w.mockMenu)).not.toContain("New Worktree…"); // not a repository
+    expect(w.mockMenusClosed).toBe(1);
+  });
+
   test("a set_secure answer older than a refresh: the row spinner still goes", async () => {
     await wait(550);
     w.mockDelay = { set_secure: 200 };
@@ -70,6 +90,30 @@ describe("the app list under refresh", () => {
     await wait(400);
     w.mockDelay = {};
     expect($('#list [data-name="shop"] .spin-dot')).toBeNull();
+  });
+});
+
+describe("a toggle reads one snapshot", () => {
+  const asked = (cmd: string) => (w.mockCalls as [string, any][]).filter(([c]) => c === cmd);
+
+  test("the changed signal that comes before the answer asks for no second one", async () => {
+    await wait(550);
+    w.mockDelay = { set_secure: 100 };
+    w.mockCalls.length = 0;
+    $('#list [data-name="shop"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    await wait(30);
+    (w.mockMenu as any[]).find((i) => i.text === "Use HTTPS").action();
+    await wait(10);
+    w.refresh(); // what Rust's `changed` does, before the command answers
+    await wait(250);
+    w.mockDelay = {};
+    expect(asked("set_secure")).toHaveLength(1);
+    expect(asked("state")).toHaveLength(0);
+    // With no command on its way a signal still reads the state.
+    await wait(550);
+    w.refresh();
+    await wait(30);
+    expect(asked("state")).toHaveLength(1);
   });
 });
 
@@ -198,4 +242,26 @@ describe("loads wait for the selection to settle", () => {
     $('#site .tabs [data-tab="overview"]').click();
     await wait(30);
   }, 20000);
+
+  test("the Debug tab reads dumps only for the app you stop on", async () => {
+    const was = w.mockSnap.sites.map((x: any) => [x, x.dumps, x.can_dump]);
+    for (const x of w.mockSnap.sites) Object.assign(x, { dumps: true, can_dump: true });
+    w.refresh();
+    await wait(100);
+    $('#list [data-name="shop"]').click();
+    await wait(300);
+    $('#site .tabs [data-tab="debug"]').click();
+    await wait(300);
+    $('#list [data-name="shop"]').focus();
+    w.mockCalls.length = 0;
+    for (let i = 0; i < 5; i++) down();
+    const last = $("#site .site-name").textContent;
+    expect(last).not.toBe("shop");
+    await wait(300);
+    expect(asked("dumps").map(([, a]) => a.site)).toEqual([last]);
+    $('#site .tabs [data-tab="overview"]').click();
+    for (const [x, d, c] of was) Object.assign(x, { dumps: d, can_dump: c });
+    $('#list [data-name="shop"]').click();
+    await wait(300);
+  });
 });

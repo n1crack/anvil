@@ -1,7 +1,7 @@
 // The Settings window driven through its DOM, with a mocked backend (test/mock.js).
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { beforeAll, describe, expect, test } from "vite-plus/test";
+import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 
 const w = window as any;
 const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
@@ -696,6 +696,24 @@ describe("storage", () => {
     logs.querySelectorAll<HTMLElement>(".asking button")[1].click();
     await wait();
     expect(w.mockCalls.some(([c, a]) => c === "clean_anvil" && a.path.endsWith("/log"))).toBe(true);
+  });
+
+  test("a second visit within five minutes shows the sizes again without running du", async () => {
+    const reads = () => w.mockCalls.filter(([c]) => c === "storage_anvil" || c === "pnpm_store").map(([c]) => c);
+    $(`[data-page="general"]`).click();
+    w.mockCalls.length = 0;
+    $(`[data-page="storage"]`).click();
+    await wait();
+    expect(reads()).toEqual([]);
+    expect($("#anvil-items .row")).not.toBeNull();
+    // Older than five minutes it is read again; a Delete reads again at once.
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 5 * 60 * 1000 + 1);
+    $(`[data-page="general"]`).click();
+    $(`[data-page="storage"]`).click();
+    await wait();
+    clock.mockRestore();
+    expect(reads().sort()).toEqual(["pnpm_store", "storage_anvil"]);
   });
 
   test("Delete Logs and Caches in All Applications asks in the toolbar", async () => {

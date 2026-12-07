@@ -1,4 +1,4 @@
-import { $, ago, dumpsOn, el, invoke, seg, selected, showTab, snap, tab } from "./app";
+import { $, ago, dumpsOn, el, invoke, seg, selected, shared, showTab, snap, tab, whenSettled } from "./app";
 import { appFile, fileLabel } from "./logs";
 import { copy } from "./services";
 import { shown } from "./live";
@@ -56,7 +56,8 @@ window.debugTab = (r, visible) => {
     $('[data-panel="debug"]', r)?.replaceChildren();
   }
   draw();
-  void load();
+  // Keys held down pass many apps: the first read waits for the one the selection stops on.
+  whenSettled("debug", load);
   poll(true);
 };
 
@@ -75,11 +76,11 @@ async function tick() {
 async function load() {
   const v = view;
   const s = site();
-  if (!v || !s || v.busy) return;
+  if (!v || !s || v.busy || v.site !== s.name) return;
   v.busy = true;
   try {
     const [d, b] = await Promise.all([
-      dumpsOn(s) ? invoke("dumps", { site: v.site, from: v.dEnd }).catch(() => null) : null,
+      dumpsOn(s) ? shared("dumps", { site: v.site, from: v.dEnd }).catch(() => null) : null,
       s.browser ? invoke("browser_events", { site: v.site, seen: v.bEnd }).catch(() => null) : null,
     ]);
     if (view !== v) return;

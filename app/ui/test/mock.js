@@ -1184,6 +1184,8 @@ const mockHandle = (cmd, a) => {
         kind("redis", "Redis", "Cache & Queue", ["8.10.2", "7.2.16"], 6379, window.mockRedisAccepted ?? {}),
       ];
     }
+    case "is_git_repo":
+      return a.site !== "notes";
     case "git_info":
       if (a.site === "notes") throw "Not a git repository"; // a plain folder
       return {
@@ -1536,6 +1538,7 @@ window.__TAURI__ = {
         popup() {
           window.mockMenu = items;
         },
+        close: async () => (window.mockMenusClosed = (window.mockMenusClosed ?? 0) + 1),
       }),
     },
     MenuItem: { new: async (o) => o },

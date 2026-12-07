@@ -64,6 +64,7 @@ let snapAt = 0; // when the last snapshot arrived
 let snapAsked = 0; // numbers each request for a snapshot…
 let snapShown = 0; // …and this one's is in `snap`
 
+let acting = 0; // commands other than `state` waiting for their snapshot
 /** A snapshot from `cmd`, unless one asked for later already came: true when it is newest. */
 let snapSame = false; // the newest snapshot read is what `snap` already holds (see `call`'s skipSame)
 async function askSnap(cmd: string, args?: Record<string, unknown>, skipSame = false) {
@@ -90,6 +91,7 @@ export async function call(
   { settled, skipSame }: { settled?: () => void; skipSame?: boolean } = {},
 ) {
   const site = typeof args?.site === "string" ? args.site : null;
+  if (cmd !== "state") acting++;
   try {
     const newest = await askSnap(cmd, args, skipSame);
     if (!newest) return;
@@ -99,6 +101,8 @@ export async function call(
     render(snapSame && drawnIcons === iconCount());
   } catch (e) {
     actionFailed(site, cmd, e);
+  } finally {
+    if (cmd !== "state") acting--;
   }
 }
 
@@ -137,8 +141,10 @@ export function inlineError(at: Element | null, msg: string | null) {
 window.refresh = () => {
   // A command's own answer already carries the new state; the "changed" signal
   // that follows it doesn't need a second read.
+  // The signal comes before a command's answer (the Rust side runs `changed` first), and that
+  // answer is taken after it: while one is on its way a read would be a second snapshot.
   // ponytail: a Settings change landing within 0.5 s of a click here waits for the next refresh.
-  const asked = Date.now() - snapAt > 500 ? call("state", undefined, { skipSame: true }) : null;
+  const asked = !acting && Date.now() - snapAt > 500 ? call("state", undefined, { skipSame: true }) : null;
   window.loadServices?.();
   loadSetup();
   return asked;
@@ -1020,31 +1026,37 @@ async function siteMenu(s) {
     (await M.Menu.new({ items: [await M.MenuItem.new({ text: "Show in Anvil", action: () => unhide(s) })] })).popup();
     return;
   }
-  const items: any[] = [await M.MenuItem.new({ text: "Open Folder", action: () => open("finder", s.name) }), await sep()];
+  // A folder check, not git_info's two git processes; it runs while the items are made.
+  const repo = mayHaveWorktrees(s) && invoke("is_git_repo", { site: s.name }).catch(() => false);
+  const items: Promise<any>[] = [M.MenuItem.new({ text: "Open Folder", action: () => open("finder", s.name) }), sep()];
   if (serves(s)) {
-    items.push(await M.CheckMenuItem.new({ text: "Use HTTPS", checked: s.secure, action: () => setSecure(s) }), await sep());
+    items.push(M.CheckMenuItem.new({ text: "Use HTTPS", checked: s.secure, action: () => setSecure(s) }), sep());
   }
-  if (isMain(s)) items.push(await M.MenuItem.new({ text: "Add Alias…", action: () => addAlias(s) }));
+  if (isMain(s)) items.push(M.MenuItem.new({ text: "Add Alias…", action: () => addAlias(s) }));
   if (!s.linked) {
-    const groupItems = await Promise.all(
-      groups.map((g) =>
+    const inGroup = Promise.all([
+      ...groups.map((g) =>
         M.CheckMenuItem.new({
           text: g,
           checked: g === groupOf,
           action: () => call("set_group", { site: s.name, group: g === groupOf ? null : g }),
         }),
       ),
+      sep(),
+      M.MenuItem.new({ text: "New Group…", action: () => newGroup(s) }),
+    ]);
+    items.push(
+      inGroup.then((sub) => M.Submenu.new({ text: "Add to Group", items: sub })),
+      sep(),
     );
-    groupItems.push(await sep(), await M.MenuItem.new({ text: "New Group…", action: () => newGroup(s) }));
-    items.push(await M.Submenu.new({ text: "Add to Group", items: groupItems }), await sep());
   }
   if (s.worktree_of) {
-    items.push(await M.MenuItem.new({ text: "Remove Worktree…", action: () => removeWorktree(s) }), await sep());
-  } else if (mayHaveWorktrees(s) && (await invoke("git_info", { site: s.name }).catch(() => null))) {
-    items.push(await M.MenuItem.new({ text: "New Worktree…", action: () => newWorktree(s) }), await sep());
+    items.push(M.MenuItem.new({ text: "Remove Worktree…", action: () => removeWorktree(s) }), sep());
+  } else if (await repo) {
+    items.push(M.MenuItem.new({ text: "New Worktree…", action: () => newWorktree(s) }), sep());
   }
   items.push(
-    await M.MenuItem.new({
+    M.MenuItem.new({
       text: s.linked ? "Remove Link…" : "Hide from Anvil",
       action: async () => {
         // Hide keeps the app's settings and has Undo; removing a link deletes them: asked first.
@@ -1071,7 +1083,7 @@ async function siteMenu(s) {
       },
     }),
   );
-  (await M.Menu.new({ items })).popup();
+  (await M.Menu.new({ items: await Promise.all(items) })).popup();
 }
 
 function setView(key, value) {
@@ -1531,9 +1543,9 @@ export function whenSettled(key: string, fn: () => any) {
 }
 
 const flying = new Map<string, Promise<any>>();
-/** `invoke`, sharing the call a caller in the same pass already made for the same command and app. */
-export function shared(cmd: string, args: { site: string }) {
-  const k = `${cmd}/${args.site}`;
+/** `invoke`, sharing the call a caller in the same pass already made with the same command and arguments. */
+export function shared(cmd: string, args: { site: string; [arg: string]: unknown }) {
+  const k = `${cmd}/${JSON.stringify(args)}`;
   let p = flying.get(k);
   if (!p) {
     flying.set(k, (p = invoke(cmd, args)));
@@ -1725,7 +1737,7 @@ function debugLine(s, root) {
   const st = s.browser ? bridgeSeen.get(s.name)?.st : null;
   const cut = Number(localStorage.getItem(`debug-cleared:${s.name}`) ?? 0);
   const n = phpDumps ? (dumpsSeen.get(s.name)?.ts.filter((t) => t > cut).length ?? 0) : 0;
-  if (phpDumps) readDumps(s);
+  if (phpDumps) whenSettled("dumps-line", () => readDumps(s));
   line.hidden = !st && !n;
   if (line.hidden) return;
   const parts: string[] = [];
@@ -1747,7 +1759,7 @@ function readDumps(s) {
   d ??= { at: 0, end: 0, ts: [], busy: false };
   dumpsSeen.set(s.name, d);
   d.busy = true;
-  invoke("dumps", { site: s.name, from: d.end })
+  shared("dumps", { site: s.name, from: d.end })
     .then((r: any) => {
       if (r.reset) d.ts = [];
       d.ts.push(...r.dumps.map((x) => x.t));

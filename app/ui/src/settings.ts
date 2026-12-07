@@ -389,10 +389,22 @@ function sizeColor(n) {
 
 const SAFETY_LABEL = { safe: "Safe to delete", rebuild: "Rebuildable", keep: "Keep" };
 
-async function loadAnvilStorage() {
+// `du` of ~/.anvil takes seconds on a big one: an answer under five minutes old is shown again
+// on the next visit, and after a Delete or Prune the next read is a new one.
+const STORED_FOR = 5 * 60 * 1000;
+const stored = new Map<string, { at: number; value: any }>();
+async function storedRead(cmd: string, again = false) {
+  const last = stored.get(cmd);
+  if (!again && last && Date.now() - last.at < STORED_FOR) return last.value;
+  const value = await invoke(cmd);
+  stored.set(cmd, { at: Date.now(), value });
+  return value;
+}
+
+async function loadAnvilStorage(again = false) {
   let st;
   try {
-    st = await invoke("storage_anvil");
+    st = await storedRead("storage_anvil", again);
   } catch (e) {
     return showError(String(e));
   }
@@ -467,7 +479,7 @@ function drawAnvilItem(list, i, withNote) {
         } catch (e) {
           showError(String(e));
         }
-        loadAnvilStorage();
+        loadAnvilStorage(true);
       },
       () => {
         actions.classList.remove("asking");
@@ -483,9 +495,9 @@ function drawAnvilItem(list, i, withNote) {
  * it and is never deleted whole; Prune drops what no project uses, confirmed in the row. */
 let pnpmState: { busy?: string; note?: string; error?: boolean; asking?: boolean } = {};
 
-async function loadPnpmStore() {
+async function loadPnpmStore(again = false) {
   const box = $("#pnpm-store");
-  const st = await invoke("pnpm_store").catch(() => null);
+  const st = await storedRead("pnpm_store", again).catch(() => null);
   if (!st) return box.replaceChildren();
   const head = document.createElement("h2");
   head.className = "storage-group";
@@ -540,7 +552,7 @@ async function prunePnpm() {
   } catch (e) {
     pnpmState = { note: String(e), error: true };
   }
-  loadPnpmStore();
+  loadPnpmStore(true);
 }
 
 /* Application sizes: the last measurement shows at once, and a new one fills

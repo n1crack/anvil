@@ -37,7 +37,15 @@ export const M = {
     async new(options) {
       const menu = await api.Menu.new(options);
       const popup = menu.popup.bind(menu);
-      menu.popup = async (at?) => popup(at ? (linux ? await onWindow(at.x, at.y) : at) : await here());
+      // A menu is opened once and never shown again: it is freed when its popup resolves (the
+      // items' actions have run by then), as nothing else frees a native menu.
+      menu.popup = async (at?) => {
+        try {
+          return await popup(at ? (linux ? await onWindow(at.x, at.y) : at) : await here());
+        } finally {
+          menu.close().catch(() => {});
+        }
+      };
       return menu;
     },
   },

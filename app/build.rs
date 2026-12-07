@@ -75,6 +75,7 @@ const COMMANDS: &[&str] = &[
     "set_terminal",
     "set_git_client",
     "git_info",
+    "is_git_repo",
     "set_theme",
     "set_tld",
     "processes",
