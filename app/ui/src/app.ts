@@ -594,7 +594,8 @@ function showCard(s, row) {
   const draw = () => {
     const lines = [el("strong", null, s.name), el("span", "muted", kindLabel(s.kind))];
     if (serves(s)) lines.push(el("span", "hc-addr", url(s).replace("https://", "")));
-    const o = cardProcs.get(s.name)?.data;
+    // The shown app's overview is kept fresh by its own polling: no second ask.
+    const o = (s.name === selected ? late.procCache?.get(s.name) : null) ?? cardProcs.get(s.name)?.data;
     const up = o
       ? [
           ...(o.rows ?? []).filter((r) => r.kind !== "site" && r.running).map((r) => r.name),
@@ -612,7 +613,7 @@ function showCard(s, row) {
   };
   // `processes` at most once per hover, kept ~10 s.
   const c = cardProcs.get(s.name);
-  if (!c || Date.now() - c.at > 10000) {
+  if ((!c || Date.now() - c.at > 10000) && !(s.name === selected && late.procCache?.has(s.name))) {
     const entry = { at: Date.now(), data: c?.data };
     cardProcs.set(s.name, entry);
     invoke("processes", { site: s.name })
@@ -1488,12 +1489,61 @@ export function ago(d) {
   });
 }
 
+// What an app's panel asks the backend for starts once the selection has been still for
+// LOAD_WAIT (keys held down pass many apps); a click loads at once. The panel itself is
+// drawn at once from what is cached.
+const LOAD_WAIT = 150;
+let selectHow: "keys" | undefined | "click"; // set by select() around its renderSite
+let loadsFor = ""; // the app whose loads have been let go
+let waitingFor = ""; // the app whose loads wait for the timer
+let loadTimer = 0;
+const loads = new Map<string, () => any>(); // by loader, so a redraw replaces it
+
+function armLoads(name: string, by: typeof selectHow) {
+  if (name === loadsFor || (name === waitingFor && by !== "click")) return;
+  clearTimeout(loadTimer);
+  if (name !== waitingFor) loads.clear();
+  const go = () => {
+    loadsFor = name;
+    waitingFor = "";
+    const run = [...loads.values()];
+    loads.clear();
+    for (const f of run) f();
+  };
+  if (by === "keys") {
+    loadsFor = "";
+    waitingFor = name;
+    loadTimer = window.setTimeout(go, LOAD_WAIT);
+  } else go();
+}
+
+/** Run a loader now, or once the shown app has settled. Each loader guards its own draw
+ * with `selected`, as an answer can come after the selection moved on. */
+export function whenSettled(key: string, fn: () => any) {
+  if (waitingFor) loads.set(key, fn);
+  else return fn();
+}
+
+const flying = new Map<string, Promise<any>>();
+/** `invoke`, sharing the call that is already on its way for the same command and app. */
+export function shared(cmd: string, args: { site: string }) {
+  const k = `${cmd}/${args.site}`;
+  let p = flying.get(k);
+  if (!p) flying.set(k, (p = invoke(cmd, args).finally(() => flying.delete(k))));
+  return p;
+}
+
 const touchedCache = new Map<string, { at: number; secs: number | null }>(); // site name -> { at: ms when asked, secs: newest edit }
 
 /** The newest edit (seconds) as known; asks again after 30 s and calls `done` with the answer. */
 function touchedOf(s, done) {
   const t = touchedCache.get(s.name);
   if (!t || Date.now() - t.at > 30000) {
+    // The shown app waits for the selection to settle; a hover card's app does not.
+    if (s.name === selected && waitingFor) {
+      loads.set("touched", () => touchedOf(s, done));
+      return t?.secs;
+    }
     touchedCache.set(s.name, { at: Date.now(), secs: t?.secs ?? null });
     invoke("touched", { site: s.name })
       .catch(() => null)
@@ -1736,21 +1786,26 @@ function hideEmptyTabs(s, root) {
     pkgs.hidden = tabsHad.pkgs === false;
     return;
   }
-  tabsAsked = key;
-  tabsHad = {};
-  if (s.kind !== "compose")
-    invoke("log_sources", { site: s.name })
-      .then((l: any[]) => {
-        tabsHad.logs = l.length > 0;
-        if (selected === s.name) $('#site .tabs [data-tab="logs"]').hidden = !tabsHad.logs;
+  whenSettled("tabs", () => {
+    tabsAsked = key;
+    tabsHad = {};
+    // A late answer for an app no longer shown writes nothing.
+    if (s.kind !== "compose")
+      shared("log_sources", { site: s.name })
+        .then((l: any[]) => {
+          if (tabsAsked !== key) return;
+          tabsHad.logs = l.length > 0;
+          if (selected === s.name) $('#site .tabs [data-tab="logs"]').hidden = !tabsHad.logs;
+        })
+        .catch(() => {});
+    shared("packages", { site: s.name })
+      .then((p: any) => {
+        if (tabsAsked !== key) return;
+        tabsHad.pkgs = p.ecosystems.length > 0;
+        if (selected === s.name) $('#site .tabs [data-tab="packages"]').hidden = !tabsHad.pkgs;
       })
       .catch(() => {});
-  invoke("packages", { site: s.name })
-    .then((p: any) => {
-      tabsHad.pkgs = p.ecosystems.length > 0;
-      if (selected === s.name) $('#site .tabs [data-tab="packages"]').hidden = !tabsHad.pkgs;
-    })
-    .catch(() => {});
+  });
 }
 let tabsHad: { logs?: boolean; pkgs?: boolean } = {};
 
@@ -1871,6 +1926,7 @@ export function renderSite() {
     return;
   }
   const process = PROCESS_KINDS.has(s.kind);
+  armLoads(s.name, selectHow);
 
   root.replaceChildren($("#site-tpl").content.cloneNode(true));
   silkSync();
@@ -2048,7 +2104,7 @@ export function renderSite() {
   window.renderSiteServices?.(s, root);
   window.renderShare?.(s, root);
   window.renderPackages?.(s, root);
-  if (mayHaveWorktrees(s)) renderHooks(s, root);
+  if (mayHaveWorktrees(s)) whenSettled("hooks", () => renderHooks(s, root));
 }
 
 // A field whose change restarts something (a php.ini value: the web server, when it
@@ -2284,6 +2340,7 @@ async function renderHooks(s, root) {
   } catch {
     return; // not a git repository: no worktrees to set up
   }
+  if (selected !== s.name) return;
   const typing = (n: Element | null) => n?.contains(document.activeElement) && document.activeElement?.tagName !== "BUTTON";
   if (typing(box) || typing(wtSheet)) return; // being typed in
   const head = el("dd", "wt-summary");
@@ -3054,14 +3111,17 @@ function moveCurrent(name: string) {
   return true;
 }
 
-export function select(name) {
+/** `keys`: moved by a key (repeat); the loads wait for the selection to settle. */
+export function select(name, keys = false) {
   const changed = name !== selected;
   if (changed) actionErrors.clear();
   selected = name;
   localStorage.setItem("selected", name);
   // Whatever the rows show changed through a draw of its own: only the highlight moves.
   if (!moveCurrent(name)) renderList();
+  selectHow = keys ? "keys" : "click";
   renderSite();
+  selectHow = undefined;
   // Another app eases in: its header and the shown tab.
   if (changed)
     for (const x of document.querySelectorAll<HTMLElement>("#site .site-head, #site [role=tabpanel]:not([hidden])")) {
@@ -3255,7 +3315,7 @@ $("#list").onkeydown = (e) => {
   const items = [...document.querySelectorAll<HTMLElement>(".item")].filter((b) => !b.closest(".closed"));
   const i = items.findIndex((b) => b.dataset.name === selected);
   const next = items[i + (e.key === "ArrowDown" ? 1 : -1)];
-  if (next) select(next.dataset.name);
+  if (next) select(next.dataset.name, true);
 };
 
 $("#error-close").onclick = () => {

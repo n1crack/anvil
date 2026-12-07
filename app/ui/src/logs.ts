@@ -1,4 +1,22 @@
-import { $, M, PROCESS_KINDS, ago, bytes, el, inlineError, invoke, seg, selected, showError, showTab, snap, tab, tilde } from "./app";
+import {
+  $,
+  M,
+  PROCESS_KINDS,
+  ago,
+  bytes,
+  el,
+  inlineError,
+  invoke,
+  seg,
+  selected,
+  shared,
+  showError,
+  showTab,
+  snap,
+  tab,
+  tilde,
+  whenSettled,
+} from "./app";
 import { follower, readTail, tail, termOut } from "./console";
 import { copy } from "./services";
 import { icon } from "./icons";
@@ -47,7 +65,7 @@ window.logsTab = (root, visible) => {
   if (!visible || !panel) return follow(false);
   const s = snap.sites.find((x) => x.name === selected);
   if (!s) return;
-  if (lv?.site !== s.name) lv = buildLogs(s);
+  if (lv?.site !== s.name || !lv.asked) lv = buildLogs(s);
   panel.replaceChildren(lv.node);
   // Re-attaching resets the scroll box; put it back where the reader left it.
   lv.list.restore();
@@ -134,13 +152,16 @@ function buildLogs(s) {
     if (head) toggleEntry(v, head.parentElement);
   };
 
-  loadSources(v, s);
+  whenSettled("logs", () => {
+    v.asked = true;
+    loadSources(v, s);
+  });
   return v;
 }
 
 async function loadSources(v, s) {
   try {
-    v.sources = await invoke("log_sources", { site: v.site });
+    v.sources = await shared("log_sources", { site: v.site });
   } catch (e) {
     v.sources = [];
     showError(String(e));

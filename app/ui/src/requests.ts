@@ -1,4 +1,4 @@
-import { $, cardHead, el, inlineError, invoke, seg, selected, snap, tab } from "./app";
+import { $, cardHead, el, inlineError, invoke, seg, selected, snap, tab, whenSettled } from "./app";
 import { follower } from "./console";
 import { shown } from "./live";
 
@@ -269,7 +269,7 @@ window.requestsPreview = (root, visible) => {
   const s = box && $('.tabs [data-tab="requests"]', root)?.hidden === false && snap.sites.find((x) => x.name === selected);
   if (box) box.hidden = !s;
   if (!s || !visible) return stopPreview();
-  if (pv?.site !== s.name) {
+  if (pv?.site !== s.name || !pv.asked) {
     stopPreview();
     pv = previewCard(s);
   }
@@ -290,17 +290,20 @@ function previewCard(s) {
   const list = el("ol", "req-preview-list");
   node.append(head, list);
   const p: any = { site: s.name, host: s.host, node, list, from: null, busy: true, status: "all", method: "", query: "", assets: false };
-  invoke("requests_read", { site: s.name, filter: filter(p), before: null })
-    .then((page: any) => {
-      p.from = page.end_offset;
-      list.replaceChildren(...page.requests.slice(0, PREVIEW_ROWS).map((r) => row(p, r, "div")));
-      if (!page.requests.length) list.append(el("li", "empty", "No requests yet."));
-    })
-    .catch((e) => {
-      list.replaceChildren(el("li", "empty error-text", String(e)));
-      if (pv === p) pv = null; // read again when the Overview is shown next
-    })
-    .finally(() => (p.busy = false));
+  whenSettled("preview", () => {
+    p.asked = true;
+    invoke("requests_read", { site: s.name, filter: filter(p), before: null })
+      .then((page: any) => {
+        p.from = page.end_offset;
+        list.replaceChildren(...page.requests.slice(0, PREVIEW_ROWS).map((r) => row(p, r, "div")));
+        if (!page.requests.length) list.append(el("li", "empty", "No requests yet."));
+      })
+      .catch((e) => {
+        list.replaceChildren(el("li", "empty error-text", String(e)));
+        if (pv === p) pv = null; // read again when the Overview is shown next
+      })
+      .finally(() => (p.busy = false));
+  });
   return p;
 }
 

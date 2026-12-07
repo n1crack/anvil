@@ -1,4 +1,4 @@
-import { $, ago, call, el, invoke, popAt, renderMain, selected, showError, snap } from "./app";
+import { $, ago, call, el, invoke, popAt, renderMain, selected, shared, showError, snap, whenSettled } from "./app";
 import { type Tail, readTail, tail, termOut } from "./console";
 import { icon } from "./icons";
 import { showRun } from "./dev";
@@ -30,15 +30,17 @@ const REGISTRY = {
 
 window.renderPackages = async (s) => {
   drawPackages(s.name);
-  try {
-    const p = await invoke("packages", { site: s.name });
-    const same = JSON.stringify(p) === JSON.stringify(pkgCache.get(s.name));
-    pkgCache.set(s.name, p);
-    if (!same && selected === s.name) drawPackages(s.name);
-  } catch (e) {
-    pkgCache.set(s.name, { error: String(e) });
-    if (selected === s.name) drawPackages(s.name);
-  }
+  return whenSettled("pkgs", async () => {
+    try {
+      const p = await shared("packages", { site: s.name });
+      const same = JSON.stringify(p) === JSON.stringify(pkgCache.get(s.name));
+      pkgCache.set(s.name, p);
+      if (!same && selected === s.name) drawPackages(s.name);
+    } catch (e) {
+      pkgCache.set(s.name, { error: String(e) });
+      if (selected === s.name) drawPackages(s.name);
+    }
+  });
 };
 
 /** The last check, kept across restarts; the registries are only asked from the button. */

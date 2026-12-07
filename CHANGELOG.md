@@ -11,6 +11,10 @@ contain breaking changes.
 
 - Laravel Rust and Laravel Go apps: recognized, served at their address with rebuild on save, and their queue worker and Vite as processes.
 
+### Changed
+
+- Holding an arrow key through many apps loads only the app you stop on.
+
 ### Fixed
 
 - The `laravel` command reaches the Laravel CLI even when Anvil has no PHP installed.

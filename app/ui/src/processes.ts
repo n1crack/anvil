@@ -15,6 +15,7 @@ import {
   showTab,
   snap,
   tab,
+  whenSettled,
 } from "./app";
 import { late } from "./late";
 import { clock, shown } from "./live";
@@ -26,14 +27,17 @@ import { keys } from "./platform";
  * for the containers, which opens the Containers tab (containers.ts). */
 
 export const procCache = new Map<string, Overview>(); // site name -> overview from the backend
+late.procCache = procCache; // the hover card reads it
 export const procLoading = new Set<string>(); // site names with a request on its way
 export const procBusy = new Map<string, string>(); // "site/service" -> "starting…" while Docker works
 
 /** Called by renderSite: draw what is known, then ask again. */
 window.renderProcesses = (s) => {
   drawProcs(s.name);
-  loadProcs(s.name);
-  loadAgents(s.name);
+  whenSettled("procs", () => {
+    loadProcs(s.name);
+    loadAgents(s.name);
+  });
 };
 
 /** The Overview's Agents group: the app's newest 5 actions from agents and the terminal,

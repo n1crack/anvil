@@ -1,4 +1,4 @@
-import { $, drawMeta, el, invoke, mode, open, renderSite, selected, showError, showTab, snap, tab } from "./app";
+import { $, drawMeta, el, invoke, mode, open, renderSite, selected, showError, showTab, snap, tab, whenSettled } from "./app";
 import { late } from "./late";
 import { keys } from "./platform";
 
@@ -105,9 +105,11 @@ function drawGit(name) {
 
 /** Called by renderSite; reads git again when another app is shown. */
 window.renderGit = (s) => {
-  if (gitShown !== s.name || !gitCache.has(s.name)) loadGit(s.name);
-  gitShown = s.name;
   drawGit(s.name);
+  whenSettled("git", () => {
+    if (gitShown !== s.name || !gitCache.has(s.name)) loadGit(s.name);
+    gitShown = s.name;
+  });
 };
 
 // The reload button and coming back to the window (after a commit elsewhere) read git again.
