@@ -700,6 +700,9 @@ button, select, input { font: inherit; color: inherit; }
   border-radius: var(--radius-s);
   background: color-mix(in srgb, var(--danger) 12%, transparent);
   color: var(--danger);
+  /* A parse error or a command's output keeps its lines. */
+  white-space: pre-line;
+  overflow-wrap: anywhere;
   user-select: text;
   -webkit-user-select: text;
 }
@@ -4075,6 +4078,6 @@ body.updates:has(.upd-notes[hidden]) .upd-head { margin: auto 0; padding-bottom:
 .welcome-steps .primary { flex: none; display: inline-flex; align-items: center; gap: 6px; }
 .welcome-steps .setup-conflict,
 .welcome-steps .step-error { margin: -6px 0 8px 34px; font-size: 12px; }
-.welcome-steps .step-error { color: var(--danger); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.welcome-steps .step-error { color: var(--danger); white-space: pre-line; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 #site > .welcome { max-width: 560px; }
 .welcome .link { align-self: center; }
