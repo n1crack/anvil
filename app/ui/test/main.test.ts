@@ -4443,7 +4443,11 @@ describe("Overview debug line", () => {
     expect(dd().textContent).toBe("1 dump");
     vi.setSystemTime(Date.now() + 10000);
     await reopen();
-    expect(calls("dumps").filter(([, a]) => a.site === "shop").at(-1)![1].from).toBe(0);
+    expect(
+      calls("dumps")
+        .filter(([, a]) => a.site === "shop")
+        .at(-1)![1].from,
+    ).toBe(0);
     expect(dd().textContent).toBe("1 dump");
   });
 });
@@ -4835,6 +4839,8 @@ describe("debug", () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     shop().browser = false;
+    w.mockDumps = undefined;
+    w.mockDumpsMore = undefined;
   });
 
   test("the bar and the rows: newest first, dumps marked", async () => {
@@ -4899,6 +4905,51 @@ describe("debug", () => {
     expect(rows()).toHaveLength(0);
     expect($('[data-panel="debug"] .dbg-empty h3').textContent).toBe("Nothing caught yet");
     expect(Number(localStorage.getItem("debug-cleared:shop"))).toBeGreaterThanOrEqual(1796640005);
+  });
+
+  test("Clear keeps a dump later in the same second", async () => {
+    await open(false);
+    $$('[data-panel="debug"] .logs-bar button')
+      .find((b) => b.textContent === "Clear")!
+      .click();
+    expect(localStorage.getItem("debug-cleared:shop")).toBe("1796640003.2");
+    const later = { t: 1796640003.7, kind: "dump", file: "a.php", line: 1, method: null, url: null, text: '"later"' };
+    w.mockDumpsMore = { dumps: [later], end: 600, reset: false };
+    $('.tabs [data-tab="overview"]').click();
+    $('.tabs [data-tab="debug"]').click();
+    await wait(80);
+    expect(rows().map((r) => r.querySelector(".log-msg")!.textContent)).toEqual(['"later"']);
+  });
+
+  test("Copy for AI fences a dump holding ``` with a longer fence", async () => {
+    const text = '"""\n  ```js\n  x()\n  ```\n  """';
+    w.mockDumps = () => ({
+      dumps: [{ t: 1796640001, kind: "dump", file: "a.php", line: 1, method: null, url: null, text }],
+      end: 0,
+      reset: true,
+    });
+    await open(false);
+    (rows()[0].querySelector(".log-head") as HTMLElement).click();
+    const write = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
+    $$("button")
+      .find((b) => b.textContent === "Copy for AI")!
+      .click();
+    await wait();
+    const copied = (write.mock.calls[0] as any)[0] as string;
+    expect(copied.endsWith(`\n\n\`\`\`\`\n${text}\n\`\`\`\``)).toBe(true);
+  });
+
+  test("a block over 40 lines starts folded, even at the top; one of 40 opens", async () => {
+    const { dumpLines } = await import("../src/debug");
+    const block = (n: number) => `array:${n} [\n${Array.from({ length: n }, (_, i) => `  ${i} => ${i}`).join("\n")}\n]`;
+    const pre = document.createElement("pre");
+    pre.append(...dumpLines(block(150)));
+    expect(pre.querySelector("button.dbg-fold")!.getAttribute("aria-expanded")).toBe("false");
+    expect(pre.textContent).not.toContain("149 => 149");
+    const fits = document.createElement("pre");
+    fits.append(...dumpLines(block(40)));
+    expect(fits.querySelector("button.dbg-fold")!.getAttribute("aria-expanded")).toBe("true");
   });
 
   test("a third level is folded; its children come with the click", async () => {

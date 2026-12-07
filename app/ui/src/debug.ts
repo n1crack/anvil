@@ -34,6 +34,7 @@ type View = {
 const SHOWN = 500; // rows drawn; the rest are older
 const WHERE = 36; // characters of a file label before it is cut
 const LINES = 200; // DOM lines of a dump before a fold or "more lines" is opened
+const BLOCK = 40; // lines in a block that starts open
 
 let view: View | null = null;
 let root: HTMLElement | null = null;
@@ -158,7 +159,8 @@ function draw() {
   }
   const clear = el("button", "log-copy", "Clear");
   clear.onclick = () => {
-    localStorage.setItem(cutKey(v.site), String(Math.ceil(Math.max(...all.map((i) => i.t)))));
+    // The exact time: a dump later in the same second stays.
+    localStorage.setItem(cutKey(v.site), String(Math.max(...all.map((i) => i.t))));
     v.open.clear();
     draw();
   };
@@ -196,6 +198,12 @@ function emptyState(s) {
 }
 
 const absolute = (s, file: string) => (file.startsWith("/") ? file : `${s.path}/${file}`);
+
+/** `text` in a Markdown fence one backtick longer than its longest run of them, so it can't end it. */
+function fenced(text: string) {
+  const f = "`".repeat(Math.max(3, ...(text.match(/`+/g) ?? []).map((r) => r.length + 1)));
+  return `${f}\n${text}\n${f}`;
+}
 
 function row(i: Item, s, v: View) {
   const li = el("li", `log lv-${i.dump ? "dump" : i.group!.level}`);
@@ -255,7 +263,7 @@ function dumpDetail(d: Dump, s) {
   const req = [d.method, d.url].filter(Boolean).join(" ");
   const rel = appFile(s.path, absolute(s, d.file)) ?? d.file;
   const head = `${d.kind}() at ${rel}${d.line ? `:${d.line}` : ""}`;
-  const text = `${head}\n${req ? `${req} · ` : ""}${clock(d.t)}\n\n\`\`\`\n${d.text.slice(0, 8192)}\n\`\`\``;
+  const text = `${head}\n${req ? `${req} · ` : ""}${clock(d.t)}\n\n${fenced(d.text.slice(0, 8192))}`;
   const pre = el("pre", "log-text dbg-dump");
   pre.append(...dumpLines(d.text));
   box.append(metaLine(`${d.kind}()${req ? ` · ${req}` : ""} · ${clock(d.t)}${d.url ? " · also shown on the page" : ""}`, text), pre);
@@ -267,7 +275,7 @@ function groupDetail(g: Group) {
   const frames = g.frames ?? [];
   const text =
     `Browser ${g.level}: ${g.message}${g.count > 1 ? ` (×${g.count})` : ""}\nPage ${g.page}${g.source ? `\nAt ${g.source}` : ""}` +
-    (frames.length ? `\n\n\`\`\`\n${frames.join("\n")}\n\`\`\`` : "");
+    (frames.length ? `\n\n${fenced(frames.join("\n"))}` : "");
   const when = g.count > 1 ? `${g.count} times · last ${clock(g.last)}` : clock(g.last);
   box.append(metaLine(`${g.kind} · page ${g.page} · ${when}`, text));
   if (g.message.includes("\n") || frames.length) box.append(el("pre", "log-text", [g.message, ...frames].join("\n")));
@@ -323,7 +331,8 @@ function closer(lines: string[], i: number, b: number) {
 }
 
 /** The DOM of `lines[a..b)`, at most `budget.n` lines of it: a block opens only in the first
- * two levels and when it fits, else it is folded; lines past the budget wait behind "more". */
+ * two levels, at most `BLOCK` lines long, and when it fits, else it is folded; lines past the
+ * budget wait behind "more". */
 function build(lines: string[], a: number, b: number, depth: number, budget: { n: number }): Node[] {
   const out: Node[] = [];
   for (let i = a; i < b; i++) {
@@ -340,10 +349,10 @@ function build(lines: string[], a: number, b: number, depth: number, budget: { n
       out.push(lineNode(...highlight(line)));
       continue;
     }
-    let open = depth < 2 && end - i + 1 <= budget.n;
+    const from = i + 1; // `i` moves on to the closing line below
+    let open = depth < 2 && end - from <= BLOCK && end - i + 1 <= budget.n;
     budget.n -= open ? 2 : 1;
     const ind = indentOf(line);
-    const from = i + 1; // `i` moves on to the closing line below
     const btn = el("button", "dbg-fold");
     btn.setAttribute("aria-label", "Fold");
     const sum = span("dbg-sum", "");
