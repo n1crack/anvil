@@ -4623,6 +4623,26 @@ mod tests {
     }
 
     #[test]
+    fn an_unset_dumps_switch_is_on_and_a_worktree_follows_its_app() {
+        let (root, mut cfg) = parked_worktree("dumps-default");
+        for d in ["shop", "shop--x"] {
+            fs::create_dir_all(root.join("sites").join(d).join("vendor/symfony/var-dumper"))
+                .unwrap();
+        }
+        cfg.sites.entry("shop".into()).or_default().php = Some("8.4".into());
+        let on = |cfg: &Config| {
+            let all = sites(cfg);
+            let get = |n: &str| dumps::on(all.iter().find(|s| s.name == n).unwrap());
+            (get("shop"), get("shop--x"))
+        };
+        assert_eq!(cfg.sites["shop"].dumps, None);
+        assert_eq!(on(&cfg), (true, true));
+        cfg.sites.get_mut("shop").unwrap().dumps = Some(false);
+        assert_eq!(on(&cfg), (false, false));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_dumps_app_gets_its_log_as_a_fastcgi_param() {
         let dir = tempfile::tempdir().unwrap();
         let _env = lock(&ENV_LOCK);
