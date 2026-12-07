@@ -37,6 +37,7 @@ contain breaking changes.
 - `php`, `composer`, `laravel` and `anvil` start sooner in a terminal (about 16 ms for the PHP ones).
 - Settings' language pages show the installed versions at once and the others about a third sooner; `anvil runtime list` is faster too.
 - Settings › Node.js lists npm, pnpm, yarn and bun sooner, and one that doesn't answer no longer holds up the others.
+- Anvil's window uses far less of the Mac while it sits behind another window: its running-app rings and Serving glow hold still there.
 
 ## [0.4.4] - 2026-11-12
 

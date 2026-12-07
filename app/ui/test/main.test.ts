@@ -4474,6 +4474,28 @@ describe("motion", () => {
     expect(css).not.toContain('.tabs [role="tab"][aria-selected="true"]::after');
   });
 
+  test("behind another window every endless loop but a spinner holds still", () => {
+    const has = document.hasFocus;
+    try {
+      document.hasFocus = () => false;
+      window.dispatchEvent(new Event("blur"));
+      expect(document.documentElement.classList.contains("unfocused")).toBe(true);
+      document.hasFocus = () => true;
+      window.dispatchEvent(new Event("focus"));
+      expect(document.documentElement.classList.contains("unfocused")).toBe(false);
+    } finally {
+      document.hasFocus = has;
+    }
+    // While one runs, WindowServer redraws the whole window on every refresh. A spinner
+    // keeps turning: it says work goes on.
+    const css = readFileSync(resolve(import.meta.dirname, "../style.css"), "utf8");
+    const start = css.indexOf(".unfocused ");
+    const rest = css.slice(start, css.indexOf("{ animation: none; }", start));
+    const loops = [...css.matchAll(/^([^{}@\n]+?)\s*\{[^}]*animation: (?!spin)\w+ [^;]*infinite/gm)].map((m) => m[1].trim());
+    expect(loops.length).toBeGreaterThanOrEqual(3);
+    for (const sel of loops) expect(rest).toContain(`.unfocused ${sel}`);
+  });
+
   test("a segmented control's knob follows the pressed item", async () => {
     const app = await import("../src/app");
     const box = app.seg(

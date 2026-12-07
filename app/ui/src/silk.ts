@@ -88,6 +88,8 @@ function tick(now: number) {
 /** Starts or stops the threads to match the header: they move while an app is shown, the window is
  * visible and focused and motion is allowed (otherwise one still frame). */
 export function silkSync() {
+  // The endless CSS loops hold still with the threads (style.css, `.unfocused`).
+  document.documentElement.classList.toggle("unfocused", !document.hasFocus());
   cancelAnimationFrame(raf);
   clearTimeout(timer);
   raf = timer = 0;
