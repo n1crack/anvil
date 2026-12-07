@@ -22,7 +22,7 @@ window.requestsTab = (root, visible) => {
   if (!visible || !panel) return poll(false);
   const s = snap.sites.find((x) => x.name === selected);
   if (!s) return;
-  if (rv?.site !== s.name) rv = build(s);
+  if (rv?.site !== s.name || !rv.asked) rv = build(s);
   panel.replaceChildren(rv.node);
   rv.list.restore();
   poll(true);
@@ -82,7 +82,10 @@ function build(s) {
     const head = (e.target as HTMLElement).closest("button.log-head");
     if (head) toggle(v, head.parentElement);
   };
-  load(v);
+  whenSettled("reqs", () => {
+    v.asked = true;
+    load(v);
+  });
   return v;
 }
 
@@ -291,6 +294,7 @@ function previewCard(s) {
   node.append(head, list);
   const p: any = { site: s.name, host: s.host, node, list, from: null, busy: true, status: "all", method: "", query: "", assets: false };
   whenSettled("preview", () => {
+    if (tab !== "overview") return; // another tab was shown meanwhile; drawn again when it is back
     p.asked = true;
     invoke("requests_read", { site: s.name, filter: filter(p), before: null })
       .then((page: any) => {

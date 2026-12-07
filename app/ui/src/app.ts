@@ -591,11 +591,12 @@ function hideCard() {
 function showCard(s, row) {
   const card = el("div", "hover-card");
   card.setAttribute("role", "tooltip");
+  // The shown app's overview is polled; while its loads wait it may be old, so the card asks.
+  const kept = () => s.name === selected && !waitingFor && late.procCache?.has(s.name);
   const draw = () => {
     const lines = [el("strong", null, s.name), el("span", "muted", kindLabel(s.kind))];
     if (serves(s)) lines.push(el("span", "hc-addr", url(s).replace("https://", "")));
-    // The shown app's overview is kept fresh by its own polling: no second ask.
-    const o = (s.name === selected ? late.procCache?.get(s.name) : null) ?? cardProcs.get(s.name)?.data;
+    const o = (kept() ? late.procCache?.get(s.name) : null) ?? cardProcs.get(s.name)?.data;
     const up = o
       ? [
           ...(o.rows ?? []).filter((r) => r.kind !== "site" && r.running).map((r) => r.name),
@@ -613,7 +614,7 @@ function showCard(s, row) {
   };
   // `processes` at most once per hover, kept ~10 s.
   const c = cardProcs.get(s.name);
-  if ((!c || Date.now() - c.at > 10000) && !(s.name === selected && late.procCache?.has(s.name))) {
+  if ((!c || Date.now() - c.at > 10000) && !kept()) {
     const entry = { at: Date.now(), data: c?.data };
     cardProcs.set(s.name, entry);
     invoke("processes", { site: s.name })
@@ -1370,7 +1371,7 @@ async function newGroup(s) {
 }
 
 export let tab = (localStorage.getItem("tab") ?? "overview").replace(/^watch$/, "dev");
-let wanted = tab; // the tab the user chose
+export let wanted = tab; // the tab the user chose
 
 /** A tab is always selected: the chosen one when this app shows it, else the first shown.
  * Tabs appear and disappear as their data arrives (Git, Dev, Containers, Logs). */
@@ -1502,19 +1503,23 @@ const loads = new Map<string, () => any>(); // by loader, so a redraw replaces i
 function armLoads(name: string, by: typeof selectHow) {
   if (name === loadsFor || (name === waitingFor && by !== "click")) return;
   clearTimeout(loadTimer);
-  if (name !== waitingFor) loads.clear();
-  const go = () => {
-    loadsFor = name;
-    waitingFor = "";
-    const run = [...loads.values()];
-    loads.clear();
-    for (const f of run) f();
-  };
   if (by === "keys") {
+    if (name !== waitingFor) loads.clear();
     loadsFor = "";
     waitingFor = name;
-    loadTimer = window.setTimeout(go, LOAD_WAIT);
-  } else go();
+    loadTimer = window.setTimeout(() => {
+      loadsFor = name;
+      waitingFor = "";
+      const run = [...loads.values()];
+      loads.clear();
+      for (const f of run) f();
+    }, LOAD_WAIT);
+  } else {
+    // The caller draws the panel next, which asks for everything again.
+    loads.clear();
+    loadsFor = name;
+    waitingFor = "";
+  }
 }
 
 /** Run a loader now, or once the shown app has settled. Each loader guards its own draw
@@ -1525,14 +1530,19 @@ export function whenSettled(key: string, fn: () => any) {
 }
 
 const flying = new Map<string, Promise<any>>();
-/** `invoke`, sharing the call that is already on its way for the same command and app. */
+/** `invoke`, sharing the call a caller in the same pass already made for the same command and app. */
 export function shared(cmd: string, args: { site: string }) {
   const k = `${cmd}/${args.site}`;
   let p = flying.get(k);
-  if (!p) flying.set(k, (p = invoke(cmd, args).finally(() => flying.delete(k))));
+  if (!p) {
+    flying.set(k, (p = invoke(cmd, args)));
+    // Only the callers of one pass share it: a later ask may follow a change.
+    queueMicrotask(() => flying.delete(k));
+  }
   return p;
 }
 
+const touchedWait: (() => void)[] = []; // `done`s of asks held back while the selection settles
 const touchedCache = new Map<string, { at: number; secs: number | null }>(); // site name -> { at: ms when asked, secs: newest edit }
 
 /** The newest edit (seconds) as known; asks again after 30 s and calls `done` with the answer. */
@@ -1541,15 +1551,18 @@ function touchedOf(s, done) {
   if (!t || Date.now() - t.at > 30000) {
     // The shown app waits for the selection to settle; a hover card's app does not.
     if (s.name === selected && waitingFor) {
-      loads.set("touched", () => touchedOf(s, done));
+      touchedWait.push(done);
+      loads.set("touched", () => touchedOf(s, () => touchedWait.splice(0).forEach((f) => f())));
       return t?.secs;
     }
+    const others = touchedWait.splice(0); // the hover card's and the panel's, one ask
     touchedCache.set(s.name, { at: Date.now(), secs: t?.secs ?? null });
     invoke("touched", { site: s.name })
       .catch(() => null)
       .then((secs) => {
         touchedCache.set(s.name, { at: Date.now(), secs });
         done();
+        for (const f of others) f();
       });
   }
   return t?.secs;
@@ -2784,12 +2797,15 @@ async function loadResources(name, force = false) {
   if (!force && resCache.has(name)) return renderResources(name);
   if (force) resCache.delete(name);
   if (selected === name) renderResources(name);
-  try {
-    resCache.set(name, await invoke("resources", { site: name }));
-  } catch (e) {
-    resCache.set(name, { error: String(e) });
-  }
-  if (selected === name) renderResources(name);
+  // The sizing and probing (du, lsof, docker) wait for the selection to settle.
+  await whenSettled("res", async () => {
+    try {
+      resCache.set(name, await invoke("resources", { site: name }));
+    } catch (e) {
+      resCache.set(name, { error: String(e) });
+    }
+    if (selected === name) renderResources(name);
+  });
 }
 
 export function el(tag: string, cls?: string | null, text?: string | number | null): any {

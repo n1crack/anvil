@@ -1,5 +1,5 @@
 import type { Container } from "./types";
-import { $, M, el, invoke, selected, showError, showTab, snap, tab } from "./app";
+import { $, M, el, invoke, selected, showError, showTab, snap, tab, wanted } from "./app";
 import { COLORS, barBtn } from "./dev";
 import { icon } from "./icons";
 import { line, streamPane } from "./stream";
@@ -193,6 +193,9 @@ export function drawContainers(name: string) {
   $('.tabs [data-tab="logs"]', root).hidden = noLogs;
   if (noLogs && tab === "logs") showTab(root, show ? "containers" : "overview", true);
   if (o && !show && tab === "containers") showTab(root, "overview", true);
+  // The tab the user chose was Logs, which this app lacks, and its containers were not known
+  // when the replacement was picked: now they are.
+  if (noLogs && show && tab === "overview" && wanted === "logs") showTab(root, "containers", true);
   if (!show) return panel.replaceChildren();
 
   const all = items(name);

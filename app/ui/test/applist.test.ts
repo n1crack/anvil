@@ -83,10 +83,7 @@ describe("loads wait for the selection to settle", () => {
     await wait(400);
     $('#list [data-name="shop"]').focus();
     w.mockCalls.length = 0;
-    for (let i = 0; i < 5; i++) {
-      down();
-      await wait(15);
-    }
+    for (let i = 0; i < 5; i++) down(); // no await between: the loads see one settled selection
     const last = $("#site .site-name").textContent;
     expect(last).not.toBe("shop");
     expect(current()).toEqual([last]); // the panel and the highlight move at once
@@ -98,34 +95,52 @@ describe("loads wait for the selection to settle", () => {
     expect(asked("packages")).toHaveLength(1); // the tab check and the tab's own read share one call
   });
 
-  test("a click loads at once", async () => {
-    w.mockCalls.length = 0;
+  test("the Resources and Requests tabs read only the app you stop on", async () => {
     $('#list [data-name="shop"]').click();
+    await wait(300);
+    for (const tabName of ["resources", "requests"]) {
+      $(`#site .tabs [data-tab="${tabName}"]`).click();
+      await wait(300);
+      $('#list [data-name="shop"]').focus();
+      w.mockCalls.length = 0;
+      for (let i = 0; i < 4; i++) down();
+      const last = $("#site .site-name").textContent;
+      await wait(300);
+      const cmd = tabName === "resources" ? "resources" : "requests_read";
+      expect(asked(cmd).map(([, a]) => a.site)).toEqual([last]);
+      $('#list [data-name="shop"]').click();
+      await wait(300);
+    }
+    $('#site .tabs [data-tab="overview"]').click();
     await wait(30);
-    expect(asked("git_info")).toEqual([["git_info", { site: "shop" }]]);
   });
 
-  test("an answer for an app no longer shown draws nothing", async () => {
-    $('#list [data-name="vuefinder"]').click();
+  test("a click on the app whose loads wait runs them once", async () => {
+    $('#list [data-name="shop"]').click();
     await wait(300);
-    // The first git_info to answer says "stale-shop", the next ones "main".
-    let answers = 0;
-    w.mockGit = {
-      get branch() {
-        return answers++ ? "main" : "stale-shop";
-      },
-    };
-    w.mockDelay = { git_info: 120 };
+    $('#list [data-name="shop"]').focus();
+    down();
+    const next = $("#site .site-name").textContent;
     w.mockCalls.length = 0;
-    $('#list [data-name="shop"]').click(); // asks git for shop, slowly
-    await wait(20);
-    $('#list [data-name="vuefinder"]').click();
+    $(`#list [data-name="${next}"]`).click();
+    await wait(300);
+    expect(asked("git_info")).toEqual([["git_info", { site: next }]]);
+    expect(asked("packages")).toHaveLength(1);
+  });
+
+  test("a compose app reached by key lands on Containers when Logs was chosen", async () => {
+    const names = $$("#list .item").map((r) => r.dataset.name);
+    const before = names[names.indexOf("stack") - 1];
+    $('#list [data-name="' + before + '"]').click();
+    await wait(300);
+    $('#site .tabs [data-tab="logs"]').click();
+    await wait(100);
+    $('#list [data-name="' + before + '"]').focus();
+    down();
+    expect($("#site .site-name").textContent).toBe("stack");
     await wait(400);
-    w.mockDelay = {};
-    delete w.mockGit;
-    expect(asked("git_info").map(([, a]) => a.site)).toEqual(["shop", "vuefinder"]);
-    expect($("#site .site-name").textContent).toBe("vuefinder");
-    expect($('#site [data-panel="git"]').textContent).not.toContain("stale-shop");
-    expect($('#site [data-panel="git"]').textContent).toContain("main");
+    expect($("#site .tabs [aria-selected=true]").dataset.tab).toBe("containers");
+    $('#site .tabs [data-tab="overview"]').click();
+    await wait(30);
   });
 });

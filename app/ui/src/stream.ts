@@ -1,4 +1,4 @@
-import { el, mode, selected, tab } from "./app";
+import { el, mode, selected, tab, whenSettled } from "./app";
 import { termOut } from "./console";
 import { icon } from "./icons";
 import { shown } from "./live";
@@ -168,7 +168,8 @@ export function streamPane(o: {
   function shownTab() {
     if (!selected) return;
     o.draw(selected);
-    o.tick();
+    const name = selected;
+    whenSettled("tabtick", () => name === selected && o.tick());
     if (!main.hidden && box.isConnected) list.focus({ preventScroll: true });
     // WebKit forgets a hidden pane's scroll position: put it back once it is laid out.
     requestAnimationFrame(term.restore);

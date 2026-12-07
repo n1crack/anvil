@@ -1,4 +1,4 @@
-import { $, call, el, invoke, selected, snap, tab } from "./app";
+import { $, call, el, invoke, selected, snap, tab, whenSettled } from "./app";
 import { confirmPop, loadProcs, procCache } from "./processes";
 import { inboxView, type Inbox } from "./inbox";
 import { shown } from "./live";
@@ -8,6 +8,7 @@ import { shown } from "./live";
  * the app to its own mail setup. app.ts calls mailTab() from showTab. */
 
 let view: Inbox | null = null;
+let askedView: Inbox | null = null; // the last view whose first read was made
 let timer: ReturnType<typeof setInterval> | null = null;
 // Apps whose catching changed while processes ran: they still send the old way until restarted.
 const stale = new Set<string>();
@@ -17,9 +18,12 @@ window.mailTab = (root, visible) => {
   const s = snap?.sites.find((x) => x.name === selected);
   const c = snap?.catcher;
   if (!visible || !panel || !s || !c) return poll(false);
-  if (view?.inbox !== s.name) {
-    view = inboxView(s.name, invoke, "No messages yet. What the app sends shows up here.");
-    view.load();
+  if (view?.inbox !== s.name || askedView !== view) {
+    const v = (view = inboxView(s.name, invoke, "No messages yet. What the app sends shows up here."));
+    whenSettled("mail", () => {
+      askedView = v;
+      v.load();
+    });
   }
   const caught = c.caught.includes(s.name);
   const head = el("div", "mail-head");
