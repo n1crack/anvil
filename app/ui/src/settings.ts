@@ -32,6 +32,8 @@ export function showError(msg, owner = "") {
 }
 
 window.refresh = () => {
+  // Anvil's own disk use changed (a PHP version removed, a runtime or service installed).
+  stored.clear();
   call("settings");
 };
 

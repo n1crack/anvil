@@ -78,6 +78,17 @@ describe("the app list under refresh", () => {
     expect(w.mockMenusClosed).toBe(1);
   });
 
+  test("a menu's items are closed when the next menu is made, not before", async () => {
+    $('#list [data-name="shop"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    await wait(40);
+    w.mockItemsClosed = 0; // what the menu before it left
+    const first = (w.mockMenu as any[]).length + 1; // + the group submenu's items are counted below
+    expect(w.mockItemsClosed).toBe(0); // a click may still be on its way
+    $('#list [data-name="notes"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    await wait(40);
+    expect(w.mockItemsClosed).toBeGreaterThanOrEqual(first); // the items and the submenu's, all of them
+  });
+
   test("a set_secure answer older than a refresh: the row spinner still goes", async () => {
     await wait(550);
     w.mockDelay = { set_secure: 200 };

@@ -30,20 +30,41 @@ async function here() {
   return r ? onWindow(r.left, r.bottom + 4) : undefined;
 }
 
+// A native menu is freed in two steps. Its container is closed once its popup has resolved.
+// Its items (and a submenu's) are separate resources that keep their click channels, so a
+// click still on its way after the popup would be lost if they went with it: they are closed
+// when the next menu is made.
+let spent: any[] = [];
+const free = (items: any[]) => {
+  for (const i of items) {
+    free(i.kids ?? []);
+    Promise.resolve(i.close?.()).catch(() => {});
+  }
+};
+
 export const M = {
   ...api,
+  Submenu: {
+    ...api.Submenu,
+    async new(options) {
+      const sub = await api.Submenu.new(options);
+      sub.kids = options.items ?? [];
+      return sub;
+    },
+  },
   Menu: {
     ...api.Menu,
     async new(options) {
+      free(spent);
+      spent = [];
       const menu = await api.Menu.new(options);
       const popup = menu.popup.bind(menu);
-      // A menu is opened once and never shown again: it is freed when its popup resolves (the
-      // items' actions have run by then), as nothing else frees a native menu.
       menu.popup = async (at?) => {
         try {
           return await popup(at ? (linux ? await onWindow(at.x, at.y) : at) : await here());
         } finally {
           menu.close().catch(() => {});
+          spent = options.items ?? [];
         }
       };
       return menu;

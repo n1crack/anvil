@@ -64,12 +64,18 @@ let snapAt = 0; // when the last snapshot arrived
 let snapAsked = 0; // numbers each request for a snapshot…
 let snapShown = 0; // …and this one's is in `snap`
 
-let acting = 0; // commands other than `state` waiting for their snapshot
+let acting = 0; // commands other than `state` waiting for their snapshot (`window.refresh`)
 /** A snapshot from `cmd`, unless one asked for later already came: true when it is newest. */
 let snapSame = false; // the newest snapshot read is what `snap` already holds (see `call`'s skipSame)
 async function askSnap(cmd: string, args?: Record<string, unknown>, skipSame = false) {
   const n = ++snapAsked;
-  const next = await invoke(cmd, args);
+  if (cmd !== "state") acting++;
+  let next;
+  try {
+    next = await invoke(cmd, args);
+  } finally {
+    if (cmd !== "state") acting--;
+  }
   snapSame = false; // another call may have set it while this one waited
   if (!next) return true;
   if (n < snapShown) return false;
@@ -91,18 +97,17 @@ export async function call(
   { settled, skipSame }: { settled?: () => void; skipSame?: boolean } = {},
 ) {
   const site = typeof args?.site === "string" ? args.site : null;
-  if (cmd !== "state") acting++;
   try {
     const newest = await askSnap(cmd, args, skipSame);
-    if (!newest) return;
+    // Dropped as older than an answer asked later: its `changed` came while it was on its way
+    // and read nothing, so the state is read now.
+    if (!newest) return void (cmd !== "state" && call("state", undefined, { skipSame: true }));
     settled?.();
     showError(null, cmd);
     if (site) actionErrors.delete(site);
     render(snapSame && drawnIcons === iconCount());
   } catch (e) {
     actionFailed(site, cmd, e);
-  } finally {
-    if (cmd !== "state") acting--;
   }
 }
 
@@ -142,7 +147,8 @@ window.refresh = () => {
   // A command's own answer already carries the new state; the "changed" signal
   // that follows it doesn't need a second read.
   // The signal comes before a command's answer (the Rust side runs `changed` first), and that
-  // answer is taken after it: while one is on its way a read would be a second snapshot.
+  // answer is taken after it: while one is on its way a read would be a second snapshot. A change
+  // from elsewhere landing between that snapshot and the answer's arrival waits for the next signal.
   // ponytail: a Settings change landing within 0.5 s of a click here waits for the next refresh.
   const asked = !acting && Date.now() - snapAt > 500 ? call("state", undefined, { skipSame: true }) : null;
   window.loadServices?.();
@@ -1192,7 +1198,7 @@ export function ask(o: Ask): Promise<{ value: string; checked: boolean[] } | nul
 
 /** `call` that throws instead of showing the banner: for a sheet that says it itself. */
 export async function callOrThrow(cmd: string, args?: Record<string, unknown>) {
-  if (!(await askSnap(cmd, args))) return;
+  if (!(await askSnap(cmd, args))) return void call("state", undefined, { skipSame: true });
   showError(null, cmd);
   render();
 }

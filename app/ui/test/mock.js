@@ -1,6 +1,8 @@
 // A mocked Tauri backend for the UI tests: window.__TAURI__ plus sample data.
 window.mockCalls = [];
 window.mockMenu = null;
+window.mockItemsClosed = 0;
+const item = (o) => ({ ...o, close: async () => void window.mockItemsClosed++ });
 const mockSite = (name, kind, extra = {}) => ({
   name,
   host: `${name}.test`,
@@ -1541,9 +1543,9 @@ window.__TAURI__ = {
         close: async () => (window.mockMenusClosed = (window.mockMenusClosed ?? 0) + 1),
       }),
     },
-    MenuItem: { new: async (o) => o },
-    CheckMenuItem: { new: async (o) => o },
-    PredefinedMenuItem: { new: async (o) => o },
+    MenuItem: { new: async (o) => item(o) },
+    CheckMenuItem: { new: async (o) => item(o) },
+    PredefinedMenuItem: { new: async (o) => item(o) },
     Submenu: { new: async (o) => o },
   },
   dpi: {

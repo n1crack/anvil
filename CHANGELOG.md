@@ -17,7 +17,8 @@ contain breaking changes.
 ### Changed
 
 - Holding an arrow key through many apps loads only the app you stop on.
-- Switching apps, right-clicking one and turning a setting on or off are faster with many apps; Storage no longer measures again on every visit.
+- Switching apps is faster with many apps.
+- Right-clicking an app opens its menu at once instead of waiting for git, and Storage no longer measures again on every visit within five minutes.
 
 ### Fixed
 

@@ -716,6 +716,15 @@ describe("storage", () => {
     expect(reads().sort()).toEqual(["pnpm_store", "storage_anvil"]);
   });
 
+  test("a change signal from Anvil (a version removed) makes the next visit read again", async () => {
+    $(`[data-page="general"]`).click();
+    w.refresh();
+    w.mockCalls.length = 0;
+    $(`[data-page="storage"]`).click();
+    await wait();
+    expect(w.mockCalls.filter(([c]) => c === "storage_anvil")).toHaveLength(1);
+  });
+
   test("Delete Logs and Caches in All Applications asks in the toolbar", async () => {
     // The mock's measurement counts no app: one is put in by hand.
     const { sizes } = await import("../src/settings");
