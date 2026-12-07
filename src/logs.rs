@@ -401,8 +401,8 @@ fn wordpress(line: &str) -> Option<Header<'_>> {
     let inner = line[1..inner_end].strip_suffix(" UTC")?;
     let time = fpm_time(inner)?;
     let rest = line[inner_end + 1..].strip_prefix(' ')?;
-    let level = level_of(rest).to_ascii_uppercase();
-    // The level is a word out of `level_of`: static, so the header can borrow it.
+    let level = guess_level(rest).to_ascii_uppercase();
+    // The level is a word out of `guess_level`: static, so the header can borrow it.
     let level = ["ERROR", "WARNING", "DEBUG", "INFO"]
         .into_iter()
         .find(|l| *l == level)?;
@@ -509,6 +509,11 @@ fn level_of(raw: &str) -> String {
     if let Some(h) = header(first) {
         return h.level.to_ascii_lowercase();
     }
+    guess_level(first).into()
+}
+
+/// The level a line's keywords suggest: error, warning, debug, else info.
+fn guess_level(first: &str) -> &'static str {
     let l = strip_ansi(first).to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| l.contains(w));
     if has(&[
@@ -528,7 +533,6 @@ fn level_of(raw: &str) -> String {
     } else {
         "info"
     }
-    .into()
 }
 
 /// The filter a level falls under: error, warning, info or debug.
@@ -1295,6 +1299,22 @@ mod tests {
         assert_eq!(group(&e[1].level), "warning");
         assert_eq!(group(&e[2].level), "info");
         assert_eq!(e[0].trace, ["#0 {main}"]);
+    }
+
+    #[test]
+    fn a_line_of_many_stamps_does_not_overflow_the_stack() {
+        let line = format!(
+            "{}PHP Warning: x",
+            "[07-Dec-2026 10:00:00 UTC] ".repeat(100_000)
+        );
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                assert_eq!(entry(&line).level, "warning");
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]
