@@ -1405,6 +1405,32 @@ mod tests {
         assert_eq!(props, ["name"]);
     }
 
+    /// The developer's own Go reads as such, beside the "system" id an agent pins with.
+    #[test]
+    #[cfg(unix)]
+    fn an_app_on_your_own_go_says_so() {
+        let h = home();
+        let dir = app(&h, "svc", "go");
+        std::fs::write(dir.join("go.mod"), "module svc\n\ngo 1.26\n").unwrap();
+        // Outside ANVIL_HOME: Anvil's own folders never count.
+        let own = tempfile::tempdir().unwrap();
+        let go = own.path().join("go");
+        std::fs::write(&go, "#!/bin/sh\necho go1.26.0\n").unwrap();
+        crate::platform::set_mode(&go, 0o755).unwrap();
+        let old = crate::env_path();
+        // SAFETY: `home()` holds ENV_LOCK, as every test that sets PATH does.
+        unsafe { std::env::set_var("PATH", format!("{}:{old}", own.path().display())) };
+        let details = ok("app", json!({"app": "svc"}));
+        let settings = ok("settings", json!({"app": "svc"}));
+        unsafe { std::env::set_var("PATH", old) };
+        assert_eq!(
+            details["runtime"],
+            json!({"id": "go", "version": "system", "label": "Go (your own, 1.26.0)"})
+        );
+        assert_eq!(settings["runtime_version"], "system");
+        assert_eq!(settings["runtime_label"], "Go (your own, 1.26.0)");
+    }
+
     #[test]
     fn results_are_compact_json_with_structured_content() {
         let h = home();

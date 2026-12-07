@@ -1316,6 +1316,7 @@ pub fn env(cfg: &crate::Config, site: &Site, test: bool) -> anyhow::Result<Vec<(
     if let (Some(rt @ ("rust" | "go")), Some(v)) =
         (apps::runtime(&site.kind), &site.runtime_version)
     {
+        runtimes::check_own(rt, v)?;
         let mut own = vec![("PATH".to_string(), path)];
         apps::with_runtime(&mut own, rt, v);
         path = own.remove(0).1;
@@ -2523,6 +2524,37 @@ echo '{DEV_JSON}'
                 .unwrap()
                 .starts_with(&*cargo.join("bin").display().to_string())
         );
+    }
+
+    /// The developer's Go in a folder it shares with other tools (Homebrew's /opt/homebrew/bin):
+    /// a Go app's rows still find Anvil's Node.js first, not the npm beside that go.
+    #[test]
+    #[cfg(unix)]
+    fn a_shared_folder_of_the_developers_go_doesnt_hide_anvils_node() {
+        let _env = crate::lock(&crate::ENV_LOCK);
+        let d = tempfile::tempdir().unwrap();
+        let (anvil, brew) = (d.path().join("anvil"), d.path().join("brew"));
+        let node = anvil.join("runtimes/node/22/bin");
+        for f in [brew.join("go"), brew.join("npm"), node.join("npm")] {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(&f, "#!/bin/sh\n").unwrap();
+            crate::platform::set_mode(&f, 0o755).unwrap();
+        }
+        let old = crate::env_path();
+        // SAFETY: every test that sets ANVIL_HOME or PATH holds ENV_LOCK.
+        unsafe {
+            std::env::set_var("ANVIL_HOME", &anvil);
+            // The real PATH stays after it: tests without ENV_LOCK run git meanwhile.
+            std::env::set_var("PATH", format!("{}:{old}", brew.display()));
+        }
+        let mut s = site(d.path(), "laravel-go");
+        s.php = None;
+        s.runtime_version = Some(crate::runtimes::SYSTEM.into());
+        let env = env(&crate::Config::default(), &s, false);
+        unsafe { std::env::set_var("PATH", old) };
+        let path = env.unwrap().into_iter().rev().find(|(k, _)| k == "PATH");
+        let npm = crate::runtimes::which("npm", &path.unwrap().1);
+        assert_eq!(npm, Some(node.join("npm")));
     }
 
     #[test]

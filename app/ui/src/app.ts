@@ -2127,14 +2127,16 @@ export function renderSite() {
         : null;
   const kind = s.kind === "static" ? "Static files" : kindLabel(s.kind);
   const runs =
-    // "Laravel Rust", not "Laravel Rust on Rust".
+    // "Laravel Rust", not "Laravel Rust on Rust"; on your own: "Laravel Rust (your own Rust, 1.91.0)".
     s.kind === "compose"
       ? "Docker Compose"
-      : !engine || kind === engine.split(" ")[0]
-        ? (engine ?? kind)
-        : kind.endsWith(` ${engine}`)
-          ? kind
-          : `${kind} on ${engine}`;
+      : process && s.runtime_version === "system" && kind.endsWith(` ${RUNTIME[s.kind]}`)
+        ? `${kind} (${yours(s.kind, `your own ${RUNTIME[s.kind]}`)})`
+        : !engine || kind === engine.split(" ")[0]
+          ? (engine ?? kind)
+          : kind.endsWith(` ${engine}`)
+            ? kind
+            : `${kind} on ${engine}`;
   $('[data-field="runtime"]', root).textContent = s.kind === s.kind_detected ? runs : `${runs} (type set by you)`;
   // A plain folder runs on nothing; its path says what it is.
   if (s.kind === "folder") $('[data-field="runtime"]', root).closest(".fact")?.remove();

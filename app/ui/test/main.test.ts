@@ -3514,9 +3514,13 @@ describe("run settings", () => {
 
   test("a Go app on the developer's own Go says so in Runs on and in its version picker", async () => {
     w.mockSnap.sites.push(w.mockSite("svc", "go", { runtime_version: "system" }));
-    w.mockSnap.kinds.push(["go", "Go"]);
+    w.mockSnap.sites.push(w.mockSite("ferris", "laravel-rust", { runtime_version: "system" }));
+    w.mockSnap.kinds.push(["go", "Go"], ["laravel-rust", "Laravel Rust"]);
     w.mockSnap.runtimes.go = ["system", "1.27.2"];
-    w.mockSnap.own_runtimes = { go: { version: "1.26.0", dir: "/usr/local/go/bin" } };
+    w.mockSnap.own_runtimes = {
+      go: { version: "1.26.0", dir: "/usr/local/go/bin" },
+      rust: { version: "1.99.0", dir: "/Users/x/.cargo/bin" },
+    };
     const state = async () => {
       await (await import("../src/app")).call("state");
       await wait(40);
@@ -3531,9 +3535,12 @@ describe("run settings", () => {
         ["Your own, 1.26.0", "system"],
         ["1.27.2", "1.27.2"],
       ]);
+      // "Laravel Rust", not "Laravel Rust on Rust".
+      await select("ferris");
+      expect($('#site [data-field="runtime"]').textContent).toBe("Laravel Rust (your own Rust, 1.99.0)");
     } finally {
-      w.mockSnap.sites.pop();
-      w.mockSnap.kinds.pop();
+      w.mockSnap.sites.splice(-2);
+      w.mockSnap.kinds.splice(-2);
       delete w.mockSnap.runtimes.go;
       delete w.mockSnap.own_runtimes;
       await state();

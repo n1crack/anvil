@@ -55,7 +55,7 @@ const LANGS = [
     "Go",
     "Applications use your own Go when you have one, otherwise the newest installed version, unless one pins another in its settings.",
   ],
-  ["rust", "Rust", "One toolchain serves every application."],
+  ["rust", "Rust", "Applications use your own Rust when you have one, otherwise Anvil's, unless one pins another in its settings."],
   ["dotnet", ".NET", "Each project uses the SDK its global.json names, otherwise the newest."],
   ["python", "Python", "Each project uses the version its .python-version asks for, unless an application pins one in its settings."],
 ];
@@ -253,7 +253,8 @@ function renderLanguages() {
     const own = rt.own
       ? versionRow(
           ["Your own", rt.own.version, tilde(rt.own.dir)].filter(Boolean).join(" · "),
-          { installed: true, pinned_by: rt.pinned_by?.system },
+          // Never removed, so no "Pinned by": that says what keeps a version from removal.
+          { installed: true },
           false,
           blocked,
           { install: () => {} },

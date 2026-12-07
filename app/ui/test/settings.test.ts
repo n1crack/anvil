@@ -561,6 +561,11 @@ describe("versions", () => {
     // No Install, no menu with Uninstall: only its place at the row's end.
     expect(rows[0].querySelectorAll("button").length).toBe(0);
     expect(rows[0].querySelector(".ver-more")).not.toBeNull();
+    // An app pinned to it doesn't make it "Pinned by …, unpin it first to uninstall it".
+    expect(rows[0].querySelector(".ver-pinned")).toBeNull();
+    expect($("#rust .note").textContent).toBe(
+      "Applications use your own Rust when you have one, otherwise Anvil's, unless one pins another in its settings.",
+    );
     expect($("#go .hint").textContent).toBe(
       "Your own Go is used when you have one; Anvil installs one only if you don't. It is never changed.",
     );

@@ -1438,6 +1438,7 @@ const mockHandle = (cmd, a) => {
           installed: ["system"],
           available: ["1.27.2", "1.26.8"],
           own: { version: "1.26.0", dir: "/Users/x/sdk/go1.26.0/bin" },
+          pinned_by: { system: ["svc"] },
         },
         { id: "rust", name: "Rust", installed: ["stable"], available: ["stable"] },
         { id: "dotnet", name: ".NET", installed: ["10.0"], available: ["10.0", "9.0", "8.0"] },

@@ -463,7 +463,7 @@ fn snapshot(app: &App) -> Res<Snapshot> {
             .collect(),
         own_runtimes: anvil::runtimes::RUNTIMES
             .iter()
-            .filter_map(|id| Some((*id, anvil::runtimes::own(id)?)))
+            .filter_map(|id| Some((*id, anvil::runtimes::own(id, false)?)))
             .collect(),
         projects: sites
             .iter()

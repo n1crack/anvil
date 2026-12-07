@@ -1370,7 +1370,10 @@ fn refuse_pinned(cfg: &Config, lang: &str, label: &str, version: &str) -> Result
 
 /// Remove an installed language version, refused while apps are pinned to it.
 pub fn runtime_uninstall(cfg: &Config, id: &str, version: &str) -> Result<()> {
-    refuse_pinned(cfg, id, runtimes::name(id), version)?;
+    // Your own Rust or Go is refused as such: unpinning apps wouldn't make it Anvil's.
+    if version != runtimes::SYSTEM {
+        refuse_pinned(cfg, id, runtimes::name(id), version)?;
+    }
     runtimes::uninstall(id, version)
 }
 
@@ -2530,7 +2533,7 @@ pub fn set_site_runtime(cfg: &mut Config, site: &str, version: Option<String>) -
             bail!(".NET picks its SDK from the project's global.json; Anvil doesn't pin it");
         }
         if !runtimes::installed(rt).contains(v) {
-            bail!("{} {v} isn't installed", runtimes::name(rt));
+            bail!("{} isn't installed", runtimes::label(rt, v));
         }
     }
     cfg.sites.entry(name).or_default().runtime = version;
@@ -5183,6 +5186,22 @@ mod tests {
         let site = site_at(&cfg, &[], "api".into(), dir.path().into(), None, own);
         assert!(!site.runtime_pinned);
         assert_ne!(site.runtime_version.as_deref(), Some("10.0"));
+    }
+
+    /// Removing your own Go is refused as such, even with apps pinned to it: unpinning
+    /// them wouldn't make it Anvil's to remove.
+    #[test]
+    fn your_own_go_is_never_removed_even_when_pinned() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("go.mod"), "module svc\n\ngo 1.26\n").unwrap();
+        let _env = crate::lock(&ENV_LOCK);
+        // SAFETY: every test that sets ANVIL_HOME holds ENV_LOCK.
+        unsafe { std::env::set_var("ANVIL_HOME", dir.path().join("home")) };
+        let mut cfg = Config::default();
+        cfg.links.insert("svc".into(), dir.path().to_path_buf());
+        cfg.sites.entry("svc".into()).or_default().runtime = Some(runtimes::SYSTEM.into());
+        let err = runtime_uninstall(&cfg, "go", runtimes::SYSTEM).unwrap_err();
+        assert_eq!(err.to_string(), "Your own Go isn't Anvil's to remove");
     }
 
     /// The developer's own Go is the default; a pin to one of Anvil's still wins.

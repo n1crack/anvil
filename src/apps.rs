@@ -1001,6 +1001,7 @@ impl Apps {
                 runtimes::name(runtime)
             )
         })?;
+        runtimes::check_own(runtime, &version)?;
         let command = site
             .command
             .clone()
@@ -1390,6 +1391,55 @@ mod tests {
         assert_eq!(
             last_line_of(&f, false).as_deref(),
             Some("./main.go:4:2: undefined: y")
+        );
+    }
+
+    /// An app pinned to the developer's own Rust after it's gone: refused, saying so, rather
+    /// than run with no cargo or another one.
+    #[test]
+    #[cfg(unix)]
+    fn a_pin_to_your_own_rust_that_is_gone_says_so() {
+        let _env = crate::lock(&crate::ENV_LOCK);
+        let d = tempfile::tempdir().unwrap();
+        let app = d.path().join("crate");
+        fs::create_dir_all(app.join("src")).unwrap();
+        fs::write(app.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+        fs::write(app.join("src/main.rs"), "fn main() {}\n").unwrap();
+        let (old_path, old_cargo) = (crate::env_path(), std::env::var_os("CARGO_HOME"));
+        // No cargo anywhere: an empty CARGO_HOME, and PATH without the folders that have one.
+        let path: Vec<&str> = old_path
+            .split(':')
+            .filter(|p| !Path::new(p).join("cargo").exists())
+            .collect();
+        // SAFETY: every test that sets ANVIL_HOME, PATH or CARGO_HOME holds ENV_LOCK.
+        unsafe {
+            std::env::set_var("ANVIL_HOME", d.path().join("anvil"));
+            std::env::set_var("CARGO_HOME", d.path().join("cargo"));
+            std::env::set_var("PATH", path.join(":"));
+        }
+        let mut cfg = crate::Config::default();
+        cfg.links.insert("crate".into(), app.clone());
+        let pin = crate::set_site_runtime(&mut cfg, "crate", Some(runtimes::SYSTEM.into()));
+        cfg.sites.entry("crate".into()).or_default().runtime = Some(runtimes::SYSTEM.into());
+        let site = crate::sites(&cfg)
+            .into_iter()
+            .find(|s| s.name == "crate")
+            .unwrap();
+        let rows = crate::processes::env(&cfg, &site, false).map(drop);
+        let start = Apps::in_home(d.path().join("anvil")).start(&site, &cfg);
+        unsafe {
+            std::env::set_var("PATH", old_path);
+            match old_cargo {
+                Some(c) => std::env::set_var("CARGO_HOME", c),
+                None => std::env::remove_var("CARGO_HOME"),
+            }
+        }
+        let gone = "Your own Rust isn't found anymore — pick a version in Settings › Rust";
+        assert_eq!(rows.unwrap_err().to_string(), gone);
+        assert_eq!(start.unwrap_err().to_string(), gone);
+        assert_eq!(
+            pin.unwrap_err().to_string(),
+            "Rust (your own) isn't installed"
         );
     }
 

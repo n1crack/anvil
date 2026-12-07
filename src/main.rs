@@ -2296,25 +2296,10 @@ fn run() -> Result<()> {
                 for info in runtimes::infos(true) {
                     let id = info.id;
                     let avail: Vec<_> = info.available.iter().take(6).cloned().collect();
-                    // "system (your own, 1.91.0)": the id `anvil app runtime` takes, and what it is.
-                    let installed: Vec<String> = info
-                        .installed
-                        .iter()
-                        .map(|v| match &info.own {
-                            Some(own) if v == runtimes::SYSTEM => format!(
-                                "{v} (your own{})",
-                                own.version
-                                    .as_ref()
-                                    .map(|o| format!(", {o}"))
-                                    .unwrap_or_default()
-                            ),
-                            _ => v.clone(),
-                        })
-                        .collect();
                     println!(
                         "{} installed: {:<20} {}",
                         bold(format!("{id:<8}")),
-                        installed.join(", "),
+                        installed_list(&info),
                         dim(format!("available: {}", avail.join(", ")))
                     );
                 }
@@ -3030,9 +3015,51 @@ fn find_worktree<'a>(all: &'a [Site], name: &str) -> Result<&'a Site> {
     }
 }
 
+/// `anvil runtime list`'s installed versions, the developer's own as "system (your own,
+/// 1.91.0)": the id `anvil app runtime` takes, and what it is.
+fn installed_list(info: &runtimes::RuntimeInfo) -> String {
+    let own = |o: &runtimes::Own| {
+        let v = o.version.as_ref().map(|v| format!(", {v}"));
+        format!("{} (your own{})", runtimes::SYSTEM, v.unwrap_or_default())
+    };
+    info.installed
+        .iter()
+        .map(|v| match &info.own {
+            Some(o) if v == runtimes::SYSTEM => own(o),
+            _ => v.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_list_says_what_system_is() {
+        let info = |own: Option<runtimes::Own>| runtimes::RuntimeInfo {
+            id: "rust",
+            name: "Rust",
+            installed: ["system", "stable"].map(String::from).to_vec(),
+            available: vec![],
+            pinned_by: Default::default(),
+            unsupported: Default::default(),
+            own,
+        };
+        let own = |version: Option<&str>| runtimes::Own {
+            version: version.map(String::from),
+            dir: "/Users/x/.cargo/bin".into(),
+        };
+        assert_eq!(
+            installed_list(&info(Some(own(Some("1.91.0"))))),
+            "system (your own, 1.91.0), stable"
+        );
+        assert_eq!(
+            installed_list(&info(Some(own(None)))),
+            "system (your own), stable"
+        );
+    }
 
     #[test]
     fn ago_reads_as_words() {
