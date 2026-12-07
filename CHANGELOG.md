@@ -23,6 +23,7 @@ contain breaking changes.
 
 ### Fixed
 
+- WordPress apps list `wp-content/debug.log` in Logs, with PHP fatal errors and warnings at the right level.
 - A crashed Rust build says its first compiler error and where, not cargo's summary.
 - Go apps that keep their main package in `cmd/<name>`, and Rust crates with several binaries, run without a custom command.
 - Editor links open the right line in Cursor, Windsurf, VSCodium, Sublime Text, WebStorm and IntelliJ on macOS, and in VS Code, Zed and PhpStorm without their shell command; RustRover and GoLand are listed.

@@ -110,6 +110,13 @@ pub fn sources(site: &Site) -> Vec<LogSource> {
                 .flatten()
         })
         .collect();
+    // WordPress writes PHP's errors to one file, once WP_DEBUG_LOG is on.
+    if site.kind == "wordpress" {
+        let f = site.path.join("wp-content/debug.log");
+        if inside(&f, &site.path) {
+            out.extend(source("debug.log", "debug.log", &f));
+        }
+    }
     out.sort_by(|a, b| b.modified.cmp(&a.modified).then(a.id.cmp(&b.id)));
     if apps::runs_process(&site.kind) {
         out.extend(source("app", "App output", &apps::log_file(&site.name)));
@@ -395,6 +402,22 @@ fn header(line: &str) -> Option<Header<'_>> {
         .find(": ")
         .or_else(|| after.ends_with(':').then(|| after.len() - 1))?;
     let tag = &after[..colon];
+    // PHP's own error log, as WordPress's debug.log has it: `PHP Fatal error:  message`.
+    if let Some(php) = tag.strip_prefix("PHP ") {
+        let level = match php {
+            "Fatal error" | "Parse error" | "Core error" | "Compile error" => "FATAL",
+            "Warning" | "Core warning" | "Compile warning" => "WARNING",
+            "Notice" => "NOTICE",
+            "Deprecated" => "DEPRECATED",
+            _ => return None,
+        };
+        return Some(Header {
+            time: fpm_time(inner).unwrap_or_else(|| inner.to_string()),
+            env: None,
+            level,
+            rest: after.get(colon + 2..).unwrap_or(""),
+        });
+    }
     if tag.len() > 60 || tag.contains(' ') {
         return None;
     }
@@ -1167,6 +1190,38 @@ mod tests {
         assert_eq!(e[1].level, "warning");
         assert_eq!(e[2].level, "error");
         assert_eq!(e[3].level, "debug");
+    }
+
+    #[test]
+    fn wordpress_debug_log_is_a_source_when_it_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut site = crate::tests::site("blog", dir.path().to_str().unwrap(), None);
+        site.kind = "wordpress".into();
+        assert!(sources(&site).is_empty());
+        fs::create_dir_all(dir.path().join("wp-content")).unwrap();
+        let text = "[07-Dec-2026 10:00:00 UTC] PHP Fatal error:  Uncaught Error: Call to undefined function x() in /app/wp-content/themes/t/f.php:3\nStack trace:\n#0 {main}\n  thrown in /app/f.php on line 3\n[07-Dec-2026 10:00:01 UTC] PHP Warning:  Undefined variable $error in /app/f.php on line 9\n[07-Dec-2026 10:00:02 UTC] PHP Notice:  Undefined index in /app/f.php on line 10\n";
+        fs::write(dir.path().join("wp-content/debug.log"), text).unwrap();
+        let ids: Vec<String> = sources(&site).into_iter().map(|s| s.id).collect();
+        assert_eq!(ids, ["debug.log"]);
+        site.kind = "laravel".into();
+        assert!(sources(&site).is_empty());
+        let e: Vec<Entry> = split(text).into_iter().map(entry).collect();
+        let shown: Vec<_> = e
+            .iter()
+            .map(|e| (e.level.as_str(), e.time.as_deref()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("fatal", Some("2026-12-07 10:00:00 UTC")),
+                ("warning", Some("2026-12-07 10:00:01 UTC")),
+                ("notice", Some("2026-12-07 10:00:02 UTC")),
+            ]
+        );
+        assert_eq!(group(&e[0].level), "error");
+        assert_eq!(group(&e[1].level), "warning");
+        assert_eq!(group(&e[2].level), "info");
+        assert_eq!(e[0].trace, ["#0 {main}"]);
     }
 
     #[test]
