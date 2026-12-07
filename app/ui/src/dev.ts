@@ -172,14 +172,25 @@ function keys(k: string, name: string) {
 }
 
 /** Start, stop or restart a process; a restart starts its output over. */
+/** A process's start, stop or restart under way: the same one again meanwhile (a double
+ * click) isn't sent twice; another (x then r) still is. */
+const acting = new Set<string>();
+
 async function runProc(name: string, x: Item, action: string) {
-  const r = x.row!;
-  const size = action === "stop" ? {} : termSize();
-  if (r.main) {
-    await call("app_run", { site: name, action, ...size });
-    await loadProcs(name);
-  } else await loadProcs(name, "process_run", { name: r.id, action, ...size });
-  if (action === "restart" && view?.site === name) forget(view, x.key);
+  const k = `${name}/${x.key}/${action}`;
+  if (acting.has(k)) return;
+  acting.add(k);
+  try {
+    const r = x.row!;
+    const size = action === "stop" ? {} : termSize();
+    if (r.main) {
+      await call("app_run", { site: name, action, ...size });
+      await loadProcs(name);
+    } else await loadProcs(name, "process_run", { name: r.id, action, ...size });
+    if (action === "restart" && view?.site === name) forget(view, x.key);
+  } finally {
+    acting.delete(k);
+  }
 }
 
 async function runScript(name: string, c: CommandChip) {

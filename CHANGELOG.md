@@ -27,6 +27,7 @@ contain breaking changes.
 - A process, container, Install PHP or Open that fails says why in its app's header, and a failed step on the welcome screen (Add Folder too) under that step, instead of in a banner over the window.
 - A hand-edited config.toml that doesn't parse is named by its full path, and a power cut while settings are saved can no longer leave it empty.
 - Error messages keep their line breaks, so a parse error or a command's output reads as it was written.
+- A double click on a process's Start, Stop or Restart sends it once.
 - Containers' All row turns red when a container crashed, as Dev's does.
 - Plain buttons in Settings, sheets, Services and the Updates window, and the Serving button, show a hover.
 - In a narrow window the Containers list leaves the log more room, as Dev's does.

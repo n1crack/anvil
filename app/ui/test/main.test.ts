@@ -4436,6 +4436,15 @@ describe("errors where they happen", () => {
     ($$("#site .run-card .proc button").find((b) => b.textContent === "Restart") as HTMLElement).click();
     await wait(120);
     expect($("#site .run-error").hidden).toBe(true);
+    // A double click restarts once.
+    const sent = calls("process_run").length;
+    w.mockDelay = { ...w.mockDelay, process_run: 60 };
+    const restart = $$("#site .run-card .proc button").find((b) => b.textContent === "Restart") as HTMLElement;
+    restart.click();
+    restart.click();
+    await wait(150);
+    delete w.mockDelay.process_run;
+    expect(calls("process_run").length).toBe(sent + 1);
 
     // Opening the app in Finder, a terminal or the editor: its header as well.
     const app = await import("../src/app");
