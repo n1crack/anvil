@@ -37,12 +37,28 @@ const EXPECTED: [(&str, &str, u32); 4] = [
     ("/blade", "spike.blade.php", 0),
 ];
 
+/// Owns a `php -S` master and its workers (one process group); dropping ends the whole group.
 struct Kill(Option<Child>);
 impl Drop for Kill {
     fn drop(&mut self) {
-        if let Some(mut c) = self.0.take() {
-            let _ = c.kill();
-            let _ = c.wait();
+        use nix::sys::signal::{Signal, killpg};
+        use nix::unistd::Pid;
+        let Some(mut c) = self.0.take() else { return };
+        let g = Pid::from_raw(c.id() as i32);
+        let _ = killpg(g, Signal::SIGTERM);
+        let t = Instant::now();
+        while killpg(g, None).is_ok() && t.elapsed() < Duration::from_secs(2) {
+            let _ = c.try_wait(); // reap the master so the group can empty
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = killpg(g, Signal::SIGKILL);
+        let _ = c.wait();
+        let t = Instant::now();
+        while killpg(g, None).is_ok() && t.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if !std::thread::panicking() {
+            assert!(killpg(g, None).is_err(), "php -S group {g} still alive");
         }
     }
 }
@@ -165,14 +181,18 @@ fn serve(php: &Path, app: &Path, prepend: Option<&Path>, log: Option<&Path>) -> 
     if let Some(l) = log {
         c.env("ANVIL_DUMPS", l);
     }
+    use std::os::unix::process::CommandExt;
     let child = c
+        .process_group(0)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let guard = Kill(Some(child));
+    let mut guard = Kill(Some(child));
     let t = Instant::now();
     while TcpStream::connect(("127.0.0.1", port)).is_err() {
+        let exited = guard.0.as_mut().unwrap().try_wait().unwrap();
+        assert!(exited.is_none(), "php -S exited early: {exited:?}");
         assert!(
             t.elapsed() < Duration::from_secs(10),
             "php -S did not start"
