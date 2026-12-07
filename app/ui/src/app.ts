@@ -633,6 +633,12 @@ function showCard(s, row) {
     const secs = touchedOf(s, () => card.isConnected && draw());
     if (secs) lines.push(el("span", "muted", `edited ${ago(new Date(secs * 1000))}`));
     card.replaceChildren(...lines);
+    place();
+  };
+  // At its row's top, but whole inside the window: a bottom row lifts it, and so does a card that grew.
+  const place = () => {
+    const top = row.getBoundingClientRect().top;
+    card.style.top = `${Math.max(8, Math.min(top, innerHeight - card.offsetHeight - 8))}px`;
   };
   // `processes` at most once per hover, kept ~10 s.
   const c = cardProcs.get(s.name);
@@ -649,10 +655,9 @@ function showCard(s, row) {
       .then(() => card.isConnected && draw());
   }
   draw();
-  const r = row.getBoundingClientRect();
-  const list = $("#list").getBoundingClientRect();
-  Object.assign(card.style, { left: `${list.right + 8}px`, top: `${Math.max(8, r.top)}px` });
+  card.style.left = `${$("#list").getBoundingClientRect().right + 8}px`;
   document.body.append(card);
+  place();
 }
 
 /** "Laravel only" with a Clear button above a filtered list. */
@@ -832,7 +837,7 @@ const byName = new Intl.Collator().compare; // `localeCompare` makes one per cal
 function renderList() {
   const list: HTMLElement = $("#list");
   // WebKit drops the scroll to the top the moment the list empties: it goes back once redrawn.
-  const top = list.scrollTop;
+  const top = listTop(list);
   clearList(list);
   const note = filterNote("apps", kindLabel);
   const hiddenApps = hiddenSites();
@@ -984,8 +989,10 @@ export function placeSel(list: HTMLElement) {
   let hl = $(":scope > .sel-hl", list);
   if (!hl) list.prepend((hl = el("div", "sel-hl")));
   const row = $('.item[aria-current="true"]', list);
+  const wasHidden = hl.hidden;
   hl.hidden = !row || !!row.closest(".closed");
   if (hl.hidden) return;
+  const prev = hl.dataset.row;
   hl.dataset.row = row.dataset.name; // not `data-name`: `#list [data-name=…]` finds rows
   // Offsets, not boxes: a row rising in (`.enter`) is still moved by its animation.
   let x = 0;
@@ -996,15 +1003,35 @@ export function placeSel(list: HTMLElement) {
   }
   hl.style.width = `${row.offsetWidth}px`;
   hl.style.height = `${row.offsetHeight}px`;
-  // The first place is where it starts: it lands there, it doesn't slide in from the corner.
-  const first = !hl.style.transform;
-  if (first) hl.style.transition = "none";
-  hl.style.transform = `translate(${x}px, ${y}px)`;
-  if (first) {
+  const from = hl.style.transform ? Number(hl.dataset.y) : NaN;
+  // Another list (the old row is not in this one, or the mode changed), a first place, or one
+  // shown again: it lands there, it doesn't slide in from the corner or from an unrelated row.
+  const same = !wasHidden && hl.dataset.mode === mode && prev && $(`.item[data-name="${CSS.escape(prev)}"]`, list);
+  const move = Math.abs(y - from);
+  if (!same || Number.isNaN(from)) {
+    hl.style.transition = "none";
+    hl.style.transform = `translate(${x}px, ${y}px)`;
     void hl.offsetWidth;
     hl.style.transition = "";
-  }
+  } else if (move) {
+    const now = performance.now();
+    const rapid = now - movedAt < 150; // key repeat: no room for the slow curve, it would lag behind
+    movedAt = now;
+    hl.style.transition = "";
+    if (move > row.offsetHeight * 3) {
+      // A long way: it starts two rows short on the side it comes from and slides the rest.
+      hl.style.transition = "none";
+      hl.style.transform = `translate(${x}px, ${y - Math.sign(y - from) * row.offsetHeight * 2}px)`;
+      void hl.offsetWidth;
+      hl.style.transition = "";
+    }
+    if (rapid) hl.style.transition = "transform 0.1s ease-out";
+    hl.style.transform = `translate(${x}px, ${y}px)`;
+  } else hl.style.transform = `translate(${x}px, ${y}px)`;
+  hl.dataset.y = String(y);
+  hl.dataset.mode = mode;
 }
+let movedAt = 0;
 // Folding a group or worktrees moves the rows under it: placed at once by the fold (right
 // without motion), and again once the slide ends.
 $("#list").addEventListener("transitionend", (e) => (e.target as Element).matches(".fold, .kids") && placeSel($("#list")));
@@ -3514,7 +3541,20 @@ document.addEventListener("keydown", (e) => {
 const picked = window.__anvilMenu;
 Promise.resolve(window.refresh()).then(() => picked && runAction(picked));
 
+const modeTop: Record<string, number> = {}; // each mode's own scroll offset, kept while the other shows
+let nextTop: number | null = null;
+/** Where the list is scrolled to as it is redrawn: where the mode being switched to left it. */
+export function listTop(list: HTMLElement) {
+  const top = nextTop ?? list.scrollTop;
+  nextTop = null;
+  return top;
+}
+
 export function setMode(m) {
+  if (m !== mode) {
+    modeTop[mode] = $("#list").scrollTop;
+    nextTop = modeTop[m] ?? 0;
+  }
   mode = m;
   localStorage.setItem("mode", m);
   filter = "";

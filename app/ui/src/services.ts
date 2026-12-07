@@ -1,6 +1,7 @@
 import { silkSync } from "./silk";
 import type { ServiceRow } from "./types";
 import {
+  listTop,
   $,
   clearList,
   placeSel,
@@ -266,7 +267,7 @@ function renameService(svc) {
 
 export function renderServiceList() {
   const list = $("#list");
-  const top = list.scrollTop; // WebKit loses it as the list empties, as in renderList
+  const top = listTop(list); // WebKit loses it as the list empties, as in renderList
   clearList(list);
   if (keptNote) list.append(el("p", "muted svc-kept", keptNote));
   if (!services.length) {
