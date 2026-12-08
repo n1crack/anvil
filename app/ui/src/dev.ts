@@ -56,6 +56,9 @@ const procItems = (name: string): Item[] =>
     crashed: !!r.crashed && !r.running,
     row: r,
   }));
+/** Something runs to stop (■, the x key): also a Laravel Rust or Go app's watcher after a
+ * failed build, which shows crashed. */
+const alive = (r: ProcessRow) => r.running || (r.failed && r.pid != null);
 /** Scripts run from Run ▾ that are running or ended and not yet dismissed. */
 const runItems = (name: string): Item[] =>
   (procCache.get(name)?.commands ?? [])
@@ -161,7 +164,7 @@ function keys(k: string, name: string) {
     else if (one.row && !one.running) runProc(name, one, "start");
   } else if (k === "x") {
     if (!one) headerAll("stop");
-    else if (one.row && one.running) runProc(name, one, "stop");
+    else if (one.row && alive(one.row)) runProc(name, one, "stop");
   } else if (k === "r") {
     for (const x of one ? [one] : procs.filter((p) => p.running)) if (x.row && (x.running || x.crashed)) runProc(name, x, "restart");
   } else if (k === "q") headerAll("stop");
@@ -487,9 +490,9 @@ export function drawDev(name: string) {
     if (r.running || r.crashed) {
       actions.append(procBtn("Restart", `Restart ${r.name}`, () => runProc(name, one, "restart")));
       // ■ stops what runs; a crashed one has nothing to stop, so its ✕ only dismisses the
-      // crash. A Laravel Rust or Go app's failed build leaves its watcher running: ■.
-      const alive = r.running || (r.failed && r.pid != null);
-      actions.append(procBtn(icon(alive ? "stop" : "x"), alive ? `Stop ${r.name}` : `Dismiss ${r.name}`, () => runProc(name, one, "stop")));
+      // crash.
+      const live = alive(r);
+      actions.append(procBtn(icon(live ? "stop" : "x"), live ? `Stop ${r.name}` : `Dismiss ${r.name}`, () => runProc(name, one, "stop")));
     } else {
       const start = procBtn([icon("start"), "Start"], `Start ${r.name}`, () => runProc(name, one, "start"));
       start.classList.add("dev-head-start");
