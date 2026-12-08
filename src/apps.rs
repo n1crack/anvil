@@ -722,7 +722,24 @@ fn last_line_of(path: &Path, rust: bool) -> Option<String> {
             Some(at) => format!("{} ({at})", lines[i]),
             None => lines[i].clone(),
         },
-        None => lines.into_iter().rev().find(|l| !l.is_empty())?,
+        // A panic: where and why, not the `note:` hint under it about a backtrace.
+        None => match rust
+            .then(|| {
+                lines
+                    .iter()
+                    .rposition(|l| l.starts_with("thread '") && l.contains(" panicked at "))
+            })
+            .flatten()
+        {
+            Some(i) => {
+                let at = lines[i].split_once("panicked at ").map_or("", |(_, r)| r);
+                match lines.get(i + 1).filter(|m| !m.is_empty()) {
+                    Some(msg) => format!("panicked at {} {msg}", at.trim_end_matches(':')),
+                    None => format!("panicked at {at}"),
+                }
+            }
+            None => lines.into_iter().rev().find(|l| !l.is_empty())?,
+        },
     };
     Some(match line.char_indices().nth(160) {
         Some((i, _)) => format!("{}…", &line[..i]),
@@ -984,7 +1001,7 @@ impl Apps {
             true,
         )?;
         self.processes.insert(key.clone());
-        self.once.insert(key, script.name.clone());
+        self.once.insert(key, script.label().to_string());
         Ok(())
     }
 
@@ -1319,6 +1336,21 @@ fn other_composer(id: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_panicking_rust_app_crashes_with_its_panic_not_the_backtrace_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("a.log");
+        let out = "listening\nthread 'main' (7461862) panicked at p.rs:2:76:\nboom 1\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n";
+        fs::write(&f, out).unwrap();
+        let said = "panicked at p.rs:2:76 boom 1";
+        assert_eq!(last_line_of(&f, true).as_deref(), Some(said));
+        let traced = out.replace("note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace", "stack backtrace:\n   0: p::main\n             at ./p.rs:2:76\nnote: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.");
+        fs::write(&f, traced).unwrap();
+        assert_eq!(last_line_of(&f, true).as_deref(), Some(said));
+        // Not a Rust app's: the last line, as before.
+        assert!(last_line_of(&f, false).unwrap().starts_with("note: Some"));
+    }
+
     #[test]
     fn a_failed_cargo_build_says_the_error_not_the_summary() {
         let dir = tempfile::tempdir().unwrap();

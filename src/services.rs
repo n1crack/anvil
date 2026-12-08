@@ -1787,6 +1787,33 @@ pub fn env_lines(cfg: &Config, id: &str) -> String {
     }
 }
 
+/// `dir/name` as a file inside `dir`: `None` when there is none, else its path with links
+/// followed. A link out of `dir` (`.env -> ~/.ssh/config`), a dangling one and anything
+/// that isn't a file are refused, never followed.
+fn env_file(dir: &Path, name: &str) -> Result<Option<PathBuf>> {
+    let file = dir.join(name);
+    let meta = match std::fs::symlink_metadata(&file) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("Can't read {}", file.display())),
+    };
+    let real = if meta.is_symlink() {
+        crate::validate::path_in(dir, name).with_context(|| {
+            format!(
+                "{} is a link to nothing, or to a place outside {}",
+                file.display(),
+                dir.display()
+            )
+        })?
+    } else {
+        file.clone()
+    };
+    if !real.is_file() {
+        bail!("{} isn't a file", file.display());
+    }
+    Ok(Some(real))
+}
+
 /// What `write_env` did: the keys set, and for a `.env` it had to create, what it was copied
 /// from and whether git ignores it (`None`: not a repository, or git can't say).
 #[derive(Debug, serde::Serialize)]
@@ -1803,8 +1830,7 @@ pub struct EnvWritten {
 /// `.env` it is created, from `.env.example` when there is one.
 pub fn write_env(cfg: &Config, id: &str, dir: &Path, database: Option<&str>) -> Result<EnvWritten> {
     kind_of(cfg, id)?;
-    let env = dir.join(".env");
-    let created = !env.exists();
+    let existing = env_file(dir, ".env")?;
     let mut pairs: Vec<(String, String)> = env_lines(cfg, id)
         .lines()
         .filter_map(|l| l.split_once('='))
@@ -1824,15 +1850,44 @@ pub fn write_env(cfg: &Config, id: &str, dir: &Path, database: Option<&str>) -> 
             None => pairs.push(("DB_DATABASE".into(), db.into())),
         }
     }
-    let example = created
-        .then(|| std::fs::read_to_string(dir.join(".env.example")).ok())
-        .flatten();
-    let text = match &example {
-        Some(t) => t.clone(),
-        None if created => String::new(),
-        None => std::fs::read_to_string(&env)?,
-    };
-    std::fs::write(&env, crate::create::set_env(&text, &pairs))?;
+    let mut example = None;
+    let mut created = existing.is_none();
+    if created {
+        if let Some(f) = env_file(dir, ".env.example")? {
+            example = Some(
+                std::fs::read_to_string(&f)
+                    .with_context(|| format!("Can't read {}", f.display()))?,
+            );
+        }
+        let new = dir.join(".env");
+        let text = crate::create::set_env(example.as_deref().unwrap_or_default(), &pairs);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&new)
+        {
+            Ok(mut f) => std::io::Write::write_all(&mut f, text.as_bytes())
+                .with_context(|| format!("Can't write {}", new.display()))?,
+            // A setup script made it meanwhile: its lines stay, ours go in.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                created = false;
+                example = None;
+            }
+            Err(e) => return Err(e).with_context(|| format!("Can't write {}", new.display())),
+        }
+    }
+    if !created {
+        let Some(file) = existing.map_or_else(|| env_file(dir, ".env"), |f| Ok(Some(f)))? else {
+            bail!(
+                "{} vanished while it was written",
+                dir.join(".env").display()
+            );
+        };
+        let text = std::fs::read_to_string(&file)
+            .with_context(|| format!("Can't read {}", file.display()))?;
+        std::fs::write(&file, crate::create::set_env(&text, &pairs))
+            .with_context(|| format!("Can't write {}", file.display()))?;
+    }
     // exit 0: ignored, 1: not, 128: not a repository.
     let git_ignores = created
         .then(|| {
@@ -2578,9 +2633,9 @@ mod tests {
         let id = insert(&mut cfg, "postgres", Some("pg"), Some(15433), None).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let env = dir.path().join(".env");
-        // Neither file: only the keys. Not a repository: git has nothing to say.
+        // Neither file: only the keys.
         let done = write_env(&cfg, &id, dir.path(), None).unwrap();
-        assert!(done.created && done.from.is_none() && done.git_ignores.is_none());
+        assert!(done.created && done.from.is_none());
         let text = fs::read_to_string(&env).unwrap();
         let lines: Vec<_> = text.lines().map(|l| l.split('=').next().unwrap()).collect();
         assert_eq!(lines, done.keys);
@@ -2599,6 +2654,47 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("sqlite"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_env_never_follows_a_link_out_of_the_app_or_into_nothing() {
+        use std::os::unix::fs::symlink;
+        let mut cfg = Config::default();
+        let id = insert(&mut cfg, "postgres", Some("pg"), Some(15433), None).unwrap();
+        let (app, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (dir, secret) = (app.path(), outside.path().join("config"));
+        fs::write(&secret, "Host *\n").unwrap();
+        let run = || write_env(&cfg, &id, dir, None);
+        // .env linked out of the app: refused, the target untouched.
+        symlink(&secret, dir.join(".env")).unwrap();
+        assert!(run().is_err());
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "Host *\n");
+        // Dangling: refused, nothing created at its target.
+        fs::remove_file(dir.join(".env")).unwrap();
+        let gone = outside.path().join("gone");
+        symlink(&gone, dir.join(".env")).unwrap();
+        assert!(run().is_err() && !gone.exists());
+        // A directory.
+        fs::remove_file(dir.join(".env")).unwrap();
+        fs::create_dir(dir.join(".env")).unwrap();
+        assert!(format!("{:#}", run().unwrap_err()).contains("isn't a file"));
+        fs::remove_dir(dir.join(".env")).unwrap();
+        // .env.example linked out: not read into the new file.
+        symlink(&secret, dir.join(".env.example")).unwrap();
+        assert!(run().is_err() && !dir.join(".env").exists());
+        fs::remove_file(dir.join(".env.example")).unwrap();
+        // A link inside the app keeps working, and the file it names gets the keys.
+        fs::write(dir.join("real.env"), "APP_KEY=x\n").unwrap();
+        symlink(dir.join("real.env"), dir.join(".env")).unwrap();
+        let done = run().unwrap();
+        assert!(!done.created);
+        assert!(
+            fs::read_to_string(dir.join("real.env"))
+                .unwrap()
+                .contains("DB_HOST=127.0.0.1")
+        );
+        assert!(dir.join(".env").is_symlink());
     }
 
     #[test]

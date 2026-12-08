@@ -918,13 +918,14 @@ pub fn package_scripts(dir: &Path) -> (Vec<Process>, Vec<String>) {
     (servers, commands)
 }
 
-/// A script of the app's run once, not a dev process: a package.json command or a
-/// composer.json script.
+/// A script of the app's run once, not a dev process: a package.json command, a
+/// composer.json script, or its toolchain's test or check command.
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Script {
     /// The script's name as written (`build:all`).
     pub name: String,
-    /// Key and log name part: `process_id` of the name, `composer-` first for Composer's.
+    /// Key and log name part: `process_id` of the name, `composer-` first for Composer's, the
+    /// toolchain's own (`cargo-test`).
     pub id: String,
     /// The script as written in its file.
     pub text: String,
@@ -936,6 +937,17 @@ pub struct Script {
     pub run: String,
 }
 
+impl Script {
+    /// What lists name it by: the script's name, but a toolchain's `test` is `cargo test`,
+    /// so it isn't taken for package.json's.
+    pub fn label(&self) -> &str {
+        match self.source {
+            "Cargo" | "Go" | "Pest" | "PHPUnit" => &self.text,
+            _ => &self.name,
+        }
+    }
+}
+
 /// A Scripts-tab script that runs the app's tests: `test` or `test:…`.
 pub fn is_test_script(name: &str) -> bool {
     name == "test" || name.starts_with("test:")
@@ -945,14 +957,20 @@ pub fn is_test_script(name: &str) -> bool {
 /// app's composer.json scripts other than `dev` and Composer's event hooks, then the
 /// toolchain's own test and check commands (`toolchain_scripts`).
 pub fn one_off_scripts(site: &Site) -> Vec<Script> {
-    let mut out = file_scripts(site);
-    toolchain_scripts(site, &mut out);
+    // composer.json is read once for both.
+    let composer = composer_scripts(site);
+    let mut out = file_scripts(site, &composer);
+    toolchain_scripts(site, &composer, &mut out);
     out
 }
 
 /// A test or check command the app's toolchain has without a script for it: `cargo test`,
 /// `go test ./...`, and a PHP app's Pest or PHPUnit when composer.json has no `test`.
-fn toolchain_scripts(site: &Site, out: &mut Vec<Script>) {
+fn toolchain_scripts(
+    site: &Site,
+    composer: &serde_json::Map<String, serde_json::Value>,
+    out: &mut Vec<Script>,
+) {
     let mut add = |source: &'static str, name: &str, id: &str, text: &str, run: String| {
         let mut id = id.to_string();
         if out.iter().any(|s| s.id == id) {
@@ -995,7 +1013,7 @@ fn toolchain_scripts(site: &Site, out: &mut Vec<Script>) {
         }
         _ => {}
     }
-    if !apps::is_php(&site.kind) || composer_scripts(site).contains_key("test") {
+    if !apps::is_php(&site.kind) || composer.contains_key("test") {
         return;
     }
     let found = [
@@ -1017,6 +1035,9 @@ fn toolchain_scripts(site: &Site, out: &mut Vec<Script>) {
 
 /// composer.json's `scripts` (empty without them).
 fn composer_scripts(site: &Site) -> serde_json::Map<String, serde_json::Value> {
+    if !apps::is_php(&site.kind) {
+        return Default::default();
+    }
     let json: serde_json::Value = fs::read_to_string(site.path.join("composer.json"))
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
@@ -1025,7 +1046,7 @@ fn composer_scripts(site: &Site) -> serde_json::Map<String, serde_json::Value> {
 }
 
 /// package.json's and composer.json's scripts.
-fn file_scripts(site: &Site) -> Vec<Script> {
+fn file_scripts(site: &Site, composer: &serde_json::Map<String, serde_json::Value>) -> Vec<Script> {
     let texts = script_texts(&site.path);
     let ids = unique_ids(texts.keys());
     let mut out: Vec<Script> = package_scripts(&site.path)
@@ -1042,11 +1063,11 @@ fn file_scripts(site: &Site) -> Vec<Script> {
     if !apps::is_php(&site.kind) {
         return out;
     }
-    let scripts = composer_scripts(site);
+    let scripts = composer;
     let php = crate::php_bin(site.php.as_deref().unwrap_or_default());
     let phar = home().join("bin/composer.phar");
     let ids = unique_ids(scripts.keys());
-    for (name, v) in &scripts {
+    for (name, v) in scripts {
         // Composer's events are all `pre-…` and `post-…`; `dev` is what Dev runs.
         if name == "dev" || name.starts_with("pre-") || name.starts_with("post-") {
             continue;
@@ -2817,6 +2838,8 @@ echo '{DEV_JSON}'
         assert_eq!(tc("laravel-rust"), want);
         assert!(tc("go").is_empty());
         assert_eq!(one_off_scripts(&site(d, "rust"))[0].run, "cargo test");
+        // Lists name a toolchain's script by what was typed.
+        assert_eq!(one_off_scripts(&site(d, "rust"))[0].label(), "cargo test");
         fs::write(d.join("go.mod"), "").unwrap();
         let got = one_off_scripts(&site(d, "laravel-go"));
         let got: Vec<_> = got
@@ -2856,10 +2879,7 @@ echo '{DEV_JSON}'
             ("PHPUnit", "test", "phpunit-test", "bin/phpunit")
         );
         let run = &one_off_scripts(&site(d, "symfony"))[0].run;
-        assert!(
-            run.ends_with("/php/8.4/php' bin/phpunit") || run.ends_with("php' bin/phpunit"),
-            "{run}"
-        );
+        assert!(run.ends_with("php' bin/phpunit"), "{run}");
         fs::write(d.join("vendor/bin/phpunit"), "").unwrap();
         assert_eq!(tc()[0].3, "vendor/bin/phpunit");
         fs::write(d.join("vendor/bin/pest"), "").unwrap();

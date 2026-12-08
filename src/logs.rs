@@ -129,11 +129,7 @@ pub fn sources(site: &Site) -> Vec<LogSource> {
     // Commands run once, once they have written something.
     for script in once_scripts(site) {
         let (id, path) = once_log(&site.name, &script.id);
-        // `test` of Cargo or Pest beside package.json's: what was typed tells them apart.
-        let label = match script.source {
-            "Cargo" | "Go" | "Pest" | "PHPUnit" => &script.text,
-            _ => &script.name,
-        };
+        let label = script.label();
         out.extend(source(&id, label, &path));
     }
     if let Some(v) = site.php.as_ref().filter(|_| apps::is_php(&site.kind)) {
@@ -495,7 +491,11 @@ pub fn split(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start: Option<usize> = None;
     // A rustc diagnostic in plain output: its start, until a line that isn't part of it.
+    // A panic, or anyhow's `Error:`, goes on the same way, with its backtrace.
     let mut diag: Option<usize> = None;
+    let mut panic_msg = false;
+    // Only where anyhow printed one (Node's `Error:` has no such block).
+    let anyhow = text.contains("Stack backtrace:\n") || text.contains("Caused by:\n");
     let mut pos = 0;
     for line in text.split_inclusive('\n') {
         let here = pos;
@@ -503,14 +503,22 @@ pub fn split(text: &str) -> Vec<&str> {
         if !monolog {
             let plain = strip_ansi(line);
             if let Some(d) = diag {
-                if rustc_continues(&plain) {
+                // A panic's message is the line after it, whatever it says.
+                if std::mem::take(&mut panic_msg)
+                    || rustc_continues(&plain)
+                    || backtrace_line(&plain)
+                {
                     continue;
                 }
                 out.push(text[d..here].trim_end_matches(['\r', '\n']));
                 diag = None;
             }
-            if rustc_starts(&plain) {
+            if rustc_starts(&plain)
+                || panic_starts(&plain)
+                || (anyhow && plain.starts_with("Error: "))
+            {
                 diag = Some(here);
+                panic_msg = panic_starts(&plain);
                 continue;
             }
         }
@@ -543,6 +551,26 @@ fn rustc_starts(plain: &str) -> bool {
     ["error[", "error:", "warning[", "warning:"]
         .iter()
         .any(|p| plain.starts_with(p))
+}
+
+/// `thread 'main' panicked at src/main.rs:5:9:`, a Rust panic.
+fn panic_starts(plain: &str) -> bool {
+    plain.starts_with("thread '") && plain.contains(" panicked at ")
+}
+
+/// A line of the backtrace under a panic or an anyhow error: `stack backtrace:`, a frame
+/// (`   3: core::option::unwrap_failed`), its `at /rustc/…:80:14`, rust's `note:` hints
+/// about it, and anyhow's `Caused by:`.
+fn backtrace_line(plain: &str) -> bool {
+    let t = plain.trim_start();
+    let indented = t.len() < plain.len();
+    let digits = t.trim_start_matches(|c: char| c.is_ascii_digit());
+    t.eq_ignore_ascii_case("stack backtrace:")
+        || t == "Caused by:"
+        || t.starts_with("note: Some details are omitted")
+        || t.starts_with("note: run with `RUST_BACKTRACE")
+        || (indented
+            && (t.starts_with("at ") || (digits.len() < t.len() && digits.starts_with(": "))))
 }
 
 /// A line that belongs to the diagnostic above it: ` --> file:l:c`, the source
@@ -1606,6 +1634,32 @@ mod tests {
         assert_eq!(e[1], ("error".into(), "./main.go:4:7: undefined: y".into()));
         assert_eq!(e[2].0, "error");
         assert_eq!(levels("see main.go:4 now\n")[0].0, "info");
+    }
+
+    #[test]
+    fn a_rust_panic_is_one_error_entry_with_or_without_its_backtrace() {
+        // Real output of a program that panics in a thread and then in main.
+        let plain = "thread '<unnamed>' (7461880) panicked at p.rs:1:33:\ncalled `Option::unwrap()` on a `None` value\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\nthread 'main' (7461862) panicked at p.rs:2:76:\nboom 1\n";
+        let traced = "\nthread '<unnamed>' (7461885) panicked at p.rs:1:33:\ncalled `Option::unwrap()` on a `None` value\nstack backtrace:\n   0: __rustc::rust_begin_unwind\n             at /rustc/b940084d/library/std/src/panicking.rs:679:5\n   1: core::panicking::panic_fmt\n             at /rustc/b940084d/library/core/src/panicking.rs:80:14\n   2: core::option::unwrap_failed\n             at /rustc/b940084d/library/core/src/option.rs:2248:5\n   3: p::f\n             at ./p.rs:1:33\nnote: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.\n\nthread 'main' (7461882) panicked at p.rs:2:76:\nboom 1\nstack backtrace:\n   0: __rustc::rust_begin_unwind\n             at /rustc/b940084d/library/std/src/panicking.rs:679:5\nnote: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.\nserver listening\n";
+        for (text, n) in [(plain, 2), (traced, 3)] {
+            let entries: Vec<_> = split(text).into_iter().map(entry).collect();
+            assert_eq!(entries.len(), n, "{entries:#?}");
+            assert!(entries.iter().take(2).all(|e| group(&e.level) == "error"));
+            assert!(entries[0].message.contains("panicked at p.rs:1:33"));
+        }
+        let entries = split(traced);
+        assert!(entries[0].contains("p::f") && entries[0].contains("RUST_BACKTRACE=full"));
+        assert!(entries[1].starts_with("thread 'main'") && !entries[1].contains("server"));
+        assert_eq!(entries[2].trim_end(), "server listening");
+    }
+
+    #[test]
+    fn an_anyhow_error_folds_with_its_causes_and_backtrace() {
+        let text = "Error: could not load config\n\nCaused by:\n    0: reading app.toml\n    1: No such file or directory (os error 2)\n\nStack backtrace:\n   0: anyhow::error::<impl anyhow::Error>::msg\n             at /Users/x/.cargo/registry/src/idx/anyhow-1.0.0/src/error.rs:27:14\n   1: app::main\n             at ./src/main.rs:9:5\nlistening on 127.0.0.1:8080\n";
+        let entries = split(text);
+        assert_eq!(entries.len(), 2, "{entries:#?}");
+        assert!(entries[0].contains("app::main") && entries[0].contains("Caused by:"));
+        assert_eq!(group(&level_of(entries[0])), "error");
     }
 
     #[test]
