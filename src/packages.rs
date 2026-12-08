@@ -2670,6 +2670,12 @@ renamed = { package = "real-name", version = "0.3" }
             ("DB_CONNECTION=sqlite\nDB_DATABASE=\"\" # default\n", false),
             ("DB_CONNECTION=mysql\n", false),
             ("# DB_CONNECTION=sqlite\n", false),
+            // A DB_URL is the database Laravel uses; an empty one isn't.
+            (
+                "DB_CONNECTION=sqlite\nDB_URL=sqlite:////abs/app.sqlite\n",
+                false,
+            ),
+            ("DB_CONNECTION=sqlite\nDB_URL=\n", true),
             (
                 "DB_CONNECTION=sqlite\nDB_DATABASE=/tmp/blog.sqlite\n",
                 false,

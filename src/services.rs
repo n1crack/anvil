@@ -1869,9 +1869,9 @@ pub fn copy_env_example(dir: &Path) -> Result<()> {
 /// Set up's `.env` steps (`packages::setup`): whether `cp .env.example .env` is needed (no
 /// `.env`, an `.env.example` to copy), whether `key:generate` is (no APP_KEY in the `.env`
 /// there or to be copied) and whether `migrate` is (the `.env` there or to be copied says
-/// `DB_CONNECTION=sqlite` without a DB_DATABASE line, and `sqlite_file` is missing or empty;
-/// an empty `DB_DATABASE=` is no default to Laravel, it opens the app folder and fails).
-/// One `env_file` refuses gets none: Set up would only fail on it.
+/// `DB_CONNECTION=sqlite` without a DB_DATABASE line or a DB_URL, and `sqlite_file` is
+/// missing or an empty file, not a link; an empty `DB_DATABASE=` is no default to Laravel, it
+/// opens the app folder and fails). One `env_file` refuses gets none: Set up would only fail on it.
 pub fn env_steps(dir: &Path) -> (bool, bool, bool) {
     let env = env_file(dir, ".env");
     let example = env_file(dir, ".env.example");
@@ -1887,7 +1887,9 @@ pub fn env_steps(dir: &Path) -> (bool, bool, bool) {
     };
     let database = last_value(&text, "DB_CONNECTION") == Some("sqlite")
         && last_value(&text, "DB_DATABASE").is_none()
-        && sqlite_file(dir).is_ok_and(|f| !fs::metadata(f).is_ok_and(|m| m.len() > 0));
+        && last_value(&text, "DB_URL").is_none_or(str::is_empty)
+        && sqlite_file(dir)
+            .is_ok_and(|f| !fs::symlink_metadata(f).is_ok_and(|m| m.is_symlink() || m.len() > 0));
     (copy, key, database)
 }
 
@@ -2949,7 +2951,8 @@ mod tests {
         // Set, or exported: left as it is.
         assert_eq!(after("APP_KEY=base64:abc=\n"), "APP_KEY=base64:abc=\n");
         assert_eq!(after("export APP_KEY=\n"), "export APP_KEY=\n");
-        // Two: the last, the one phpdotenv keeps (key:generate replaces both with its value).
+        // Two: the last, the one phpdotenv keeps. key:generate's `^APP_KEY=` (for the empty
+        // key it read) also matches the earlier line, which it leaves as junk nothing reads.
         assert_eq!(
             after("APP_KEY=base64:old=\nAPP_KEY=\"\"\n"),
             "APP_KEY=base64:old=\nAPP_KEY=\n"
@@ -3014,6 +3017,18 @@ mod tests {
         symlink(&gone, &db).unwrap();
         create_sqlite(dir).unwrap();
         assert!(!gone.exists());
+        // A link gets no step: dangling, to an empty file out of the app or in it.
+        let (empty, mine) = (
+            outside.path().join("empty.sqlite"),
+            dir.join("database/a.sqlite"),
+        );
+        fs::write(&empty, "").unwrap();
+        fs::write(&mine, "").unwrap();
+        for target in [&gone, &empty, &mine] {
+            let _ = fs::remove_file(&db);
+            symlink(target, &db).unwrap();
+            assert!(!env_steps(dir).2, "{}", target.display());
+        }
     }
 
     #[test]
