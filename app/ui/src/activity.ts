@@ -150,13 +150,17 @@ export async function act(key, action) {
 
 export { M };
 
+/** Something runs to stop: not a crash, unless a Laravel Rust or Go app's watcher runs on
+ * after a failed build (it keeps its pid). */
+const alive = (r) => r.state !== "crashed" || r.pid != null;
+
 /** Right-click: Restart, Stop (Dismiss once it crashed) and Open in Browser, by row state.
  * From the keyboard it opens under the row (`at`). */
 async function rowMenu(r, at?: DOMRect) {
   const items: any[] = [];
   if (r.actions && !busy.has(r.key)) {
     if (!r.key.includes("#")) items.push(M.MenuItem.new({ text: "Restart", action: () => act(r.key, "restart") }));
-    items.push(M.MenuItem.new({ text: r.state === "crashed" ? "Dismiss" : "Stop", action: () => act(r.key, "stop") }));
+    items.push(M.MenuItem.new({ text: alive(r) ? "Stop" : "Dismiss", action: () => act(r.key, "stop") }));
   }
   if (r.web && r.state === "running") {
     if (items.length) items.push(M.PredefinedMenuItem.new({ item: "Separator" }));
@@ -175,7 +179,7 @@ const memText = (r) => (r.memory == null ? "" : mb(r.memory));
 export function row(r, inner?: boolean) {
   // While its Restart or Stop runs, the row says so, amber like a start.
   const doing = busy.get(r.key);
-  const word = doing === "restart" ? "Restarting…" : doing === "stop" && r.state !== "crashed" ? "Stopping…" : null;
+  const word = doing === "restart" ? "Restarting…" : doing === "stop" && alive(r) ? "Stopping…" : null;
   const state = word ? "starting" : r.state;
   const tr = document.createElement("tr");
   tr.className = `act-row ${state}${inner ? " inner" : ""}`;

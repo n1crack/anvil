@@ -97,6 +97,35 @@ describe("processes window", () => {
     w.hold = undefined;
   });
 
+  test("a Laravel Rust or Go app whose build failed is red, says build failed, and offers Stop while its watcher runs", async () => {
+    const { load } = await import("../src/activity");
+    activity.apps.push({
+      site: "lr",
+      rows: [
+        { ...row("lr", "lr", "crashed"), detail: "build failed" },
+        { ...row("lr@queue", "queue", "crashed"), pid: null, detail: "exited 1" },
+      ],
+    });
+    await load();
+    const tr = (key: string) => $(`tr[data-key="${key}"]`);
+    const menu = async (key: string) => {
+      tr(key).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      await wait();
+      return w.mockMenu.map((i) => i.text);
+    };
+    expect($('tr[data-key="lr"] .act-status').textContent).toBe("Crashed · build failed");
+    expect($('tr[data-key="lr"] .dot').classList.contains("bad")).toBe(true);
+    expect(await menu("lr")).toEqual(["Restart", "Stop"]);
+    // A process that ended has nothing to stop.
+    expect(await menu("lr@queue")).toEqual(["Restart", "Dismiss"]);
+    await menu("lr");
+    w.mockMenu.find((i) => i.text === "Stop").action();
+    expect($('tr[data-key="lr"] .act-status').textContent).toBe("Stopping…");
+    await wait(80);
+    activity.apps.pop();
+    await load();
+  });
+
   test("a folded group says what it hides on its header line", async () => {
     const head = [...document.querySelectorAll(".act-app")].find((h) => h.textContent?.includes("vuefinder")) as HTMLElement;
     expect(head.getAttribute("aria-expanded")).toBe("false");

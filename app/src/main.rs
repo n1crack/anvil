@@ -1116,7 +1116,7 @@ struct Row {
     name: String,
     pid: Option<u32>,
     port: Option<u16>,
-    /// `None` for containers (Docker does the accounting) and for crashed rows.
+    /// `None` for containers (Docker does the accounting) and for processes that ended.
     cpu: Option<f32>,
     memory: Option<u64>,
     /// `running`, `starting` or `crashed`.
@@ -1191,7 +1191,7 @@ fn activity(app: State<App>) -> Res<Activity> {
         .as_ref()
         .map(|s| s.pids())
         .unwrap_or_default();
-    let (listed, crashed, scripts) = {
+    let (listed, crashed, failed, scripts) = {
         let mut apps = anvil::lock(&app.apps);
         let listed = apps.list();
         // Commands run once show their script (`build:all`), not the id in their key.
@@ -1199,7 +1199,7 @@ fn activity(app: State<App>) -> Res<Activity> {
             .iter()
             .filter_map(|(k, _, _)| Some((k.clone(), apps.once_name(k)?.to_string())))
             .collect();
-        (listed, apps.crashed(), scripts)
+        (listed, apps.crashed(), apps.failed_builds(), scripts)
     };
     let (infos, service_pids) = {
         let mut services = anvil::lock(&app.services);
@@ -1288,8 +1288,13 @@ fn activity(app: State<App>) -> Res<Activity> {
                     r.web = found(id).and_then(|p| row_web(&cfg, site, p));
                     r
                 };
-                // A server is starting until its port answers.
-                if r.port.is_some_and(|p| !anvil::port_answers(p)) {
+                // A Laravel Rust or Go app's watcher runs on after a failed build: crashed,
+                // as its dot says, until a save builds. Else a server is starting until its
+                // port answers.
+                if failed.contains(key) {
+                    r.state = "crashed";
+                    r.detail = Some("build failed".into());
+                } else if r.port.is_some_and(|p| !anvil::port_answers(p)) {
                     r.state = "starting";
                 }
                 rows.push(measured(r, &table, pid, true));
