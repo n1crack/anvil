@@ -602,6 +602,13 @@ pub fn uninstall(id: &str, version: &str) -> Result<()> {
     .with_context(|| format!("{} {version} is not installed", name(id)))
 }
 
+/// A Rust panic prints its backtrace without a restart with a changed command; the
+/// developer's own `RUST_BACKTRACE` stands.
+fn backtrace(id: &str) -> Option<(String, String)> {
+    (id == "rust" && std::env::var_os("RUST_BACKTRACE").is_none())
+        .then(|| ("RUST_BACKTRACE".into(), "1".into()))
+}
+
 /// Environment that puts one runtime version first on PATH and keeps its
 /// caches inside Anvil.
 pub fn env(id: &str, version: &str) -> Vec<(String, String)> {
@@ -610,9 +617,12 @@ pub fn env(id: &str, version: &str) -> Vec<(String, String)> {
     // its folder first on PATH only when it holds just that toolchain (`own_bin`).
     if version == SYSTEM {
         let first = own_bin(id).and_then(|(_, first)| first);
-        return first
-            .map(|d| vec![("PATH".into(), crate::prepend_path(&d, &crate::env_path()))])
-            .unwrap_or_default();
+        let mut e: Vec<_> = first
+            .map(|d| ("PATH".into(), crate::prepend_path(&d, &crate::env_path())))
+            .into_iter()
+            .collect();
+        e.extend(backtrace(id));
+        return e;
     }
     let path = crate::env_path();
     let d = |p: PathBuf| p.display().to_string();
@@ -672,6 +682,7 @@ pub fn env(id: &str, version: &str) -> Vec<(String, String)> {
         "rust" => {
             e.push(("RUSTUP_HOME".into(), d(root("rust").join("rustup"))));
             e.push(("CARGO_HOME".into(), d(root("rust").join("cargo"))));
+            e.extend(backtrace(id));
             cargo_bin()
         }
         _ => {
@@ -1443,6 +1454,7 @@ mod tests {
         unsafe {
             std::env::set_var("ANVIL_HOME", &anvil);
             std::env::set_var("CARGO_HOME", own.join("cargo"));
+            std::env::remove_var("RUST_BACKTRACE");
             // The real PATH stays after it: tests without ENV_LOCK run git meanwhile.
             std::env::set_var("PATH", format!("{}:{old}", own.join("go/bin").display()));
         }
@@ -1474,13 +1486,37 @@ mod tests {
         assert_eq!(keys(&go_env), ["PATH"]);
         let goroot = crate::platform::canonicalize(own.join("go")).unwrap();
         assert!(starts(&go_env, goroot.join("bin")), "{go_env:?}");
-        assert_eq!(keys(&rust_env), ["PATH"]);
+        // Only the backtrace beside it.
+        assert_eq!(keys(&rust_env), ["PATH", "RUST_BACKTRACE"]);
         assert!(starts(&rust_env, own.join("cargo/bin")), "{rust_env:?}");
         // Anvil's own Go keeps its environment.
         assert_eq!(
             keys(&anvils_go),
             ["GOROOT", "GOPATH", "GOCACHE", "GOTOOLCHAIN", "PATH"]
         );
+    }
+
+    #[test]
+    fn rust_panics_show_a_backtrace_unless_the_developer_chose() {
+        let _env = crate::lock(&crate::ENV_LOCK);
+        let old = std::env::var_os("RUST_BACKTRACE");
+        let has = |e: Vec<(String, String)>| e.contains(&("RUST_BACKTRACE".into(), "1".into()));
+        // SAFETY: every test that sets environment variables holds ENV_LOCK.
+        unsafe { std::env::remove_var("RUST_BACKTRACE") };
+        let (rust, system, go) = (
+            has(env("rust", "stable")),
+            has(env("rust", SYSTEM)),
+            has(env("go", "1.27.2")),
+        );
+        unsafe { std::env::set_var("RUST_BACKTRACE", "full") };
+        let theirs = has(env("rust", "stable"));
+        unsafe {
+            match old {
+                Some(v) => std::env::set_var("RUST_BACKTRACE", v),
+                None => std::env::remove_var("RUST_BACKTRACE"),
+            }
+        }
+        assert!(rust && system && !go && !theirs);
     }
 
     /// `own_bin_in` with no RUSTUP_HOME, the binary alone.

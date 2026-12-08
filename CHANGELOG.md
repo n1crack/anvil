@@ -28,6 +28,7 @@ contain breaking changes.
 
 ### Fixed
 
+- A panic in a Rust app prints its backtrace, without editing the command.
 - Rust and Go compiler errors show as errors in Logs, with their file and line, and agents see them in `check`.
 - WordPress apps list `wp-content/debug.log` in Logs, with PHP fatal errors and warnings at the right level.
 - A crashed Rust build says its first compiler error and where, not cargo's summary.
