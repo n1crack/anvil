@@ -976,12 +976,33 @@ pub(crate) fn which(name: &str, path: &str) -> Option<PathBuf> {
         .find(|p| fs::metadata(p).is_ok_and(|m| crate::platform::is_executable(p, &m)))
 }
 
+/// Whether `dir` is an Anvil's shims folder, this home's or another's (a second
+/// ANVIL_HOME, an older install): looked up past one, a shim would find the other's and run
+/// the CLI again, forever. By what is in it: `composer` (every folder has all of the
+/// tools) is a shim script naming the CLI, on Windows (`install` hard-links or copies the CLI
+/// as `<tool>.exe`) the same size as `anvil.exe`.
+pub(crate) fn is_shims_dir(dir: &Path) -> bool {
+    if dir == home().join("shims") {
+        return true;
+    }
+    if cfg!(windows) {
+        let size = |f: &str| fs::metadata(dir.join(f)).map(|m| m.len()).ok();
+        return size("anvil.exe").is_some() && size("anvil.exe") == size("composer.exe");
+    }
+    let mut head = [0u8; 512];
+    let Ok(n) = fs::File::open(dir.join("composer"))
+        .and_then(|mut f| std::io::Read::read(&mut f, &mut head))
+    else {
+        return false;
+    };
+    String::from_utf8_lossy(&head[..n]).contains(" shim composer ")
+}
+
 /// `path` without Anvil's shims: they run the tools by the folder they're in, so a
 /// package manager's own file and version are found past them.
 pub(crate) fn without_shims(path: &str) -> String {
-    let shims = home().join("shims");
     path.split(crate::platform::PATH_SEP)
-        .filter(|d| Path::new(d) != shims)
+        .filter(|d| !is_shims_dir(Path::new(d)))
         .collect::<Vec<_>>()
         .join(&crate::platform::PATH_SEP.to_string())
 }
@@ -1494,6 +1515,41 @@ mod tests {
             keys(&anvils_go),
             ["GOROOT", "GOPATH", "GOCACHE", "GOTOOLCHAIN", "PATH"]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn another_anvils_shims_are_skipped_not_run_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let put = |dir: &str, name: &str, text: &str| {
+            let f = d.path().join(dir).join(name);
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(&f, text).unwrap();
+            fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let script =
+            |tool: &str| format!("#!/bin/sh\nexec '/x/.anvil/bin/anvil' shim {tool} \"$@\"\n");
+        for tool in crate::shims::TOOLS {
+            put("other/shims", tool, &script(tool));
+        }
+        put("real", "pnpm", "#!/bin/sh\n");
+        put("plain", "composer", "#!/bin/sh\necho mine\n");
+        let p = |n: &str| d.path().join(n).display().to_string();
+        let path = format!("{}:{}:{}", p("other/shims"), p("plain"), p("real"));
+        // The other home's pnpm shim is passed over; a composer that isn't a shim stays.
+        assert_eq!(
+            which("pnpm", &without_shims(&path)),
+            Some(d.path().join("real/pnpm"))
+        );
+        assert_eq!(
+            without_shims(&path),
+            format!("{}:{}", p("plain"), p("real"))
+        );
+        assert!(!is_shims_dir(&d.path().join("missing")));
+        // This home's own folder goes even before it has anything in it.
+        let _env = crate::lock(&crate::ENV_LOCK);
+        assert!(is_shims_dir(&home().join("shims")));
     }
 
     #[test]

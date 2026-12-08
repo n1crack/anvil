@@ -349,14 +349,7 @@ fn resolve_for(
             };
             // The user's own Laravel installer or Forge CLI, past these shims: the Laravel CLI
             // (~/.laravel/bin) or their Composer's.
-            let own = || {
-                let shims = h.join("shims");
-                let path = std::env::join_paths(
-                    std::env::split_paths(&crate::env_path()).filter(|d| *d != shims),
-                )
-                .ok()?;
-                runtimes::which(tool, &path.to_string_lossy())
-            };
+            let own = || runtimes::which(tool, &runtimes::without_shims(&crate::env_path()));
             let v = match php_version(pinned, cfg, &installed) {
                 Ok(v) => v,
                 // The Laravel CLI also makes and runs Rust and Go apps: no PHP of Anvil's needed.
