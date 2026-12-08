@@ -3159,6 +3159,8 @@ mod tests {
 
     #[test]
     fn added_services() {
+        // Reads ANVIL_HOME twice: no test may point it elsewhere in between.
+        let _env = crate::lock(&crate::ENV_LOCK);
         let mut cfg = Config::default();
         assert!(instances(&cfg).is_empty());
         assert_eq!(
