@@ -1552,15 +1552,28 @@ mod tests {
             fs::write(&f, text).unwrap();
             fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
         };
-        let script =
-            |tool: &str| format!("#!/bin/sh\nexec '/x/.anvil/bin/anvil' shim {tool} \"$@\"\n");
-        for tool in crate::shims::TOOLS {
-            put("other/shims", tool, &script(tool));
+        // The real shim text of both forms: an absolute CLI path (with the fallback to the
+        // PATH without its own folder) and a bare one (exec only).
+        for (dir, cli) in [
+            ("other/shims", "/x/.anvil/bin/anvil"),
+            ("old/shims", "anvil"),
+        ] {
+            let shims = d.path().join(dir);
+            for tool in crate::shims::TOOLS {
+                let text = crate::shims::shim_script(Path::new(cli), tool, &shims);
+                put(dir, tool, &text);
+            }
         }
         put("real", "pnpm", "#!/bin/sh\n");
         put("plain", "composer", "#!/bin/sh\necho mine\n");
         let p = |n: &str| d.path().join(n).display().to_string();
-        let path = format!("{}:{}:{}", p("other/shims"), p("plain"), p("real"));
+        let path = format!(
+            "{}:{}:{}:{}",
+            p("other/shims"),
+            p("old/shims"),
+            p("plain"),
+            p("real")
+        );
         // The other home's pnpm shim is passed over; a composer that isn't a shim stays.
         assert_eq!(
             which("pnpm", &without_shims(&path)),

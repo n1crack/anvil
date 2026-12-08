@@ -63,7 +63,7 @@ fn lasting_cli(cli: PathBuf, exe: &Path, appdir: Option<&Path>, home: &Path) -> 
 /// The shim for `tool`: Anvil's CLI picks the version; with the CLI gone, the `tool` on
 /// PATH without `shims`, as before Anvil, so a deleted app never breaks the terminal.
 #[cfg(unix)]
-fn shim_script(cli: &Path, tool: &str, shims: &Path) -> String {
+pub(crate) fn shim_script(cli: &Path, tool: &str, shims: &Path) -> String {
     let cli = sh_quote(&cli.to_string_lossy());
     if !cli.starts_with("'/") {
         return format!("#!/bin/sh\nexec {cli} shim {tool} \"$@\"\n");

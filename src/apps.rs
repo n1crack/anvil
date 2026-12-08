@@ -712,28 +712,40 @@ fn last_line_of(path: &Path, rust: bool) -> Option<String> {
     let mut buf = Vec::new();
     f.read_to_end(&mut buf).ok()?;
     let text = String::from_utf8_lossy(&buf);
-    let lines: Vec<String> = text
-        .lines()
-        .map(|l| crate::logs::strip_ansi(l).trim().to_string())
-        .collect();
+    let raw: Vec<String> = text.lines().map(crate::logs::strip_ansi).collect();
+    let lines: Vec<String> = raw.iter().map(|l| l.trim().to_string()).collect();
     let rustc = if rust { rustc_error(&lines) } else { None };
     let line = match rustc {
         Some(i) => match lines.get(i + 1).and_then(|l| l.strip_prefix("--> ")) {
             Some(at) => format!("{} ({at})", lines[i]),
             None => lines[i].clone(),
         },
-        // A panic: where and why, not the `note:` hint under it about a backtrace.
+        // A panic that ends the output: where and why, not the `note:` hint under it about a
+        // backtrace. Another line after it (the panic was caught, the app went on) is the
+        // cause instead; only its message, backtrace, blank and `note:` lines and cargo's
+        // "process didn't exit" may follow.
         None => match rust
             .then(|| {
-                lines
+                let i = lines
                     .iter()
-                    .rposition(|l| l.starts_with("thread '") && l.contains(" panicked at "))
+                    .rposition(|l| l.starts_with("thread '") && l.contains(" panicked at "))?;
+                let own = |l: &String| {
+                    l.trim().is_empty()
+                        || l.starts_with([' ', '\t'])
+                        || l.starts_with("note:")
+                        || l.starts_with("error: process didn't exit successfully")
+                        || crate::logs::backtrace_line(l)
+                };
+                (i + 2..lines.len()).all(|j| own(&raw[j])).then_some(i)
             })
             .flatten()
         {
             Some(i) => {
                 let at = lines[i].split_once("panicked at ").map_or("", |(_, r)| r);
-                match lines.get(i + 1).filter(|m| !m.is_empty()) {
+                match lines
+                    .get(i + 1)
+                    .filter(|m| !m.is_empty() && !m.starts_with("note:"))
+                {
                     Some(msg) => format!("panicked at {} {msg}", at.trim_end_matches(':')),
                     None => format!("panicked at {at}"),
                 }
@@ -1349,6 +1361,18 @@ mod tests {
         assert_eq!(last_line_of(&f, true).as_deref(), Some(said));
         // Not a Rust app's: the last line, as before.
         assert!(last_line_of(&f, false).unwrap().starts_with("note: Some"));
+        // The panic was caught and the app went on, then ended for another reason: that line.
+        fs::write(&f, format!("{out}error: process didn't exit successfully: `target/debug/p` (exit status: 1)\nlistening again\n")).unwrap();
+        assert_eq!(last_line_of(&f, true).as_deref(), Some("listening again"));
+        // cargo's own closing line after a panic is still the panic's.
+        fs::write(&f, format!("{out}error: process didn't exit successfully: `target/debug/p` (exit status: 101)\n")).unwrap();
+        assert_eq!(last_line_of(&f, true).as_deref(), Some(said));
+        // assert_eq!'s extra lines belong to it.
+        fs::write(&f, "thread 'main' panicked at t.rs:4:17:\nassertion `left == right` failed\n  left: 2\n right: 3\nnote: run with `RUST_BACKTRACE=1`\n").unwrap();
+        assert_eq!(
+            last_line_of(&f, true).as_deref(),
+            Some("panicked at t.rs:4:17 assertion `left == right` failed")
+        );
     }
 
     #[test]

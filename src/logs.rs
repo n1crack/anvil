@@ -503,10 +503,12 @@ pub fn split(text: &str) -> Vec<&str> {
         if !monolog {
             let plain = strip_ansi(line);
             if let Some(d) = diag {
-                // A panic's message is the line after it, whatever it says.
+                // A panic's message is the line after it, whatever it says; more of it
+                // (`assert_eq!`'s `  left:` and ` right:`) is indented.
                 if std::mem::take(&mut panic_msg)
                     || rustc_continues(&plain)
                     || backtrace_line(&plain)
+                    || plain.starts_with([' ', '\t'])
                 {
                     continue;
                 }
@@ -561,7 +563,7 @@ fn panic_starts(plain: &str) -> bool {
 /// A line of the backtrace under a panic or an anyhow error: `stack backtrace:`, a frame
 /// (`   3: core::option::unwrap_failed`), its `at /rustc/…:80:14`, rust's `note:` hints
 /// about it, and anyhow's `Caused by:`.
-fn backtrace_line(plain: &str) -> bool {
+pub(crate) fn backtrace_line(plain: &str) -> bool {
     let t = plain.trim_start();
     let indented = t.len() < plain.len();
     let digits = t.trim_start_matches(|c: char| c.is_ascii_digit());
@@ -1651,6 +1653,23 @@ mod tests {
         assert!(entries[0].contains("p::f") && entries[0].contains("RUST_BACKTRACE=full"));
         assert!(entries[1].starts_with("thread 'main'") && !entries[1].contains("server"));
         assert_eq!(entries[2].trim_end(), "server listening");
+    }
+
+    #[test]
+    fn a_failed_assert_eq_is_one_error_entry_with_or_without_its_backtrace() {
+        // Real libtest output of one failing `assert_eq!(1 + 1, 3)`.
+        let head = "thread 'tests::adds' (7499214) panicked at t.rs:4:17:\nassertion `left == right` failed\n  left: 2\n right: 3\n";
+        let traced = format!(
+            "{head}stack backtrace:\n   0: __rustc::rust_begin_unwind\n             at /rustc/b940084d/library/std/src/panicking.rs:679:5\n   1: core::panicking::panic_fmt\n             at /rustc/b940084d/library/core/src/panicking.rs:80:14\n   2: core::panicking::assert_failed_inner\n   3: core::panicking::assert_failed::<i32, i32>\n             at /rustc/b940084d/library/core/src/panicking.rs:407:5\n   4: t::tests::adds\n             at ./t.rs:4:17\nnote: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.\n"
+        );
+        let plain = format!(
+            "{head}note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
+        );
+        for text in [head.to_string(), plain, traced] {
+            let entries = split(&text);
+            assert_eq!(entries.len(), 1, "{entries:#?}");
+            assert_eq!(group(&level_of(entries[0])), "error");
+        }
     }
 
     #[test]

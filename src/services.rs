@@ -1798,13 +1798,13 @@ fn env_file(dir: &Path, name: &str) -> Result<Option<PathBuf>> {
         Err(e) => return Err(e).with_context(|| format!("Can't read {}", file.display())),
     };
     let real = if meta.is_symlink() {
-        crate::validate::path_in(dir, name).with_context(|| {
-            format!(
-                "{} is a link to nothing, or to a place outside {}",
-                file.display(),
-                dir.display()
-            )
-        })?
+        let Ok(target) = crate::platform::canonicalize(&file) else {
+            bail!("{} links to a file that doesn't exist", file.display());
+        };
+        if !crate::platform::canonicalize(dir).is_ok_and(|d| target.starts_with(d)) {
+            bail!("{} links outside the app folder", file.display());
+        }
+        target
     } else {
         file.clone()
     };
@@ -2668,13 +2668,16 @@ mod tests {
         let run = || write_env(&cfg, &id, dir, None);
         // .env linked out of the app: refused, the target untouched.
         symlink(&secret, dir.join(".env")).unwrap();
-        assert!(run().is_err());
+        assert!(format!("{:#}", run().unwrap_err()).ends_with("links outside the app folder"));
         assert_eq!(fs::read_to_string(&secret).unwrap(), "Host *\n");
         // Dangling: refused, nothing created at its target.
         fs::remove_file(dir.join(".env")).unwrap();
         let gone = outside.path().join("gone");
         symlink(&gone, dir.join(".env")).unwrap();
-        assert!(run().is_err() && !gone.exists());
+        assert!(
+            format!("{:#}", run().unwrap_err()).ends_with("links to a file that doesn't exist")
+        );
+        assert!(!gone.exists());
         // A directory.
         fs::remove_file(dir.join(".env")).unwrap();
         fs::create_dir(dir.join(".env")).unwrap();
