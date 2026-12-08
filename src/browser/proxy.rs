@@ -154,11 +154,8 @@ fn upstream(req: &[Vec<u8>]) -> Option<SocketAddr> {
         .filter(|a| a.ip().is_loopback())
 }
 
-/// Answer one request from Caddy.
-fn serve<S>(conn: &S) -> io::Result<()>
-where
-    for<'a> &'a S: Read + Write,
-{
+/// Answer one request from Caddy (`conn` is a reference to the stream).
+fn serve<S: Read + Write + Copy>(conn: S) -> io::Result<()> {
     let mut client = BufReader::new(conn);
     let mut w = conn;
     let req = head(&mut client)?;

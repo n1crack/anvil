@@ -21,7 +21,7 @@ use tauri::{
 /// take the next; `let x = m.lock()…;` drops the guard at the `;`, but an `if let` /
 /// `match` scrutinee keeps it through the whole block. If two ever must nest, take
 /// them in field order (restarting, server, error, services, apps, app_errors,
-/// service_errors, container_logs, agent_log, shares).
+/// service_errors, container_logs, agent_log, shares, watchers).
 #[derive(Default)]
 struct App {
     server: Mutex<Option<Server>>,
@@ -45,7 +45,13 @@ struct App {
     agent_log: Mutex<std::collections::VecDeque<control::AgentAction>>,
     /// Apps shared through a tunnel (Settings › Features › Tunnel).
     shares: Mutex<anvil::tunnel::Shares>,
+    /// Rebuild on save (`sync_watchers`): each watched app's folder and its watcher, `None`
+    /// when it couldn't be watched.
+    watchers: Mutex<Watchers>,
 }
+
+type Watchers =
+    std::collections::BTreeMap<String, (std::path::PathBuf, Option<anvil::rebuild::Watcher>)>;
 
 /// The mail catcher as the main window shows it (its Mail tab, the Overview's Mail line).
 #[derive(Serialize)]
@@ -2042,6 +2048,8 @@ fn stop_everything(app: &App) {
         let _ = std::fs::remove_file(anvil::control::socket_path());
     }
     anvil::lock(&app.container_logs).stop();
+    // No save restarts an app meanwhile.
+    anvil::lock(&app.watchers).clear();
     let mut all = anvil::lock(&app.apps).take_all();
     // Held through the stop, like `stop`, so a web server start can't interleave.
     let _one = anvil::lock(&app.restarting);
@@ -2059,6 +2067,66 @@ fn run_app(app: &App, cfg: &Config, site: &str, action: &str) {
     }
     if action != "stop" {
         start_app(app, cfg, site);
+    }
+    sync_watchers(app);
+}
+
+/// Rebuild on save (`anvil::rebuild`): a watcher for each plain Rust or Go app that runs or
+/// crashed (a failed build waits for the fix), with its switch on; none for the rest.
+/// Asked every 2 s and after Dev's start, stop or restart.
+fn sync_watchers(app: &App) {
+    let up: std::collections::BTreeSet<String> = {
+        let mut apps = anvil::lock(&app.apps);
+        let crashed = apps.crashed();
+        let mut up = apps.names();
+        up.extend(crashed.into_iter().map(|(k, _)| k));
+        up.into_iter().collect()
+    };
+    if up.is_empty() && anvil::lock(&app.watchers).is_empty() {
+        return;
+    }
+    let Ok(cfg) = anvil::load() else {
+        return;
+    };
+    let want: Vec<Site> = last_sites(&cfg)
+        .iter()
+        .filter(|s| s.rebuild && up.contains(&s.name))
+        .cloned()
+        .collect();
+    let mut watchers = anvil::lock(&app.watchers);
+    watchers.retain(|name, (dir, _)| want.iter().any(|s| &s.name == name && &s.path == dir));
+    for s in want {
+        let Some(runtime) = anvil::apps::runtime(&s.kind) else {
+            continue;
+        };
+        if watchers.contains_key(&s.name) {
+            continue;
+        }
+        let name = s.name.clone();
+        let w = anvil::rebuild::watch(&s.path, runtime, move || rebuild(&name));
+        if let Err(e) = &w {
+            eprintln!(
+                "Anvil: Rebuild on save can't watch {}: {e}",
+                s.path.display()
+            );
+        }
+        watchers.insert(s.name, (s.path, w.ok()));
+    }
+}
+
+/// A save in a watched app: Dev's Restart, unless the app was stopped meanwhile.
+fn rebuild(name: &str) {
+    let Some(h) = HANDLE.get() else {
+        return;
+    };
+    let app = h.state::<App>();
+    let up = {
+        let mut apps = anvil::lock(&app.apps);
+        apps.running(name) || apps.crashed().iter().any(|(k, _)| k == name)
+    };
+    if let (true, Ok(cfg)) = (up, anvil::load()) {
+        run_app(&app, &cfg, name, "restart");
+        changed(h);
     }
 }
 
@@ -2086,8 +2154,8 @@ fn app_run(
     snapshot(&app)
 }
 
-/// Change an app's kind, start command, port or autostart. Fields left out stay as they are;
-/// `reset` lists fields to put back to their defaults.
+/// Change an app's kind, start command, port, autostart or Rebuild on save. Fields left out
+/// stay as they are; `reset` lists fields to put back to their defaults.
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
 fn set_app(
@@ -2098,6 +2166,7 @@ fn set_app(
     command: Option<String>,
     port: Option<u16>,
     autostart: Option<bool>,
+    rebuild: Option<bool>,
     reset: Option<Vec<String>>,
 ) -> Res<Applied> {
     let reset = reset.unwrap_or_default();
@@ -2125,8 +2194,16 @@ fn set_app(
             pick("command", command),
             port,
             autostart,
-        )
+        )?;
+        match rebuild {
+            Some(on) => anvil::set_site_rebuild(c, &site, on),
+            None => Ok(()),
+        }
     })?;
+    // Rebuild on save starts or stops watching a running app at once.
+    if rebuild.is_some() {
+        sync_watchers(&app);
+    }
     // A running app picks up a new kind, command or port by restarting.
     let restarted = restart && anvil::lock(&app.apps).running(&site);
     if restarted {
@@ -5999,6 +6076,8 @@ fn main() {
                             }
                             let crashed = anvil::lock(&state.apps).crashed();
                             notify_crashes(&watch, &new_crashes(&mut seen, crashed));
+                            // Rebuild on save follows apps started, stopped or switched elsewhere.
+                            sync_watchers(&state);
                             // A worktree deleted in a terminal: its processes stop even with the window hidden.
                             // One stat per running child; the full rescan only when one is gone.
                             let running = anvil::lock(&state.apps).running_dirs();
@@ -6218,6 +6297,7 @@ mod tests {
             can_dump: false,
             packages_pinned: None,
             shared_deps: None,
+            rebuild: false,
             worktree_of: None,
             branch: None,
             aliases: vec![],

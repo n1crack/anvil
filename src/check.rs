@@ -354,6 +354,7 @@ mod tests {
             can_dump: false,
             packages_pinned: None,
             shared_deps: None,
+            rebuild: false,
             worktree_of: None,
             branch: None,
             aliases: vec![],

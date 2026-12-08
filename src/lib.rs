@@ -23,6 +23,7 @@ pub mod phpext;
 pub mod platform;
 pub mod processes;
 pub mod project;
+pub mod rebuild;
 pub mod requests;
 pub mod resources;
 pub mod runtimes;
@@ -227,6 +228,10 @@ pub struct SiteConfig {
     /// on, not its app's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_deps: Option<bool>,
+    /// The Settings tab's "Rebuild on save" of a Rust or Go app (`rebuild`): on unless
+    /// turned off, stored only when off; a worktree's unset follows its app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rebuild: Option<bool>,
 }
 
 /// What the user changed about one process of an app (see `processes::set_process`).
@@ -359,6 +364,8 @@ pub struct Site {
     /// A pnpm app's "Shared dependencies" in effect (`apps::shared_deps`); `None` for an
     /// app without pnpm-lock.yaml.
     pub shared_deps: Option<bool>,
+    /// Its Settings tab's "Rebuild on save" (a plain Rust or Go app, `rebuild`).
+    pub rebuild: bool,
     /// For a git worktree of another app: that app's name (its processes and runtimes are shared).
     pub worktree_of: Option<String>,
     /// A worktree's branch, `None` when detached.
@@ -778,6 +785,9 @@ fn worktree_settings(cfg: &Config, main: &str, name: &str) -> SiteConfig {
             .or_else(|| m.and_then(|s| s.packages_pinned.clone())),
         // A worktree's default, on (`apps::shared_deps`).
         shared_deps: Some(o.and_then(|s| s.shared_deps).unwrap_or(true)),
+        rebuild: o
+            .and_then(|s| s.rebuild)
+            .or_else(|| m.and_then(|s| s.rebuild)),
     }
 }
 
@@ -845,6 +855,9 @@ fn site_at(
     let dumps = own
         .and_then(|s| s.dumps)
         .unwrap_or_else(|| dumps::default_on(&kind));
+    // Laravel Rust and Go apps rebuild under their own watcher.
+    let rebuild =
+        matches!(kind.as_str(), "rust" | "go") && own.and_then(|s| s.rebuild) != Some(false);
     Site {
         host,
         secure: own
@@ -869,6 +882,7 @@ fn site_at(
         can_dump: false, // `sites`, once its Octane ports are known
         packages_pinned: own.and_then(|s| s.packages_pinned.clone()),
         shared_deps,
+        rebuild,
         worktree_of: None,
         branch: None,
         aliases: vec![],
@@ -2540,6 +2554,14 @@ pub fn set_site_app(
     if let Some(a) = autostart {
         entry.autostart = a;
     }
+    save(cfg)
+}
+
+/// Turn a Rust or Go app's Rebuild on save on or off. An app's on is unset; a worktree
+/// keeps its own choice either way.
+pub fn set_site_rebuild(cfg: &mut Config, site: &str, on: bool) -> Result<()> {
+    let worktree = find_site(cfg, site)?.worktree_of.is_some();
+    cfg.sites.entry(site_name(site)).or_default().rebuild = (!on || worktree).then_some(on);
     save(cfg)
 }
 
@@ -4353,6 +4375,7 @@ mod tests {
             can_dump: false,
             packages_pinned: None,
             shared_deps: None,
+            rebuild: false,
             worktree_of: None,
             branch: None,
             aliases: vec![],
@@ -5105,7 +5128,53 @@ mod tests {
                 .to_string(),
             no
         );
+        assert!(set_site_rebuild(&mut cfg, "ghost", false).is_err());
         assert!(cfg.sites.is_empty());
+    }
+
+    /// Rebuild on save is on unless turned off, which alone is stored; only plain Rust
+    /// and Go apps have it.
+    #[test]
+    fn rebuild_on_save_is_stored_only_when_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = crate::lock(&ENV_LOCK);
+        // SAFETY: every test that sets ANVIL_HOME holds ENV_LOCK.
+        unsafe { std::env::set_var("ANVIL_HOME", dir.path().join("home")) };
+        let app = |name: &str, file: &str, text: &str| {
+            let p = dir.path().join(name);
+            fs::create_dir_all(&p).unwrap();
+            fs::write(p.join(file), text).unwrap();
+            (name.to_string(), p)
+        };
+        let mut cfg = Config::default();
+        cfg.links.extend([
+            app("api", "go.mod", "module api\n"),
+            app("cli", "Cargo.toml", "[package]\nname = \"cli\"\n"),
+            app("web", "package.json", "{}"),
+        ]);
+        let on = |cfg: &Config, name: &str| {
+            sites(cfg)
+                .into_iter()
+                .find(|s| s.name == name)
+                .unwrap()
+                .rebuild
+        };
+        assert!(on(&cfg, "api") && on(&cfg, "cli") && !on(&cfg, "web"));
+
+        set_site_rebuild(&mut cfg, "api", false).unwrap();
+        let saved = fs::read_to_string(home().join("config.toml")).unwrap();
+        assert!(saved.contains("[sites.api]\nrebuild = false\n"));
+        let cfg = load().unwrap();
+        assert!(!on(&cfg, "api") && on(&cfg, "cli"));
+
+        let mut cfg = cfg;
+        set_site_rebuild(&mut cfg, "api", true).unwrap();
+        assert!(
+            !fs::read_to_string(home().join("config.toml"))
+                .unwrap()
+                .contains("rebuild")
+        );
+        assert!(on(&load().unwrap(), "api"));
     }
 
     #[test]

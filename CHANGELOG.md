@@ -20,6 +20,7 @@ contain breaking changes.
 - File and line in Dev output and raw logs (compiler errors, panics, PHP and Node traces) open in your editor with ⌘-click.
 - Connect's Write to .env creates a missing `.env` (from `.env.example` when there is one) and says if Git doesn't ignore it.
 - Laravel Rust and Laravel Go apps: recognized, served at their address with rebuild on save, and their queue worker and Vite as processes.
+- Rust and Go apps rebuild and restart when you save a source file, Cargo.toml, go.mod or .env; off per app in Settings.
 
 ### Changed
 

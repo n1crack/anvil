@@ -3230,6 +3230,21 @@ function renderRunSettings(s, root) {
   const auto = $("#app-autostart", root);
   auto.checked = s.autostart;
   auto.onchange = () => call("set_app", { site: s.name, autostart: auto.checked });
+
+  // Plain Rust and Go apps: Laravel's rebuild under their own watcher.
+  const rebuild = $(".rebuild-row", root);
+  const hint = {
+    rust: "Rebuilds and restarts the app when you save a .rs file, Cargo.toml or .env.",
+    go: "Rebuilds and restarts the app when you save a .go file, go.mod or .env.",
+  }[s.kind];
+  if (!hint) {
+    rebuild.remove();
+    return;
+  }
+  $(".rebuild-hint", rebuild).textContent = hint;
+  const box = $("#app-rebuild", rebuild);
+  box.checked = s.rebuild;
+  box.onchange = () => call("set_app", { site: s.name, rebuild: box.checked });
 }
 
 // While an app is starting, check back until its port answers: the dots and run errors

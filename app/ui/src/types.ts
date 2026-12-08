@@ -35,6 +35,8 @@ export interface Site {
   packages_pinned: string[] | null;
   /** A pnpm app's "Shared dependencies" in effect; null without pnpm-lock.yaml. */
   shared_deps: boolean | null;
+  /** The Settings tab's "Rebuild on save" (plain Rust and Go apps). */
+  rebuild: boolean;
   /** For a git worktree of another app: that app's name. */
   worktree_of: string | null;
   /** A worktree's branch; null when detached. */
