@@ -729,12 +729,17 @@ fn last_line_of(path: &Path, rust: bool) -> Option<String> {
                 let i = lines
                     .iter()
                     .rposition(|l| l.starts_with("thread '") && l.contains(" panicked at "))?;
-                let own = |l: &String| {
-                    l.trim().is_empty()
-                        || l.starts_with([' ', '\t'])
+                // Indented lines are the panic's only before its blank line, backtrace or note.
+                let mut head = true;
+                let mut own = |l: &String| {
+                    let bt = crate::logs::backtrace_line(l);
+                    let ok = l.trim().is_empty()
+                        || bt
                         || l.starts_with("note:")
                         || l.starts_with("error: process didn't exit successfully")
-                        || crate::logs::backtrace_line(l)
+                        || (head && l.starts_with([' ', '\t']));
+                    head &= !(bt || l.trim().is_empty() || l.starts_with("note:"));
+                    ok
                 };
                 (i + 2..lines.len()).all(|j| own(&raw[j])).then_some(i)
             })

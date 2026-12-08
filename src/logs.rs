@@ -494,6 +494,7 @@ pub fn split(text: &str) -> Vec<&str> {
     // A panic, or anyhow's `Error:`, goes on the same way, with its backtrace.
     let mut diag: Option<usize> = None;
     let mut panic_msg = false;
+    let mut panic_head = false;
     // Only where anyhow printed one (Node's `Error:` has no such block).
     let anyhow = text.contains("Stack backtrace:\n") || text.contains("Caused by:\n");
     let mut pos = 0;
@@ -504,12 +505,16 @@ pub fn split(text: &str) -> Vec<&str> {
             let plain = strip_ansi(line);
             if let Some(d) = diag {
                 // A panic's message is the line after it, whatever it says; more of it
-                // (`assert_eq!`'s `  left:` and ` right:`) is indented.
-                if std::mem::take(&mut panic_msg)
-                    || rustc_continues(&plain)
-                    || backtrace_line(&plain)
-                    || plain.starts_with([' ', '\t'])
-                {
+                // (`assert_eq!`'s `  left:` and ` right:`) is indented, until a blank line,
+                // its `stack backtrace:` or its `note:`. Elsewhere indented lines (cargo's
+                // `Finished`, tracing's pretty format) are no part of it.
+                let first = std::mem::take(&mut panic_msg);
+                let bt = backtrace_line(&plain);
+                let head = panic_head && plain.starts_with([' ', '\t']);
+                if bt || plain.trim().is_empty() || plain.starts_with("note:") {
+                    panic_head = false;
+                }
+                if first || rustc_continues(&plain) || bt || head {
                     continue;
                 }
                 out.push(text[d..here].trim_end_matches(['\r', '\n']));
@@ -521,6 +526,7 @@ pub fn split(text: &str) -> Vec<&str> {
             {
                 diag = Some(here);
                 panic_msg = panic_starts(&plain);
+                panic_head = panic_msg;
                 continue;
             }
         }
@@ -1670,6 +1676,29 @@ mod tests {
             assert_eq!(entries.len(), 1, "{entries:#?}");
             assert_eq!(group(&level_of(entries[0])), "error");
         }
+    }
+
+    #[test]
+    fn indented_output_after_a_warning_or_a_panic_is_not_part_of_it() {
+        // Cargo's own indented lines, then tracing's pretty format: the ERROR is an entry.
+        let cargo = "warning: unused variable: `z`\n --> src/main.rs:3:9\n  |\n3 |     let z = 1;\n  |         ^ help\n\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.2s\n     Running `target/debug/app`\n  2026-12-08T09:00:01Z  INFO app: listening\n    at src/main.rs:9\n  2026-12-08T09:00:02Z ERROR app: db down\n    at src/db.rs:4\n";
+        let levels: Vec<_> = split(cargo)
+            .into_iter()
+            .map(|e| group(&level_of(e)))
+            .collect();
+        assert_eq!(
+            levels.iter().filter(|l| **l == "error").count(),
+            1,
+            "{levels:?}"
+        );
+        assert_eq!(levels[0], "warning");
+        // A panic, a blank line, then a pretty-format ERROR: two errors.
+        let panic = "thread 'main' panicked at p.rs:2:76:\nboom 1\n\n  2026-12-08T09:00:02Z ERROR app: db down\n";
+        let errors = split(panic)
+            .into_iter()
+            .filter(|e| group(&level_of(e)) == "error")
+            .count();
+        assert_eq!(errors, 2);
     }
 
     #[test]
