@@ -35,6 +35,8 @@ contain breaking changes.
 
 ### Fixed
 
+- A command run once from Anvil no longer loses its output in Dev when the Mac is busy.
+- Stopping an app while it restarts keeps it stopped, and nothing starts again after Quit.
 - A Go app whose go.mod needs a newer Go than Anvil's builds: Go downloads that version, as it does outside Anvil.
 - A panic in a Rust app prints its backtrace, without editing the command.
 - Rust and Go compiler errors show as errors in Logs, with their file and line, and agents see them in `check`.
