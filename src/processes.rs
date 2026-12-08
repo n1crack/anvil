@@ -2660,6 +2660,8 @@ echo '{DEV_JSON}'
 
     #[test]
     fn server_rows_get_port_in_env() {
+        // It asks PHP 8.4's modules under home(): not in another test's while that one sets it.
+        let _env = crate::lock(&crate::ENV_LOCK);
         let mut p = Process {
             id: "docs".into(),
             name: "docs".into(),
