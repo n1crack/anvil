@@ -666,7 +666,8 @@ pub fn env(id: &str, version: &str) -> Vec<(String, String)> {
             e.push(("GOROOT".into(), d(goroot.clone())));
             e.push(("GOPATH".into(), d(cache.join("go"))));
             e.push(("GOCACHE".into(), d(cache.join("go-build"))));
-            e.push(("GOTOOLCHAIN".into(), "local".into()));
+            // No GOTOOLCHAIN: Go's own default (or the user's `go env -w`), so a go.mod that
+            // needs a newer Go gets it downloaded into GOPATH instead of failing to build.
             goroot.join("bin")
         }
         "python" => {
@@ -1535,10 +1536,7 @@ mod tests {
         );
         assert!(starts(&rust_env, own.join("cargo/bin")), "{rust_env:?}");
         // Anvil's own Go keeps its environment.
-        assert_eq!(
-            keys(&anvils_go),
-            ["GOROOT", "GOPATH", "GOCACHE", "GOTOOLCHAIN", "PATH"]
-        );
+        assert_eq!(keys(&anvils_go), ["GOROOT", "GOPATH", "GOCACHE", "PATH"]);
     }
 
     #[cfg(unix)]
@@ -1762,6 +1760,6 @@ mod tests {
             assert!(uninstall("node", bad).is_err(), "{bad}");
         }
         let path = env("go", "1.27.2");
-        assert!(path.iter().any(|(k, v)| k == "GOTOOLCHAIN" && v == "local"));
+        assert!(!path.iter().any(|(k, _)| k == "GOTOOLCHAIN"));
     }
 }
