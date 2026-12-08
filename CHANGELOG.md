@@ -9,6 +9,7 @@ contain breaking changes.
 
 ### Added
 
+- Settings › PHP shows Anvil's Composer version and offers its update.
 - Packages › Check security also covers Cargo and Go packages (from osv.dev).
 - dump() and dd() of Laravel and Symfony apps are copied to Anvil and still show on the page; other PHP apps with var-dumper can turn it on in Settings.
 - New Debug tab: an app's dumps and browser errors, live, with Copy for AI.

@@ -1240,7 +1240,7 @@ pub(crate) fn fetch_tgz(url: &str, dir: &Path, strip: bool, sum: Option<&str>) -
 /// succeeds, so a failed reinstall leaves the working one untouched.
 /// A rename, tried again for a few seconds on Windows, where a program that just ran
 /// from the folder leaves it held while its files are scanned (Access is denied).
-fn rename_soon(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_soon(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut tries = if cfg!(windows) { 20 } else { 1 };
     loop {
         match fs::rename(from, to) {
@@ -5337,6 +5337,11 @@ mod tests {
             h
         );
         assert_eq!(sum_in(&format!("{h}\n"), "composer.phar").unwrap(), h);
+        // getcomposer.org/download/<version>/composer.phar.sha256sum: "<hex>  composer.phar".
+        assert_eq!(
+            sum_in(&format!("{h}  composer.phar\n"), "composer.phar").unwrap(),
+            h
+        );
         // WordPress's latest.tar.gz.sha1: a bare SHA-1.
         let sha1 = "491a78c7676b15dffcc69130c6054b8f49228a91";
         assert_eq!(sum_in(sha1, "latest.tar.gz").unwrap(), sha1);

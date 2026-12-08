@@ -1652,14 +1652,120 @@ fn required(composer_home: &Path, yours: bool) -> Vec<Global> {
         .collect()
 }
 
-/// `globals` with the newer version of each installed one, from Packagist.
+/// Anvil's own Composer, `~/.anvil/bin/composer.phar`: downloaded on first use.
+fn composer_phar() -> PathBuf {
+    crate::home().join("bin").join("composer.phar")
+}
+
+/// The version a Composer phar says it is, read from the file: PHP isn't run.
+fn phar_version(phar: &Path) -> Option<String> {
+    const KEY: &[u8] = b"const VERSION = '";
+    let bytes = fs::read(phar).ok()?;
+    let at = bytes.windows(KEY.len()).position(|w| w == KEY)? + KEY.len();
+    let len = bytes[at..].iter().position(|&b| b == b'\'')?;
+    String::from_utf8(bytes[at..at + len].to_vec())
+        .ok()
+        .filter(|v| !v.is_empty())
+}
+
+/// The newest Composer of `major` ("2") in getcomposer.org/versions: its own list's first
+/// entry, so a 2.x install keeps its updates once a Composer 3 is `stable`.
+fn newest_of_major(versions: &Value, major: &str) -> Option<String> {
+    versions[major][0]["version"].as_str().map(String::from)
+}
+
+/// The newest release in the major of the installed `current`.
+fn composer_latest(current: &str) -> anyhow::Result<String> {
+    // As long as the Packagist checks it runs beside: a stall can't hold their buttons up.
+    let args = ["-fsSL", "--connect-timeout", "15", "--max-time", "15"];
+    let url = "https://getcomposer.org/versions";
+    let v: Value = serde_json::from_slice(&crate::curl(&args, url)?)
+        .map_err(|_| anyhow::anyhow!("{url} sent something unreadable"))?;
+    let major = current.split('.').next().unwrap_or_default();
+    newest_of_major(&v, major)
+        .ok_or_else(|| anyhow::anyhow!("getcomposer.org lists no Composer {major}"))
+}
+
+/// Anvil's Composer as the first row of Settings › PHP's list; none until it is downloaded.
+fn composer_row(phar: &Path) -> Option<Global> {
+    Some(Global {
+        name: "composer".into(),
+        version: Some(phar_version(phar)?),
+        latest: None,
+        yours: false,
+    })
+}
+
+/// `globals` with Anvil's Composer first.
+pub fn listed(anvil_home: &Path, your_home: Option<&Path>) -> Vec<Global> {
+    let mut list: Vec<Global> = composer_row(&composer_phar()).into_iter().collect();
+    list.extend(globals(anvil_home, your_home));
+    list
+}
+
+/// Whether Composer `latest` is worth offering over `current`: both plain x.y.z (no
+/// snapshot hash, RC or branch) and `latest` newer within the same major.
+// ponytail: a 2.2.x LTS line chosen with self-update can't be told from an old install, so it is offered 2.x too.
+fn composer_newer(current: &str, latest: &str) -> bool {
+    let plain = |v: &str| {
+        v.split('.').count() == 3
+            && v.split('.')
+                .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    plain(current)
+        && plain(latest)
+        && current.split('.').next() == latest.split('.').next()
+        && level(current, latest).is_some()
+}
+
+/// Put `new` in `phar`'s place: copied next to it, checked against `sum` there, then renamed
+/// over it, so a failure, or another download overwriting `new` meanwhile, never puts an
+/// unchecked file in place and leaves the old one whole.
+fn replace_phar(new: &Path, phar: &Path, sum: &str) -> anyhow::Result<()> {
+    let side = phar.with_extension("phar.new");
+    let done = fs::copy(new, &side)
+        .map_err(Into::into)
+        .and_then(|_| crate::verify(&side, sum, "composer.phar"))
+        .and_then(|_| Ok(crate::rename_soon(&side, phar)?));
+    if done.is_err() {
+        let _ = fs::remove_file(&side);
+    }
+    let _ = fs::remove_file(new);
+    done
+}
+
+/// Update Anvil's Composer to `version`, the one the button offered (plain digits and
+/// dots), checked against its published sum (a versioned folder has `.sha256sum`,
+/// `<hash>  composer.phar`).
+pub fn composer_update(version: &str) -> anyhow::Result<()> {
+    // Two updates would share the download and the side file.
+    static UPDATING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one_at_a_time = crate::lock(&UPDATING);
+    let phar = composer_phar();
+    let current =
+        phar_version(&phar).ok_or_else(|| anyhow::anyhow!("Composer isn't downloaded"))?;
+    if !composer_newer(&current, version) {
+        anyhow::bail!("Composer {version} isn't a newer release than {current}");
+    }
+    let url = format!("https://getcomposer.org/download/{version}/composer.phar");
+    let sum = crate::published_sum(&format!("{url}.sha256sum"), "composer.phar")?;
+    replace_phar(&crate::download(&url, Some(&sum))?, &phar, &sum)
+}
+
+/// `listed` with the newer version of each installed one, from Packagist (Composer: getcomposer.org).
 pub fn global_updates(anvil_home: &Path, your_home: Option<&Path>) -> Vec<Global> {
-    let mut list = globals(anvil_home, your_home);
+    let mut list = listed(anvil_home, your_home);
     std::thread::scope(|s| {
         for g in list.iter_mut().filter(|g| g.version.is_some()) {
             s.spawn(|| {
                 let current = g.version.as_deref().unwrap_or_default();
-                g.latest = latest("composer", &g.name).filter(|l| level(current, l).is_some());
+                g.latest = if g.name == "composer" {
+                    composer_latest(current)
+                        .ok()
+                        .filter(|l| composer_newer(current, l))
+                } else {
+                    latest("composer", &g.name).filter(|l| level(current, l).is_some())
+                };
             });
         }
     });
@@ -2598,5 +2704,76 @@ source = "git+https://github.com/x/forked#abc"
                 && a.cve.as_deref() == Some("CVE-2020-26235"))
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn composer_phar_version_is_read_from_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let phar = dir.path().join("composer.phar");
+        fs::write(
+            &phar,
+            b"\x00\xffbinary class Composer { const VERSION = '2.10.3'; const BRANCH = 'x'; }",
+        )
+        .unwrap();
+        assert_eq!(phar_version(&phar).as_deref(), Some("2.10.3"));
+        assert_eq!(
+            composer_row(&phar).unwrap().version.as_deref(),
+            Some("2.10.3")
+        );
+        fs::write(&phar, b"no version in here").unwrap();
+        assert_eq!(phar_version(&phar), None);
+        fs::remove_file(&phar).unwrap();
+        assert_eq!(phar_version(&phar), None);
+        assert_eq!(composer_row(&phar), None);
+    }
+
+    #[test]
+    fn composer_latest_is_the_first_of_the_installed_majors_list_and_offered_only_when_newer() {
+        // Composer 3 is stable: a 2.x install still gets its own major's newest.
+        let v: Value = serde_json::from_str(
+            r#"{"stable":[{"path":"/download/3.0.1/composer.phar","version":"3.0.1"}],
+                "2":[{"path":"/download/2.11.3/composer.phar","version":"2.11.3"},
+                {"path":"/download/2.2.33/composer.phar","version":"2.2.33","lts":true}],
+                "1":[{"version":"1.10.28"}],"preview":[]}"#,
+        )
+        .unwrap();
+        let latest = newest_of_major(&v, "2").unwrap();
+        assert_eq!(latest, "2.11.3");
+        assert_eq!(newest_of_major(&v, "1").as_deref(), Some("1.10.28"));
+        assert_eq!(newest_of_major(&v, "4"), None);
+        assert!(!composer_newer("2.10.3", "+2.11.3"));
+        assert!(!composer_newer("2.10.3", "2.+11.3"));
+        assert!(level("2.10.3", &latest).is_some());
+        assert!(level("2.11.3", &latest).is_none());
+        assert!(level("2.12.0", &latest).is_none());
+        // Offered only for plain x.y.z within the same major.
+        assert!(composer_newer("2.10.3", "2.11.3"));
+        assert!(!composer_newer("2.11.3", "2.11.3"));
+        assert!(!composer_newer("1.10.27", "2.11.3"));
+        assert!(!composer_newer("2.12.0-RC1", "2.12.0"));
+        assert!(!composer_newer("a1b2c3d4e5", "2.11.3"));
+        assert!(!composer_newer("2.2.0", "2.11.3-rc1"));
+        assert_eq!(newest_of_major(&serde_json::json!({"2": []}), "2"), None);
+    }
+
+    #[test]
+    fn replacing_the_phar_swaps_it_whole_and_leaves_no_side_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (phar, new) = (dir.path().join("composer.phar"), dir.path().join("dl.phar"));
+        fs::write(&phar, "old").unwrap();
+        fs::write(&new, "new").unwrap();
+        let sum = "11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437";
+        // Not what was published (another download overwrote it): refused, old one stays.
+        assert!(replace_phar(&new, &phar, &"0".repeat(64)).is_err());
+        assert_eq!(fs::read_to_string(&phar).unwrap(), "old");
+        assert!(!phar.with_extension("phar.new").exists());
+        fs::write(&new, "new").unwrap();
+        replace_phar(&new, &phar, sum).unwrap();
+        assert_eq!(fs::read_to_string(&phar).unwrap(), "new");
+        assert!(!new.exists() && !phar.with_extension("phar.new").exists());
+        // A download that vanished: the old one stays.
+        assert!(replace_phar(&new, &phar, sum).is_err());
+        assert_eq!(fs::read_to_string(&phar).unwrap(), "new");
+        assert!(!phar.with_extension("phar.new").exists());
     }
 }

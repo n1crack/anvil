@@ -943,14 +943,19 @@ const keepLatest = (list: Global[]) =>
     return { ...g, latest: old && old !== g.version ? old : g.latest };
   });
 
-/** `composer_global_require` (Install, Update) or `composer_global_remove` for a row. */
+/** `composer_global_require` (Install, Update), `composer_global_remove`, or `composer_update` (Anvil's Composer, the "composer" row). */
 async function globalAct(g: Global, cmd: string) {
   const key = gkey(g);
   globalBusy.add(key);
   globalErrors.delete(key);
   renderGlobals();
   try {
-    globals = keepLatest(await invoke(cmd, { name: g.name, ...(cmd === "composer_global_require" && { yours: g.yours }) }));
+    globals = keepLatest(
+      await invoke(
+        cmd,
+        cmd === "composer_update" ? { version: g.latest } : { name: g.name, ...(cmd === "composer_global_require" && { yours: g.yours }) },
+      ),
+    );
   } catch (e) {
     globalErrors.set(key, String(e));
   }
@@ -968,7 +973,7 @@ function renderGlobals() {
       name.append(
         Object.assign(document.createElement("span"), {
           className: "ver-label",
-          textContent: g.version ? `${g.name} ${g.version}` : g.name,
+          textContent: g.name === "composer" ? `Composer ${g.version}` : g.version ? `${g.name} ${g.version}` : g.name,
         }),
         ...(g.yours ? [Object.assign(document.createElement("span"), { className: "ver-pinned", textContent: "Your Composer" })] : []),
       );
@@ -977,6 +982,8 @@ function renderGlobals() {
       if (globalBusy.has(key)) {
         slot.innerHTML = `<span class="spin-dot"></span>`;
         slot.append(!g.version ? "Installing…" : g.latest ? `Updating to ${g.latest}…` : "Working…");
+      } else if (g.name === "composer") {
+        if (g.latest) slot.append(button(`Update to ${g.latest}`, () => globalAct(g, "composer_update")));
       } else if (!g.version) slot.append(button("Install", () => globalAct(g, "composer_global_require")));
       else {
         if (g.latest) slot.append(button(`Update to ${g.latest}`, () => globalAct(g, "composer_global_require")));

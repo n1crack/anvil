@@ -713,6 +713,7 @@ window.mockContainers = [
   window.mockLogPage = page;
   window.mockPackages = pk;
   window.mockGlobals = [
+    { name: "composer", version: "2.10.3", latest: "2.11.3", yours: false },
     { name: "laravel/installer", version: "5.11.2", latest: "5.12.0", yours: false },
     { name: "laravel/forge-cli", version: null, latest: null, yours: false },
   ];
@@ -1057,6 +1058,11 @@ const mockHandle = (cmd, a) => {
         throw "composer global require laravel/forge-cli failed: Your requirements could not be resolved";
       const g = window.mockGlobals.find((x) => x.name === a.name && x.yours === a.yours);
       Object.assign(g, { version: g.latest ?? "1.9.0", latest: null });
+      return window.mockGlobals.map((x) => ({ ...x, latest: null }));
+    }
+    case "composer_update": {
+      const c = window.mockGlobals.find((x) => x.name === "composer");
+      Object.assign(c, { version: a.version, latest: null });
       return window.mockGlobals.map((x) => ({ ...x, latest: null }));
     }
     case "composer_global_remove":

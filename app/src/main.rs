@@ -4495,7 +4495,7 @@ async fn package_wait(
 #[tauri::command(async)]
 fn composer_globals() -> Vec<anvil::packages::Global> {
     let yours = anvil::packages::your_composer_home();
-    anvil::packages::globals(&anvil::home().join("composer"), yours.as_deref())
+    anvil::packages::listed(&anvil::home().join("composer"), yours.as_deref())
 }
 
 /// The same with the newer versions Packagist has.
@@ -4507,6 +4507,17 @@ async fn composer_global_updates() -> Res<Vec<anvil::packages::Global>> {
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Update Anvil's own Composer to `version`, the one offered, once the user asked.
+#[tauri::command]
+async fn composer_update(version: String) -> Res<Vec<anvil::packages::Global>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        anvil::packages::composer_update(&version).map_err(err)?;
+        Ok(composer_globals())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Install or update one global Composer package, once the user asked.
@@ -5805,6 +5816,7 @@ fn main() {
             package_wait,
             composer_globals,
             composer_global_updates,
+            composer_update,
             composer_global_require,
             composer_global_remove,
             browser_status,

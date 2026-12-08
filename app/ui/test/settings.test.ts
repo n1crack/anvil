@@ -175,30 +175,66 @@ describe("versions", () => {
   test("Composer global packages: Update to the newer one, Install the Forge CLI, a failure in its row", async () => {
     await open("php");
     const rows = () => $$("#composer-globals .ver");
-    expect(rows().map((r) => r.querySelector(".ver-label")?.textContent)).toEqual(["laravel/installer 5.11.2", "laravel/forge-cli"]);
-    expect(rows().map(buttons)).toEqual([["Update to 5.12.0", "Remove"], ["Install"]]);
-    expect(rows()[1].classList.contains("missing")).toBe(true);
+    const pkgs = () => rows().slice(1);
+    expect(rows().map((r) => r.querySelector(".ver-label")?.textContent)).toEqual([
+      "Composer 2.10.3",
+      "laravel/installer 5.11.2",
+      "laravel/forge-cli",
+    ]);
+    expect(rows().map(buttons)).toEqual([["Update to 2.11.3"], ["Update to 5.12.0", "Remove"], ["Install"]]);
+    expect(rows()[2].classList.contains("missing")).toBe(true);
     w.mockDelay.composer_global_require = 60;
-    (rows()[0].querySelector("button") as HTMLElement).click();
+    pkgs().shift();
+    (pkgs()[0].querySelector("button") as HTMLElement).click();
     await wait(10);
-    expect(rows()[0].querySelector(".ver-patch")!.textContent).toBe("Updating to 5.12.0…");
+    expect(pkgs()[0].querySelector(".ver-patch")!.textContent).toBe("Updating to 5.12.0…");
     await wait(90);
     expect(w.mockCalls).toContainEqual(["composer_global_require", { name: "laravel/installer", yours: false }]);
-    expect(rows()[0].querySelector(".ver-label")!.textContent).toBe("laravel/installer 5.12.0");
-    expect(buttons(rows()[0])).toEqual(["Remove"]);
+    expect(pkgs()[0].querySelector(".ver-label")!.textContent).toBe("laravel/installer 5.12.0");
+    expect(buttons(pkgs()[0])).toEqual(["Remove"]);
     w.mockForgeFails = true;
     try {
-      (rows()[1].querySelector("button") as HTMLElement).click();
+      (pkgs()[1].querySelector("button") as HTMLElement).click();
       await wait(90);
-      expect(rows()[1].querySelector(".ver-error")!.textContent).toContain("could not be resolved");
+      expect(pkgs()[1].querySelector(".ver-error")!.textContent).toContain("could not be resolved");
       delete w.mockForgeFails;
-      (rows()[1].querySelector("button") as HTMLElement).click();
+      (pkgs()[1].querySelector("button") as HTMLElement).click();
       await wait(90);
-      expect(rows()[1].querySelector(".ver-label")!.textContent).toBe("laravel/forge-cli 1.9.0");
-      expect(rows()[1].querySelector(".ver-error")).toBeNull();
+      expect(pkgs()[1].querySelector(".ver-label")!.textContent).toBe("laravel/forge-cli 1.9.0");
+      expect(pkgs()[1].querySelector(".ver-error")).toBeNull();
     } finally {
       delete w.mockForgeFails;
       delete w.mockDelay.composer_global_require;
+    }
+  });
+
+  test("Composer's own row: first, Update to the newer one shows the new version, never Remove; none without the phar", async () => {
+    const before = structuredClone(w.mockGlobals);
+    await open("php");
+    const rows = () => $$("#composer-globals .ver");
+    expect(rows()[0].querySelector(".ver-label")!.textContent).toBe("Composer 2.10.3");
+    expect(buttons(rows()[0])).toEqual(["Update to 2.11.3"]);
+    w.mockDelay.composer_update = 60;
+    (rows()[0].querySelector("button") as HTMLElement).click();
+    await wait(10);
+    expect(rows()[0].querySelector(".ver-patch")!.textContent).toBe("Updating to 2.11.3…");
+    await wait(90);
+    delete w.mockDelay.composer_update;
+    expect(w.mockCalls).toContainEqual(["composer_update", { version: "2.11.3" }]);
+    expect(rows()[0].querySelector(".ver-label")!.textContent).toBe("Composer 2.11.3");
+    expect(buttons(rows()[0])).toEqual([]);
+    w.mockGlobals = before.filter((g: { name: string }) => g.name !== "composer");
+    w.refresh();
+    try {
+      await open("php");
+      expect(rows().map((r) => r.querySelector(".ver-label")?.textContent)).toEqual(
+        w.mockGlobals.map((g: { name: string; version: string | null }) => (g.version ? `${g.name} ${g.version}` : g.name)),
+      );
+      expect(rows()).toHaveLength(2);
+    } finally {
+      w.mockGlobals = before;
+      w.refresh();
+      await wait(60);
     }
   });
 
