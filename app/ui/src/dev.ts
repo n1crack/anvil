@@ -892,6 +892,7 @@ function drawConf(name: string, force = false) {
 }
 
 late.drawDev = drawDev;
+late.showRun = showRun; // the Overview's Set up
 // The Overview's Restart for a crashed process, as the Dev tab's.
 late.restartProc = (name: string, id: string) => {
   const x = procItems(name).find((x) => x.row?.id === id);

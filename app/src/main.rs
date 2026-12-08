@@ -777,6 +777,8 @@ struct Overview {
     compose_file: Option<String>,
     /// Rows hidden in the app's settings, to bring back.
     hidden: Vec<HiddenRow>,
+    /// What a fresh Laravel clone lacks, for the Overview's Set up (`packages::setup`).
+    setup: Vec<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -990,6 +992,7 @@ fn overview(app: &App, cfg: &Config, site: &Site) -> Overview {
         docker_error,
         compose_file,
         hidden,
+        setup: anvil::packages::setup(site),
     }
 }
 
@@ -4467,6 +4470,15 @@ fn package_run(
     Ok(overview(&app, &cfg, &s))
 }
 
+/// The Overview's Set up: `.env` made from `.env.example` (`services::copy_env_example`); its
+/// Composer install and key:generate are `package_run`s.
+#[tauri::command(async)]
+fn setup_env(handle: AppHandle, site: String) -> Res<()> {
+    anvil::services::copy_env_example(&find_site(&site)?.path).map_err(err)?;
+    changed(&handle);
+    Ok(())
+}
+
 /// Wait for a `package_run` to end: how it ended, `None` when it was stopped.
 #[tauri::command]
 async fn package_wait(
@@ -5814,6 +5826,7 @@ fn main() {
             switch_to_pnpm,
             package_run,
             package_wait,
+            setup_env,
             composer_globals,
             composer_global_updates,
             composer_update,

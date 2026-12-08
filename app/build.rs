@@ -105,6 +105,7 @@ const COMMANDS: &[&str] = &[
     "switch_to_pnpm",
     "package_run",
     "package_wait",
+    "setup_env",
     "composer_globals",
     "composer_global_updates",
     "composer_global_require",

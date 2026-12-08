@@ -5226,3 +5226,101 @@ describe("debug", () => {
     expect($('.tabs [data-tab="settings"]').getAttribute("aria-selected")).toBe("true");
   });
 });
+
+describe("set up", () => {
+  const card = () => $("#site .setup-card");
+  const text = () => $("#site .setup-card dd").firstChild!.textContent;
+  const steps = () => $$("#site .setup-step").map((l) => [l.className.replace("setup-step ", ""), l.textContent]);
+  const state = async () => {
+    await (await import("../src/app")).call("state");
+    await wait(60);
+  };
+  afterEach(async () => {
+    delete w.mockOv.shop.setup;
+    w.mockOv.shop.commands = w.mockOv.shop.commands.filter((c: any) => c.source !== "Packages");
+    await state();
+  });
+
+  test("a fresh Laravel clone: the card lists what is missing, asks first, counts the steps, then is gone", async () => {
+    await select("shop");
+    expect(card()).toBeNull();
+    w.mockOv.shop.setup = ["composer", "env", "key"];
+    await state();
+    expect($("#site .setup-card dd").textContent).toBe("Not set up yet: dependencies, .env and app key Set up");
+    const runs = calls("package_run").length;
+    $("#site .setup-card .inline-action").click();
+    await wait();
+    // Asked first, with what it runs where.
+    expect(calls("package_run")).toHaveLength(runs);
+    expect($$(".pop-confirm p").map((p) => p.textContent)).toEqual([
+      "Set up runs these in ~/Sites/shop:",
+      "composer install\ncp .env.example .env\nphp artisan key:generate",
+    ]);
+    ($(".pop-confirm .primary") as HTMLElement).click();
+    await wait(60);
+    expect(calls("package_run").at(-1)![1]).toMatchObject({ site: "shop", id: "pkg-composer-install" });
+    expect(text()).toBe("Setting up (1 of 3)");
+    expect(steps()).toEqual([
+      ["run", "composer install"],
+      ["wait", "cp .env.example .env"],
+      ["wait", "php artisan key:generate"],
+    ]);
+    expect($("#site .setup-step.run .spin-dot")).not.toBeNull();
+    // Each starts once the one before exited 0.
+    expect(calls("setup_env")).toHaveLength(0);
+    w.mockPackageExit({ code: 0, at: 1 });
+    await wait(80);
+    expect(calls("setup_env").at(-1)![1]).toEqual({ site: "shop" });
+    expect(calls("package_run").at(-1)![1]).toMatchObject({ site: "shop", id: "pkg-key-generate" });
+    expect(text()).toBe("Setting up (3 of 3)");
+    expect(steps().map(([s]) => s)).toEqual(["done", "done", "run"]);
+    w.mockOv.shop.setup = [];
+    w.mockPackageExit({ code: 0, at: 2 });
+    await wait(80);
+    expect(text()).toBe("Dependencies, .env and app key are in place");
+    expect(steps().map(([s]) => s)).toEqual(["done", "done", "done"]);
+    expect($$("#site .setup-step.done svg")).toHaveLength(3);
+    // Until the next state refresh.
+    await state();
+    expect(card()).toBeNull();
+  });
+
+  test("a failed step stops the run: which one and why in the card, its output in Dev", async () => {
+    await select("shop");
+    w.mockOv.shop.setup = ["composer", "key"];
+    await state();
+    expect($("#site .setup-card dd").textContent).toBe("Not set up yet: dependencies and app key Set up");
+    $("#site .setup-card .inline-action").click();
+    ($(".pop-confirm .primary") as HTMLElement).click();
+    await wait(60);
+    expect(text()).toBe("Setting up (1 of 2)");
+    w.mockPackageExit({ code: 1, at: 1 });
+    await wait(80);
+    expect($("#site .setup-card .error-text").textContent).toBe("composer install failed (exit code 1).");
+    expect(steps().map(([s]) => s)).toEqual(["bad", "wait"]);
+    expect(calls("package_run").at(-1)![1].id).toBe("pkg-composer-install");
+    // Set up again is there while something is missing.
+    expect($("#site .setup-card .inline-action").textContent).toBe("Set up");
+    $$("#site .setup-card button")
+      .find((b) => b.textContent === "Show in Dev")!
+      .click();
+    await wait(30);
+    expect($('.tabs [data-tab="dev"]').getAttribute("aria-selected")).toBe("true");
+    expect($('.dev-item[data-key="once:pkg-composer-install"]').getAttribute("aria-selected")).toBe("true");
+    $('.tabs [data-tab="overview"]').click();
+    // A step refused before it ran (the .env copy): why, and no output to show.
+    w.mockOv.shop.setup = ["env", "key"];
+    w.mockFail = { setup_env: "/Users/x/Sites/shop/.env.example links outside the app folder" };
+    await state();
+    $("#site .setup-card .inline-action").click();
+    ($(".pop-confirm .primary") as HTMLElement).click();
+    await wait(60);
+    delete w.mockFail;
+    expect($("#site .setup-card .error-text").textContent).toBe("/Users/x/Sites/shop/.env.example links outside the app folder");
+    expect($$("#site .setup-card button").map((b) => b.textContent)).toEqual(["Set up"]);
+    // Fixed by hand: nothing missing, the card goes.
+    w.mockOv.shop.setup = [];
+    await state();
+    expect(card()).toBeNull();
+  });
+});

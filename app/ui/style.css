@@ -196,6 +196,7 @@ button, select, input { font: inherit; color: inherit; }
 /* Inside clipped containers (list groups, grouped rows, the scrolling tab bar) the ring is drawn inward. */
 .rows :focus-visible,
 .group :focus-visible,
+.setup-card :focus-visible,
 .logs-list :focus-visible,
 .tabs :focus-visible { outline-offset: -2px; }
 
@@ -1023,7 +1024,8 @@ button, select, input { font: inherit; color: inherit; }
 .muted { color: var(--muted); }
 
 /* Settings read like a macOS grouped list, not a stack of cards. */
-.group {
+.group,
+.setup-card {
   margin: 0;
   border-radius: var(--radius-m);
   background: var(--steel-raised);
@@ -1448,6 +1450,19 @@ button.dev-summary { display: flex; align-items: center; gap: 8px; width: 100%; 
 .fact .path-cell { gap: 4px; }
 .fact .path { overflow: hidden; font: 12px ui-monospace, "SF Mono", Menlo, monospace; white-space: nowrap; text-overflow: ellipsis; overflow-wrap: normal; }
 .fact .path-open { width: 20px; height: 20px; }
+/* Setup, a fresh Laravel clone's: a group above the strip (not `.group`, which is the
+ * rows under it), a line per step while they run. */
+[data-panel="overview"] > .setup-card { margin-bottom: 16px; }
+.setup-card .error-text { color: var(--danger); }
+.setup-step { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.setup-step.wait { opacity: 0.6; }
+.setup-step.run code { color: var(--text); }
+.setup-step.bad { color: var(--danger); }
+.setup-step code,
+.pop-confirm .setup-cmds { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
+.pop-confirm .setup-cmds { white-space: pre-line; }
+.setup-mark { display: inline-grid; place-items: center; width: 12px; }
+.setup-mark .spin-dot { display: block; }
 /* No rows left under the strip (a plain folder): no empty card. */
 [data-panel="overview"] > .group:not(:has(> :not([hidden]))) { display: none; }
 
@@ -3577,6 +3592,7 @@ a.pkg-adv-title:hover { text-decoration: underline; }
 #site > * { max-width: none; }
 #setup { max-width: 720px; }
 #site .group,
+#site .setup-card,
 #site .env { max-width: none; }
 
 /* Dev, Containers and Logs take the whole pane, down to the window's bottom: the header and

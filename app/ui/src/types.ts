@@ -246,6 +246,8 @@ export interface Overview {
   docker_error: string | null;
   compose_file?: string | null;
   hidden: { id: string; name: string }[];
+  /** What a fresh Laravel clone lacks, in order: "composer", "env", "key". */
+  setup?: string[];
 }
 
 interface ActivityRow {

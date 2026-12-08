@@ -15,8 +15,10 @@ import {
   showTab,
   snap,
   tab,
+  tilde,
   whenSettled,
 } from "./app";
+import { icon } from "./icons";
 import { late } from "./late";
 import { clock, shown } from "./live";
 import { keys } from "./platform";
@@ -140,9 +142,16 @@ export function procBtn(label, aria, onclick) {
 
 /** A small confirm bubble under `anchor`: Enter or Run confirms, Esc or a click elsewhere cancels.
  * `more` are other answers, each a labelled button between Cancel and the main one. A long
- * question wraps, with the buttons on their own line. */
-export function confirmPop(anchor, text, label, onYes, more: [string, () => void][] = [], align: "left" | "right" = "right") {
-  const long = text.length > 70;
+ * question, or one in paragraphs, wraps, with the buttons on their own line. */
+export function confirmPop(
+  anchor,
+  text: string | HTMLElement[],
+  label,
+  onYes,
+  more: [string, () => void][] = [],
+  align: "left" | "right" = "right",
+) {
+  const long = typeof text !== "string" || text.length > 70;
   const pop = el("div", long ? "pop-confirm wide" : "pop-confirm");
   const yes = el("button", "primary", label);
   const no = el("button", null, "Cancel");
@@ -155,7 +164,7 @@ export function confirmPop(anchor, text, label, onYes, more: [string, () => void
     };
     return b;
   });
-  pop.append(el(long ? "p" : "span", null, text), no, ...others, yes);
+  pop.append(...(typeof text === "string" ? [el(long ? "p" : "span", null, text)] : text), no, ...others, yes);
   const close = popAt(anchor, pop, yes, align);
   yes.onclick = (e) => {
     e.stopPropagation();
@@ -330,6 +339,7 @@ const isAlive = (o?: Overview | null) =>
   !!o?.rows.some((r) => r.running || r.crashed) || !!o?.containers?.some((c) => c.state === "running" || containerState(c) === "crashed");
 
 export function drawProcs(name) {
+  drawSetup(name);
   const box = $("#site .procs");
   if (!box) return;
   const o = procCache.get(name);
@@ -378,6 +388,115 @@ export function drawProcs(name) {
     box.append(card);
   }
   syncUptime();
+}
+
+/* ---------- Set up: what a fresh Laravel clone lacks (packages::setup) ---------- */
+
+// Each step's command, as the question and the card show it, and what it gives.
+const SETUP: Record<string, [string, string]> = {
+  composer: ["composer install", "dependencies"],
+  env: ["cp .env.example .env", ".env"],
+  key: ["php artisan key:generate", "app key"],
+};
+// The run each is, as Packages' Install (output in Dev); the .env copy is setup_env's.
+const SETUP_RUN: Record<string, string> = { composer: "pkg-composer-install", key: "pkg-key-generate" };
+// By app: the steps asked for and the one at, then how it ended: the run that failed (its
+// output in Dev), why; done, the snapshot it ended under, shown until the next one.
+type SetupRun = { steps: string[]; at: number; id?: string; error?: string; snap?: unknown };
+const setupRuns = new Map<string, SetupRun>();
+const and = (words: string[]) => (words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : words[0]);
+
+/** The Overview's Setup card, above the facts: what is missing and Set up; while it runs a
+ * line per step, done or failed how it ended. Gone once nothing is missing. */
+function drawSetup(name: string) {
+  const panel = $('#site [data-panel="overview"]');
+  if (!panel || name !== selected) return;
+  const needed = procCache.get(name)?.setup ?? [];
+  let run = setupRuns.get(name);
+  if (run && ((run.snap && run.snap !== snap) || (run.error && !needed.length))) {
+    setupRuns.delete(name);
+    run = undefined;
+  }
+  let card = $(".setup-card", panel);
+  if (!run && !needed.length) return card?.remove();
+  if (!card) {
+    card = el("dl", "setup-card");
+    card.innerHTML = `<div class="row"><dt>Setup</dt><dd class="muted" aria-live="polite"></dd></div>`;
+    panel.prepend(card);
+  }
+  const dd = $("dd", card);
+  dd.replaceChildren();
+  const go = el("button", "inline-action", "Set up");
+  go.onclick = () =>
+    confirmPop(
+      go,
+      [
+        el("p", null, `Set up runs these in ${tilde(snap.sites.find((s) => s.name === name)?.path ?? name)}:`),
+        el("p", "setup-cmds", needed.map((s) => SETUP[s][0]).join("\n")),
+      ],
+      "Run",
+      () => runSetup(name, needed),
+    );
+  if (!run) return dd.append(`Not set up yet: ${and(needed.map((s) => SETUP[s][1]))} `, go);
+  const done = run.at === run.steps.length;
+  const words = run.steps.map((s) => SETUP[s][1]);
+  if (done) {
+    const all = and(words);
+    dd.append(`${all[0].toUpperCase()}${all.slice(1)} ${words.length > 1 || run.steps[0] === "composer" ? "are" : "is"} in place`);
+  } else if (!run.error) dd.append(`Setting up (${run.at + 1} of ${run.steps.length})`);
+  else {
+    dd.append(el("span", "error-text", run.error));
+    const id = run.id;
+    if (id) {
+      const dev = el("button", "text-act", "Show in Dev");
+      dev.onclick = () => late.showRun(name, id);
+      dd.append(" ", dev);
+    }
+    if (needed.length) dd.append(" ", go);
+  }
+  for (const [i, s] of run.steps.entries()) {
+    const state = i < run.at ? "done" : i > run.at ? "wait" : run.error ? "bad" : "run";
+    const mark = el("span", "setup-mark");
+    if (state === "done") mark.append(icon("check"));
+    else if (state === "bad") mark.append(icon("x"));
+    else if (state === "run") mark.append(el("span", "spin-dot"));
+    const line = el("div", `setup-step ${state}`);
+    line.append(mark, el("code", null, SETUP[s][0]));
+    dd.append(line);
+  }
+}
+
+/** Run the steps one after another, each only once the one before exited 0. */
+async function runSetup(name: string, steps: string[]) {
+  const run: SetupRun = { steps, at: 0 };
+  setupRuns.set(name, run);
+  for (; run.at < steps.length; run.at++) {
+    drawSetup(name);
+    const [command] = SETUP[steps[run.at]];
+    const id = SETUP_RUN[steps[run.at]];
+    run.id = undefined;
+    try {
+      if (!id) {
+        await invoke("setup_env", { site: name });
+        continue;
+      }
+      await askProcs(name, "package_run", { id });
+      run.id = id;
+      if (selected === name) drawProcs(name); // Dev lists the run from now on
+      const exit = await invoke("package_wait", { site: name, id });
+      if (exit?.code === 0) continue;
+      run.error = !exit
+        ? `${command} was stopped.`
+        : `${command} failed (${exit.code == null ? "ended by a signal" : `exit code ${exit.code}`}).`;
+    } catch (e) {
+      run.error = String(e);
+    }
+    break;
+  }
+  if (!run.error) run.snap = snap;
+  // What is still missing, and Dev's runs as they ended.
+  await loadProcs(name);
+  drawSetup(name);
 }
 
 /** The Dev card's uptimes tick once a second, in place: one timer, alive only while the

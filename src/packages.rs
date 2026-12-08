@@ -1507,7 +1507,8 @@ fn switch_in(
 
 /// The Packages tab's Install and Update of the app's Composer and JS packages, as
 /// one-off runs (`Apps::run_once`) whose output the Dev tab shows; `run_command` fills
-/// in `run`. yarn 2+ has no update within the ranges, so it gets Install only.
+/// in `run`. yarn 2+ has no update within the ranges, so it gets Install only. A Laravel
+/// app's `php artisan key:generate` is one too, for the Overview's Set up (`setup`).
 pub fn runs(dir: &Path) -> Vec<crate::processes::Script> {
     let mut out = vec![];
     let mut add = |id: &str, name: String| {
@@ -1535,7 +1536,35 @@ pub fn runs(dir: &Path) -> Vec<crate::processes::Script> {
             _ => add("js-update", format!("{m} update")),
         }
     }
+    if dir.join("artisan").is_file() {
+        add("key-generate", "php artisan key:generate".into());
+    }
     out
+}
+
+/// What a fresh clone of a Laravel app lacks before its first page works, in the order the
+/// Overview's Set up runs it: `composer` (no vendor/autoload.php), `env` (no .env, an
+/// .env.example to copy) and `key` (no APP_KEY in the .env there is or `env` makes). A few
+/// stats and the .env read, for the shown app. Worktrees have their after-create commands.
+pub fn setup(site: &crate::Site) -> Vec<&'static str> {
+    if site.kind != "laravel" || site.worktree_of.is_some() {
+        return vec![];
+    }
+    let dir = &site.path;
+    let env = dir.join(".env");
+    // A link counts as there, even a dangling one: never copied over.
+    let has_env = fs::symlink_metadata(&env).is_ok();
+    let copy = !has_env && dir.join(".env.example").is_file();
+    let key = (has_env || copy)
+        && crate::resources::dotenv_file(&env)
+            .get("APP_KEY")
+            .is_none_or(|k| k.is_empty());
+    let composer =
+        dir.join("composer.json").is_file() && !dir.join("vendor/autoload.php").is_file();
+    [("composer", composer), ("env", copy), ("key", key)]
+        .into_iter()
+        .filter_map(|(step, needed)| needed.then_some(step))
+        .collect()
 }
 
 /// What one of `runs` runs: Composer on the app's PHP (downloaded when missing), or the
@@ -1543,6 +1572,10 @@ pub fn runs(dir: &Path) -> Vec<crate::processes::Script> {
 /// shared store included), `update` in place of `install`.
 pub fn run_command(cfg: &crate::Config, site: &crate::Site, id: &str) -> anyhow::Result<String> {
     let dir = &site.path;
+    if id == "pkg-key-generate" {
+        // On the app's PHP: first on the PATH `processes::env` gives the run.
+        return Ok("php artisan key:generate --ansi".into());
+    }
     if let Some(action) = id.strip_prefix("pkg-composer-") {
         crate::create::composer()?;
         let (php, pre, _) = crate::shims::resolve_with("composer", dir, cfg, false)?;
@@ -2531,6 +2564,56 @@ renamed = { package = "real-name", version = "0.3" }
             "bun update"
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_fresh_laravel_clone_is_set_up_with_only_the_steps_it_lacks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut site = crate::tests::site("blog", &dir.display().to_string(), Some("8.4"));
+        site.kind = "laravel".into();
+        // No composer.json, .env or .env.example: nothing to do.
+        assert!(setup(&site).is_empty());
+        // Everything missing.
+        fs::write(dir.join("composer.json"), "{}").unwrap();
+        fs::write(dir.join(".env.example"), "APP_NAME=blog\nAPP_KEY=\n").unwrap();
+        assert_eq!(setup(&site), ["composer", "env", "key"]);
+        fs::create_dir(dir.join("vendor")).unwrap();
+        fs::write(dir.join("vendor/autoload.php"), "<?php").unwrap();
+        assert_eq!(setup(&site), ["env", "key"]);
+        // A .env without APP_KEY, with an empty one, with one set.
+        fs::write(dir.join(".env"), "APP_NAME=blog\n# APP_KEY=base64:old\n").unwrap();
+        assert_eq!(setup(&site), ["key"]);
+        fs::write(dir.join(".env"), "APP_KEY=\"\"\n").unwrap();
+        assert_eq!(setup(&site), ["key"]);
+        fs::write(dir.join(".env"), "APP_KEY=base64:abc=\n").unwrap();
+        assert!(setup(&site).is_empty());
+        // Only vendor/ missing.
+        fs::remove_file(dir.join("vendor/autoload.php")).unwrap();
+        assert_eq!(setup(&site), ["composer"]);
+        // No .env.example and no .env: no copy, and no key without a .env to put it in.
+        fs::remove_file(dir.join(".env")).unwrap();
+        fs::remove_file(dir.join(".env.example")).unwrap();
+        assert_eq!(setup(&site), ["composer"]);
+        // A worktree has its after-create commands; another kind isn't Laravel.
+        site.worktree_of = Some("main".into());
+        assert!(setup(&site).is_empty());
+        site.worktree_of = None;
+        site.kind = "symfony".into();
+        assert!(setup(&site).is_empty());
+        // key:generate runs once like Install, on the app's PHP.
+        assert!(!runs(dir).iter().any(|s| s.id == "pkg-key-generate"));
+        fs::write(dir.join("artisan"), "<?php").unwrap();
+        let key = runs(dir).pop().unwrap();
+        assert_eq!(
+            (key.id.as_str(), key.label()),
+            ("pkg-key-generate", "php artisan key:generate")
+        );
+        let cfg = crate::Config::default();
+        assert_eq!(
+            run_command(&cfg, &site, &key.id).unwrap(),
+            "php artisan key:generate --ansi"
+        );
     }
 
     #[test]

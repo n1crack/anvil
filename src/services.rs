@@ -1814,6 +1814,24 @@ fn env_file(dir: &Path, name: &str) -> Result<Option<PathBuf>> {
     Ok(Some(real))
 }
 
+/// Set up's `cp .env.example .env`, without a shell: an `.env.example` linked out of `dir`
+/// is refused (`env_file`), and a `.env` there already, a link too, is never written over.
+pub fn copy_env_example(dir: &Path) -> Result<()> {
+    let Some(example) = env_file(dir, ".env.example")? else {
+        bail!("{} has no .env.example", dir.display());
+    };
+    let text =
+        std::fs::read(&example).with_context(|| format!("Can't read {}", example.display()))?;
+    let new = dir.join(".env");
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&new)
+        .with_context(|| format!("Can't write {}", new.display()))?;
+    std::io::Write::write_all(&mut f, &text)
+        .with_context(|| format!("Can't write {}", new.display()))
+}
+
 /// What `write_env` did: the keys set, and for a `.env` it had to create, what it was copied
 /// from and whether git ignores it (`None`: not a repository, or git can't say).
 #[derive(Debug, serde::Serialize)]
@@ -2698,6 +2716,50 @@ mod tests {
                 .contains("DB_HOST=127.0.0.1")
         );
         assert!(dir.join(".env").is_symlink());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn set_up_copies_the_env_example_but_never_through_a_link_out_of_the_app() {
+        use std::os::unix::fs::symlink;
+        let (app, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (dir, secret) = (app.path(), outside.path().join("config"));
+        fs::write(&secret, "Host *\n").unwrap();
+        assert!(
+            format!("{:#}", copy_env_example(dir).unwrap_err()).ends_with("has no .env.example")
+        );
+        // .env.example linked out of the app: refused, no .env made.
+        symlink(&secret, dir.join(".env.example")).unwrap();
+        let e = copy_env_example(dir).unwrap_err();
+        assert!(
+            format!("{e:#}").ends_with("links outside the app folder"),
+            "{e:#}"
+        );
+        assert!(!dir.join(".env").exists());
+        fs::remove_file(dir.join(".env.example")).unwrap();
+        // Copied as it is.
+        fs::write(dir.join(".env.example"), "APP_NAME=blog\nAPP_KEY=\n").unwrap();
+        copy_env_example(dir).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join(".env")).unwrap(),
+            "APP_NAME=blog\nAPP_KEY=\n"
+        );
+        // A .env there already, or a link out, even a dangling one: left alone.
+        fs::write(dir.join(".env"), "APP_KEY=mine\n").unwrap();
+        assert!(copy_env_example(dir).is_err());
+        assert_eq!(
+            fs::read_to_string(dir.join(".env")).unwrap(),
+            "APP_KEY=mine\n"
+        );
+        fs::remove_file(dir.join(".env")).unwrap();
+        symlink(&secret, dir.join(".env")).unwrap();
+        assert!(copy_env_example(dir).is_err());
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "Host *\n");
+        fs::remove_file(dir.join(".env")).unwrap();
+        let gone = outside.path().join("gone");
+        symlink(&gone, dir.join(".env")).unwrap();
+        assert!(copy_env_example(dir).is_err());
+        assert!(!gone.exists());
     }
 
     #[test]

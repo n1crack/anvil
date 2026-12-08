@@ -108,6 +108,7 @@
     "allow-set-shared-deps",
     "allow-set-site-ini",
     "allow-settings",
+    "allow-setup-env",
     "allow-setup-fix",
     "allow-php-offered",
     "allow-setup-status",
