@@ -1504,6 +1504,8 @@ fn process_run(
         run_app(&app, &cfg, &s.name, &action);
         changed(&handle);
     }
+    // What a restart stopped: each starts again through `restart_start`.
+    let mut restarted = vec![];
     if action != "start" {
         // By key, not detection: a row whose script was renamed or removed still stops.
         let keys = match &name {
@@ -1518,6 +1520,9 @@ fn process_run(
         for key in keys {
             stop_for(&app, &key, &action);
             anvil::lock(&app.app_errors).remove(&key);
+            if action == "restart" {
+                restarted.push(key);
+            }
         }
     }
     if action != "stop" {
@@ -1528,8 +1533,19 @@ fn process_run(
                 None => !p.manual,
             })
         {
-            start_process(&app, &cfg, &s, &p);
+            let key = anvil::processes::key(&s.name, &p.id);
+            match restarted.iter().position(|k| *k == key) {
+                Some(i) => {
+                    restarted.swap_remove(i);
+                    restart_start(&app, &key, || start_process(&app, &cfg, &s, &p));
+                }
+                None => start_process(&app, &cfg, &s, &p),
+            }
         }
+    }
+    // One that doesn't start again (manual, or its script renamed or removed): its restart ends.
+    for key in restarted {
+        anvil::lock(&app.rebuilding).now.remove(&key);
     }
     Ok(overview(&app, &cfg, &s))
 }
@@ -2022,16 +2038,19 @@ fn stop_app(app: &App, key: &str) {
     stop_for(app, key, "stop");
 }
 
-/// `stop_app`, or for "restart" the stop before a start (Dev's Restart): that one keeps the
-/// app's tunnel, which goes through Caddy, as a save's restart does (`rebuild`), and a Rust
-/// or Go app's address says it builds meanwhile.
+/// `stop_app`, or for "restart" the stop before `restart_start` (a Restart, or a change
+/// that restarts): that one keeps the app's tunnel, which goes through Caddy, as a save's
+/// restart does (`rebuild`), and a Rust or Go app's address says it builds meanwhile.
 fn stop_for(app: &App, key: &str, action: &str) {
     let restart = action == "restart";
-    // A save's restart under way doesn't start it again: one starting now is done first.
-    // Its process is the restart's to stop then, but a Stop's tunnel still ends here.
+    // A restart under way doesn't start it again: one starting now is done first. Its
+    // process is the restart's to stop then, but a Stop's tunnel still ends here.
     let (stopping, restarting) = {
         let mut r = anvil::lock(&app.rebuilding);
         let restarting = r.now.remove(key);
+        if restart {
+            r.now.insert(key.to_string());
+        }
         let mut apps = anvil::lock(&app.apps);
         let taken = if restart {
             apps.take_to_restart(key)
@@ -2055,6 +2074,18 @@ fn stop_for(app: &App, key: &str, action: &str) {
         .unwrap_or(key);
     if !site.contains(['@', '#']) {
         stop_share(app, site);
+    }
+}
+
+/// A restart's start (`stop_for`, `rebuild`): only when no Stop or Quit came during its
+/// stop, with `rebuilding` held through it, so one that comes now waits, then stops it.
+/// Called off, a Rust or Go app's address says not running.
+fn restart_start(app: &App, key: &str, start: impl FnOnce()) {
+    let mut r = anvil::lock(&app.rebuilding);
+    if r.now.remove(key) && !r.off {
+        start();
+    } else {
+        anvil::lock(&app.apps).restart_called_off(key);
     }
 }
 
@@ -2152,8 +2183,10 @@ fn run_app(app: &App, cfg: &Config, site: &str, action: &str) {
         stop_for(app, site, action);
         anvil::lock(&app.app_errors).remove(site);
     }
-    if action != "stop" {
-        start_app(app, cfg, site);
+    match action {
+        "stop" => {}
+        "restart" => restart_start(app, site, || start_app(app, cfg, site)),
+        _ => start_app(app, cfg, site),
     }
     sync_watchers(app);
 }
@@ -2234,15 +2267,10 @@ fn rebuild(name: &str) {
         s.wait(anvil::apps::GRACE);
     }
     anvil::lock(&app.app_errors).remove(name);
-    {
-        // Held through the start: a Stop or Quit meanwhile waits, then stops it.
-        let mut r = anvil::lock(&app.rebuilding);
-        let go = r.now.remove(name) && !r.off;
-        match anvil::load() {
-            Ok(cfg) if go => start_app(&app, &cfg, name),
-            _ => anvil::lock(&app.apps).restart_called_off(name),
-        }
-    }
+    restart_start(&app, name, || match anvil::load() {
+        Ok(cfg) => start_app(&app, &cfg, name),
+        Err(_) => anvil::lock(&app.apps).restart_called_off(name),
+    });
     sync_watchers(&app);
     changed(h);
 }
@@ -2317,16 +2345,16 @@ fn set_app(
             None => Ok(()),
         }
     })?;
-    // A running app picks up a new kind, command or port by restarting.
+    // A running app picks up a new kind, command or port by restarting (its share stays).
     let restarted = restart && anvil::lock(&app.apps).running(&site);
     if restarted {
-        stop_app(&app, &site);
+        stop_for(&app, &site, "restart");
     }
     if reroute {
         sites_changed(&handle, &app, &cfg);
     }
     if restarted {
-        start_app(&app, &cfg, &site);
+        restart_start(&app, &site, || start_app(&app, &cfg, &site));
     }
     // Rebuild on save starts or stops watching a running app at once; a new kind may
     // watch other files.
@@ -2394,8 +2422,8 @@ fn set_process(
         }
         let (cfg, ()) = edit(|c| anvil::set_site_app(c, &s.name, None, command, None, autostart))?;
         if restart && anvil::lock(&app.apps).running(&s.name) {
-            stop_app(&app, &s.name);
-            start_app(&app, &cfg, &s.name);
+            stop_for(&app, &s.name, "restart");
+            restart_start(&app, &s.name, || start_app(&app, &cfg, &s.name));
         }
     } else {
         let change = anvil::processes::ProcessChange {
@@ -2417,17 +2445,20 @@ fn set_process(
         let key = anvil::processes::key(&s.name, &id);
         let was_running = anvil::lock(&app.apps).running(&key);
         // A hidden row is out of sight, so it doesn't keep running unseen.
-        if was_running && (restart || hidden == Some(true)) {
+        if was_running && hidden == Some(true) {
             stop_app(&app, &key);
             anvil::lock(&app.app_errors).remove(&key);
-        }
-        if was_running && restart && hidden != Some(true) {
+        } else if was_running && restart {
+            stop_for(&app, &key, "restart");
+            anvil::lock(&app.app_errors).remove(&key);
             let p = anvil::processes::detect_with(&s, Some(&cfg))
                 .into_iter()
                 .find(|p| p.id == id);
-            if let Some(p) = p {
-                start_process(&app, &cfg, &s, &p);
-            }
+            restart_start(&app, &key, || {
+                if let Some(p) = p {
+                    start_process(&app, &cfg, &s, &p);
+                }
+            });
         }
         // Only a server row's route needs the web server reloaded, and that restart
         // (Caddy, PHP-FPM) runs in the background so the click answers at once.
@@ -3479,8 +3510,8 @@ fn set_runtime(
     let (cfg, ()) = edit(|c| anvil::set_site_runtime(c, &site, version))?;
     let restarted = anvil::lock(&app.apps).running(&site);
     if restarted {
-        stop_app(&app, &site);
-        start_app(&app, &cfg, &site);
+        stop_for(&app, &site, "restart");
+        restart_start(&app, &site, || start_app(&app, &cfg, &site));
     }
     changed(&handle);
     applied(&app, restarted)
@@ -6339,6 +6370,26 @@ mod tests {
             new_crashes(&mut seen, vec![("shop@queue".into(), exit(20))]).len(),
             1
         );
+    }
+
+    #[test]
+    fn a_stop_or_quit_during_a_restarts_stop_holds() {
+        // A process key: no page or tunnel of its own to touch.
+        let key = "shop@restart-guard";
+        let app = App::default();
+        let starts = std::cell::Cell::new(0);
+        let restart = |between: &dyn Fn()| {
+            stop_for(&app, key, "restart");
+            between();
+            restart_start(&app, key, || starts.set(starts.get() + 1));
+        };
+        restart(&|| {});
+        assert_eq!(starts.get(), 1, "nothing in between: it starts");
+        restart(&|| stop_app(&app, key));
+        assert_eq!(starts.get(), 1, "a Stop meanwhile holds");
+        restart(&|| stop_everything(&app));
+        assert_eq!(starts.get(), 1, "so does Quit");
+        assert!(anvil::lock(&app.rebuilding).now.is_empty());
     }
 
     #[test]

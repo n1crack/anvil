@@ -102,8 +102,8 @@ describe("processes window", () => {
     activity.apps.push({
       site: "lr",
       rows: [
-        { ...row("lr", "lr", "crashed"), detail: "build failed" },
-        { ...row("lr@queue", "queue", "crashed"), pid: null, detail: "exited 1" },
+        { ...row("lr", "lr", "crashed"), detail: "build failed", web: "https://lr.test" },
+        { ...row("lr@queue", "queue", "crashed"), pid: null, detail: "exited 1", web: "https://lr--queue.test" },
       ],
     });
     await load();
@@ -111,12 +111,13 @@ describe("processes window", () => {
     const menu = async (key: string) => {
       tr(key).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
       await wait();
-      return w.mockMenu.map((i) => i.text);
+      return w.mockMenu.map((i) => i.text ?? i.item);
     };
     expect($('tr[data-key="lr"] .act-status').textContent).toBe("Crashed · build failed");
     expect($('tr[data-key="lr"] .dot').classList.contains("bad")).toBe(true);
-    expect(await menu("lr")).toEqual(["Restart", "Stop"]);
-    // A process that ended has nothing to stop.
+    // Its address still answers.
+    expect(await menu("lr")).toEqual(["Restart", "Stop", "Separator", "Open in Browser"]);
+    // A process that ended has nothing to stop, nor an address that answers.
     expect(await menu("lr@queue")).toEqual(["Restart", "Dismiss"]);
     await menu("lr");
     w.mockMenu.find((i) => i.text === "Stop").action();

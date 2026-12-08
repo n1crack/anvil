@@ -166,7 +166,8 @@ function keys(k: string, name: string) {
     if (!one) headerAll("stop");
     else if (one.row && alive(one.row)) runProc(name, one, "stop");
   } else if (k === "r") {
-    for (const x of one ? [one] : procs.filter((p) => p.running)) if (x.row && (x.running || x.crashed)) runProc(name, x, "restart");
+    for (const x of one ? [one] : procs.filter((p) => p.row && alive(p.row)))
+      if (x.row && (x.running || x.crashed)) runProc(name, x, "restart");
   } else if (k === "q") headerAll("stop");
   else if (k === "c") {
     if (one) clearOutput(name, one);

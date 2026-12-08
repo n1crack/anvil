@@ -162,7 +162,9 @@ async function rowMenu(r, at?: DOMRect) {
     if (!r.key.includes("#")) items.push(M.MenuItem.new({ text: "Restart", action: () => act(r.key, "restart") }));
     items.push(M.MenuItem.new({ text: alive(r) ? "Stop" : "Dismiss", action: () => act(r.key, "stop") }));
   }
-  if (r.web && r.state === "running") {
+  // A Laravel Rust or Go app's address answers after a failed build too: air's last good
+  // build, or the page with the error.
+  if (r.web && r.state !== "starting" && alive(r)) {
     if (items.length) items.push(M.PredefinedMenuItem.new({ item: "Separator" }));
     items.push(
       M.MenuItem.new({ text: "Open in Browser", action: () => invoke("open_url", { url: r.web }).catch((e) => showError(String(e))) }),

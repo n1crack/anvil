@@ -3724,6 +3724,10 @@ describe("run settings", () => {
       expect(await press("s")).toEqual([]);
       expect((await menu()).slice(0, 2)).toEqual(["Stop", "Restart"]);
       expect(await menu()).not.toContain("Start");
+      // r on All restarts it too: it's the row that needs a build.
+      $('.dev-item[data-key="all"]').click();
+      await wait(80);
+      expect(await press("r")).toEqual(["restart"]);
     } finally {
       $('.tabs [data-tab="overview"]').click();
       delete w.mockOv.tracker;
