@@ -20,10 +20,12 @@ use tauri::{
 /// Lock order: never hold two of these at once. Copy what one guards, drop it, then
 /// take the next; `let x = m.lock()…;` drops the guard at the `;`, but an `if let` /
 /// `match` scrutinee keeps it through the whole block. If two ever must nest, take
-/// them in field order (restarting, server, error, services, apps, app_errors,
+/// them in field order (rebuilding, restarting, server, error, services, apps, app_errors,
 /// service_errors, container_logs, agent_log, shares, watchers).
 #[derive(Default)]
 struct App {
+    /// Rebuild on save's restarts under way (`rebuild`); held through one's start.
+    rebuilding: Mutex<Rebuilds>,
     server: Mutex<Option<Server>>,
     /// Held through a whole `start`/`stop` of the web server, so two can't interleave;
     /// taken before `server`, which is only locked to swap.
@@ -45,13 +47,21 @@ struct App {
     agent_log: Mutex<std::collections::VecDeque<control::AgentAction>>,
     /// Apps shared through a tunnel (Settings › Features › Tunnel).
     shares: Mutex<anvil::tunnel::Shares>,
-    /// Rebuild on save (`sync_watchers`): each watched app's folder and its watcher, `None`
-    /// when it couldn't be watched.
+    /// Rebuild on save (`sync_watchers`): each plain Rust or Go app that runs or crashed,
+    /// with its folder and watcher, `None` when its switch is off.
     watchers: Mutex<Watchers>,
 }
 
 type Watchers =
     std::collections::BTreeMap<String, (std::path::PathBuf, Option<anvil::rebuild::Watcher>)>;
+
+#[derive(Default)]
+struct Rebuilds {
+    /// Apps between a save's stop and start: a Stop meanwhile takes its name out.
+    now: std::collections::BTreeSet<String>,
+    /// Set as Anvil stops everything: no save starts an app any more.
+    off: bool,
+}
 
 /// The mail catcher as the main window shows it (its Mail tab, the Overview's Mail line).
 #[derive(Serialize)]
@@ -754,6 +764,9 @@ struct ProcessRow {
     started: Option<u64>,
     /// How it ended on its own, until started or stopped again.
     crashed: Option<anvil::apps::Exit>,
+    /// The app's own row: its latest build failed (`last` says how), crashed as its dot
+    /// says, also while a Laravel app's watcher waits for a fix.
+    failed: bool,
 }
 
 /// A package.json command that runs once, with how its last run went.
@@ -832,6 +845,7 @@ fn main_row(cfg: &Config, site: &Site, serving: bool, running: bool) -> Option<P
         pid: None,
         started: None,
         crashed: None,
+        failed: false,
     })
 }
 
@@ -883,6 +897,7 @@ fn process_rows(app: &App, cfg: &Config, site: &Site) -> Vec<ProcessRow> {
             pid: None,
             started: None,
             crashed: None,
+            failed: false,
             process: p,
         }
     });
@@ -909,6 +924,20 @@ fn process_rows(app: &App, cfg: &Config, site: &Site) -> Vec<ProcessRow> {
                 .find(|(k, _)| *k == key)
                 .map(|(_, e)| e.clone());
             r.error = errors.get(&key).cloned();
+            if r.main
+                && let Some((error, since)) = apps.failed_build(&key)
+            {
+                r.failed = true;
+                r.last = Some(error);
+                // A Laravel app's watcher runs on: crashed all the same, until a save builds.
+                if r.running {
+                    r.running = false;
+                    r.crashed = Some(anvil::apps::Exit {
+                        code: None,
+                        at: since,
+                    });
+                }
+            }
             r
         })
         .collect::<Vec<_>>();
@@ -1962,7 +1991,12 @@ fn restore_processes(app: &App, cfg: &Config, keys: &[String]) {
 
 /// Stop an app or process without keeping `apps` locked while it shuts down (up to 5 s).
 fn stop_app(app: &App, key: &str) {
-    let stopping = anvil::lock(&app.apps).take(key);
+    // A save's restart under way doesn't start it again: one starting now is done first.
+    let stopping = {
+        let mut r = anvil::lock(&app.rebuilding);
+        r.now.remove(key);
+        anvil::lock(&app.apps).take(key)
+    };
     let Some(s) = stopping else {
         return;
     };
@@ -2048,9 +2082,15 @@ fn stop_everything(app: &App) {
         let _ = std::fs::remove_file(anvil::control::socket_path());
     }
     anvil::lock(&app.container_logs).stop();
-    // No save restarts an app meanwhile.
-    anvil::lock(&app.watchers).clear();
+    // No save starts an app from now on; one starting already is done first, so it's
+    // among those stopped below.
+    {
+        let mut r = anvil::lock(&app.rebuilding);
+        r.off = true;
+        r.now.clear();
+    }
     let mut all = anvil::lock(&app.apps).take_all();
+    anvil::lock(&app.watchers).clear();
     // Held through the stop, like `stop`, so a web server start can't interleave.
     let _one = anvil::lock(&app.restarting);
     let server = anvil::lock(&app.server).take();
@@ -2072,62 +2112,84 @@ fn run_app(app: &App, cfg: &Config, site: &str, action: &str) {
 }
 
 /// Rebuild on save (`anvil::rebuild`): a watcher for each plain Rust or Go app that runs or
-/// crashed (a failed build waits for the fix), with its switch on; none for the rest.
-/// Asked every 2 s and after Dev's start, stop or restart.
+/// crashed (a failed build waits for the fix), with its switch on. Asked every 2 s and after
+/// Dev's start, stop or restart: from what `Apps` holds; the config only for an app not
+/// seen yet, so nothing is read while no Rust or Go app runs.
 fn sync_watchers(app: &App) {
-    let up: std::collections::BTreeSet<String> = {
-        let mut apps = anvil::lock(&app.apps);
-        let crashed = apps.crashed();
-        let mut up = apps.names();
-        up.extend(crashed.into_iter().map(|(k, _)| k));
-        up.into_iter().collect()
+    let up = anvil::lock(&app.apps).plain_builds();
+    // Between a save's stop and start, an app keeps its watcher.
+    let restarting = anvil::lock(&app.rebuilding).now.clone();
+    let new: Vec<_> = {
+        let mut watchers = anvil::lock(&app.watchers);
+        watchers.retain(|name, (dir, _)| {
+            restarting.contains(name) || up.iter().any(|(n, d, _)| n == name && d == dir)
+        });
+        up.into_iter()
+            .filter(|(n, _, _)| !watchers.contains_key(n))
+            .collect()
     };
-    if up.is_empty() && anvil::lock(&app.watchers).is_empty() {
+    if new.is_empty() {
         return;
     }
     let Ok(cfg) = anvil::load() else {
         return;
     };
-    let want: Vec<Site> = last_sites(&cfg)
-        .iter()
-        .filter(|s| s.rebuild && up.contains(&s.name))
-        .cloned()
-        .collect();
+    let sites = last_sites(&cfg);
     let mut watchers = anvil::lock(&app.watchers);
-    watchers.retain(|name, (dir, _)| want.iter().any(|s| &s.name == name && &s.path == dir));
-    for s in want {
-        let Some(runtime) = anvil::apps::runtime(&s.kind) else {
-            continue;
+    for (name, dir, runtime) in new {
+        let on = sites.iter().any(|s| s.name == name && s.rebuild);
+        let w = if on {
+            let n = name.clone();
+            match anvil::rebuild::watch(&dir, runtime, move || rebuild(&n)) {
+                Ok(w) => Some(w),
+                // Not kept: the next look tries again.
+                Err(e) => {
+                    eprintln!("Anvil: Rebuild on save can't watch {}: {e}", dir.display());
+                    continue;
+                }
+            }
+        } else {
+            None
         };
-        if watchers.contains_key(&s.name) {
-            continue;
-        }
-        let name = s.name.clone();
-        let w = anvil::rebuild::watch(&s.path, runtime, move || rebuild(&name));
-        if let Err(e) = &w {
-            eprintln!(
-                "Anvil: Rebuild on save can't watch {}: {e}",
-                s.path.display()
-            );
-        }
-        watchers.insert(s.name, (s.path, w.ok()));
+        watchers.insert(name, (dir, w));
     }
 }
 
-/// A save in a watched app: Dev's Restart, unless the app was stopped meanwhile.
+/// A save in a watched app: its process restarts (not its tunnel, which goes through Caddy,
+/// where the address says it builds meanwhile), unless it was stopped, or Anvil quits.
 fn rebuild(name: &str) {
     let Some(h) = HANDLE.get() else {
         return;
     };
     let app = h.state::<App>();
-    let up = {
-        let mut apps = anvil::lock(&app.apps);
-        apps.running(name) || apps.crashed().iter().any(|(k, _)| k == name)
-    };
-    if let (true, Ok(cfg)) = (up, anvil::load()) {
-        run_app(&app, &cfg, name, "restart");
-        changed(h);
+    {
+        // With `stop_app`'s: a Stop is before (nothing to restart) or after (no start).
+        let mut r = anvil::lock(&app.rebuilding);
+        let up = {
+            let mut apps = anvil::lock(&app.apps);
+            apps.running(name) || apps.crashed().iter().any(|(k, _)| k == name)
+        };
+        if !up || r.off {
+            return;
+        }
+        r.now.insert(name.to_string());
     }
+    let stopping = anvil::lock(&app.apps).take_to_restart(name);
+    if let Some(s) = stopping {
+        s.wait(anvil::apps::GRACE);
+    }
+    anvil::lock(&app.app_errors).remove(name);
+    {
+        // Held through the start: a Stop or Quit meanwhile waits, then stops it.
+        let mut r = anvil::lock(&app.rebuilding);
+        let go = r.now.remove(name) && !r.off;
+        match anvil::load() {
+            Ok(cfg) if go => start_app(&app, &cfg, name),
+            _ => anvil::lock(&app.apps).restart_called_off(name),
+        }
+    }
+    sync_watchers(&app);
+    changed(h);
 }
 
 /// The Dev tab's output pane in characters, given with a start: COLUMNS and LINES of
@@ -2200,10 +2262,6 @@ fn set_app(
             None => Ok(()),
         }
     })?;
-    // Rebuild on save starts or stops watching a running app at once.
-    if rebuild.is_some() {
-        sync_watchers(&app);
-    }
     // A running app picks up a new kind, command or port by restarting.
     let restarted = restart && anvil::lock(&app.apps).running(&site);
     if restarted {
@@ -2214,6 +2272,12 @@ fn set_app(
     }
     if restarted {
         start_app(&app, &cfg, &site);
+    }
+    // Rebuild on save starts or stops watching a running app at once; a new kind may
+    // watch other files.
+    if rebuild.is_some() || reroute {
+        anvil::lock(&app.watchers).remove(&site);
+        sync_watchers(&app);
     }
     changed(&handle);
     applied(&app, restarted)
@@ -6074,7 +6138,14 @@ fn main() {
                                 let label = why.split(" stopped").next().unwrap_or("Web server");
                                 notify(&watch, &format!("{label} stopped"), &why);
                             }
-                            let crashed = anvil::lock(&state.apps).crashed();
+                            let crashed: Vec<_> = {
+                                let mut apps = anvil::lock(&state.apps);
+                                let all = apps.crashed();
+                                // A failed build says so on the app's address and dot.
+                                all.into_iter()
+                                    .filter(|(k, _)| apps.failed_build(k).is_none())
+                                    .collect()
+                            };
                             notify_crashes(&watch, &new_crashes(&mut seen, crashed));
                             // Rebuild on save follows apps started, stopped or switched elsewhere.
                             sync_watchers(&state);

@@ -328,7 +328,7 @@ function procEnd(name: string, r: ProcessRow): Node[] {
   // Running without a start time (no pid of ours, e.g. the site Caddy serves): no uptime.
   if (!r.crashed || r.running) return [el("span", "up", r.starting ? "starting" : r.running ? "running" : "stopped")];
   return [
-    el("span", "up bad", `${exitWord(r.crashed.code)} · ${ago(new Date(r.crashed.at * 1000))}`),
+    el("span", "up bad", `${r.failed ? "build failed" : exitWord(r.crashed.code)} · ${ago(new Date(r.crashed.at * 1000))}`),
     procBtn("Restart", `Restart ${r.name}`, () => late.restartProc?.(name, r.id)),
   ];
 }

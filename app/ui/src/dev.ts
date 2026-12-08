@@ -482,7 +482,7 @@ export function drawDev(name: string) {
   } else {
     const r = one.row!;
     // A crash says how it ended, as a one-off run's does.
-    const bad = r.crashed && !r.running ? [el("span", "dev-exit bad", exitWord(r.crashed.code))] : [];
+    const bad = r.crashed && !r.running ? [el("span", "dev-exit bad", r.failed ? "build failed" : exitWord(r.crashed.code))] : [];
     const actions = pane.heading(r.name, r.command, ...bad);
     if (r.running || r.crashed) {
       actions.append(procBtn("Restart", `Restart ${r.name}`, () => runProc(name, one, "restart")));

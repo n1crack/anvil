@@ -930,6 +930,8 @@ fn start(cfg: &Config) -> Result<()> {
         let _ = tx.send(());
     })?;
     services::migrate_files(cfg);
+    // An address a killed Anvil left saying an app builds: that app isn't running.
+    apps::clear_stale_pages();
     let mut services = services::Services::default();
     for (id, e) in services.start_enabled(cfg) {
         eprintln!("  {id}: {}", style::error(e));

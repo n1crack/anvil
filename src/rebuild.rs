@@ -21,9 +21,13 @@ pub fn relevant(runtime: &str, rel: &Path) -> bool {
         return false;
     };
     let name = name.as_str();
-    // Only the project's own target/ and vendor/: `src/target/` may be a module.
+    // A `target` folder is cargo's output, a nested crate's too, unless it's a module
+    // inside `src/`; `vendor` only the project's own.
     let skipped = |(i, d): (usize, &String)| {
-        d.starts_with('.') || d == "node_modules" || (i == 0 && (d == "target" || d == "vendor"))
+        d.starts_with('.')
+            || d == "node_modules"
+            || (d == "target" && !dirs[..i].iter().any(|a| a == "src"))
+            || (i == 0 && d == "vendor")
     };
     let temp = name.ends_with('~')
         || name.starts_with(".#")
@@ -66,6 +70,26 @@ impl Debounce {
     }
 }
 
+/// Whether `e`, under one of `roots`, rebuilds: a relevant file's contents, name or
+/// existence changed (not only its metadata: a chmod, `touch`, a Finder tag), or events were
+/// dropped, so anything may have.
+/// ponytail: FSEvents repeats a file's "created" for ~30 s, so a chmod of a file that new
+/// still rebuilds; compare contents if that ever matters.
+fn counts(e: &notify::Event, roots: &[PathBuf], runtime: &str) -> bool {
+    use notify::event::{EventKind, ModifyKind};
+    if e.need_rescan() {
+        return true;
+    }
+    !matches!(
+        e.kind,
+        EventKind::Access(_) | EventKind::Modify(ModifyKind::Metadata(_))
+    ) && e.paths.iter().any(|p| {
+        roots
+            .iter()
+            .any(|r| p.strip_prefix(r).is_ok_and(|rel| relevant(runtime, rel)))
+    })
+}
+
 /// An app's folder being watched; dropping it stops, a restart pending included.
 pub struct Watcher {
     _watcher: notify::RecommendedWatcher,
@@ -92,14 +116,6 @@ pub fn watch(
     .into_iter()
     .flatten()
     .collect();
-    let mine = move |e: &notify::Event| {
-        !matches!(e.kind, notify::EventKind::Access(_))
-            && e.paths.iter().any(|p| {
-                roots
-                    .iter()
-                    .any(|r| p.strip_prefix(r).is_ok_and(|rel| relevant(runtime, rel)))
-            })
-    };
     std::thread::spawn(move || {
         let mut d = Debounce::default();
         loop {
@@ -108,7 +124,7 @@ pub fn watch(
                 None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match got {
-                Ok(Ok(e)) if mine(&e) => d.change(Instant::now()),
+                Ok(Ok(e)) if counts(&e, &roots, runtime) => d.change(Instant::now()),
                 Err(RecvTimeoutError::Disconnected) => return,
                 _ => {}
             }
@@ -163,8 +179,42 @@ mod tests {
         ] {
             assert!(!yes(rt, p), "{rt} {p}");
         }
-        // Only the project's own target/ and vendor/ are build output and dependencies.
+        // A nested crate's target/ is build output; a `target` module in src/ isn't.
+        assert!(!yes("rust", "tools/gen/target/debug/build/x/out/gen.rs"));
         assert!(yes("rust", "src/target/mod.rs"));
+        assert!(yes("rust", "crates/db/src/target/mod.rs"));
+        assert!(yes("go", "internal/vendor/x.go"));
+    }
+
+    #[test]
+    fn contents_names_and_dropped_events_count_metadata_doesnt() {
+        use notify::event::{
+            CreateKind, DataChange, EventKind, Flag, MetadataKind, ModifyKind, RenameMode,
+        };
+        let roots = [PathBuf::from("/app")];
+        let at = |kind, p: &str| notify::Event::new(kind).add_path(PathBuf::from(p));
+        let data = EventKind::Modify(ModifyKind::Data(DataChange::Content));
+        assert!(counts(&at(data, "/app/src/main.rs"), &roots, "rust"));
+        let made = EventKind::Create(CreateKind::File);
+        assert!(counts(&at(made, "/app/src/new.rs"), &roots, "rust"));
+        let renamed = EventKind::Modify(ModifyKind::Name(RenameMode::Any));
+        assert!(counts(&at(renamed, "/app/main.go"), &roots, "go"));
+        for meta in [
+            MetadataKind::Any,
+            MetadataKind::Other,
+            MetadataKind::Ownership,
+            MetadataKind::Extended,
+        ] {
+            let e = at(
+                EventKind::Modify(ModifyKind::Metadata(meta)),
+                "/app/src/main.rs",
+            );
+            assert!(!counts(&e, &roots, "rust"), "{meta:?}");
+        }
+        assert!(!counts(&at(data, "/app/README.md"), &roots, "rust"));
+        assert!(!counts(&at(data, "/elsewhere/src/main.rs"), &roots, "rust"));
+        let dropped = at(EventKind::Other, "/app").set_flag(Flag::Rescan);
+        assert!(counts(&dropped, &roots, "rust"));
     }
 
     #[test]

@@ -5,7 +5,7 @@
 use crate::platform::OwnGroup;
 use crate::{Config, Site, Stopping, home, kill_orphans, runtimes};
 use anyhow::{Context, Result, bail};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
@@ -810,7 +810,7 @@ fn page_html(name: &str, page: &Page) -> String {
     )
 }
 
-const PAGE_STYLE: &str = "body{margin:0;padding:8px;font:15px -apple-system,system-ui;display:grid;place-items:center;height:90vh;color:#444}p{color:inherit}pre{margin:14px 0;padding:10px 14px;border-radius:6px;background:#f3f1ef;color:#333;font:13px/1.5 ui-monospace,\"SF Mono\",Menlo,monospace;text-align:left;white-space:pre}pre b{font-weight:600;color:#b3261e}@media (prefers-color-scheme:dark){body{background:#1c1b1a;color:#cfcac5}pre{background:#2a2826;color:#e6e1dc}pre b{color:#ff8a80}}";
+const PAGE_STYLE: &str = "body{margin:0;padding:8px;font:15px -apple-system,system-ui;display:grid;place-items:center;height:90vh;color:#444}p{color:inherit}pre{margin:14px 0;padding:10px 14px;border-radius:6px;background:#f3f1ef;color:#333;font:13px/1.5 ui-monospace,\"SF Mono\",Menlo,monospace;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-width:min(90vw,960px)}pre b{font-weight:600;color:#b3261e}@media (prefers-color-scheme:dark){body{background:#1c1b1a;color:#cfcac5}pre{background:#2a2826;color:#e6e1dc}pre b{color:#ff8a80}}";
 
 /// Replace the app's page at once (Caddy never reads half of one); with `keep`, only make
 /// one when there is none.
@@ -923,7 +923,16 @@ fn clear_stale_in(home: &Path) {
                 .and_then(|l| l.set_len(0));
         }
     }
-    // A killed Anvil may have left an app's address saying it builds.
+    clear_stale_pages_in(home);
+}
+
+/// An app's address that no Anvil runs says not running, not "building" (a killed Anvil's
+/// left over): the CLI's `anvil start` and the app's start.
+pub fn clear_stale_pages() {
+    clear_stale_pages_in(&home());
+}
+
+fn clear_stale_pages_in(home: &Path) {
     for f in fs::read_dir(home.join("run").join("pages"))
         .into_iter()
         .flatten()
@@ -1001,7 +1010,7 @@ pub struct Apps {
     /// The folder each child was started in.
     dirs: BTreeMap<String, PathBuf>,
     /// Keys of `children` that are an app's other processes, not apps.
-    processes: std::collections::BTreeSet<String>,
+    processes: BTreeSet<String>,
     /// Keys of `processes` started by `run_once`, with the script's name: they are meant to end.
     once: BTreeMap<String, String>,
     /// How children that ended without `stop` ended, until stopped or started again.
@@ -1021,6 +1030,8 @@ struct Build {
     /// How long its output was when last read.
     read: u64,
     page: Page,
+    /// Unix seconds when `page` last changed.
+    since: u64,
 }
 
 /// COLUMNS and LINES when the UI hasn't said (autostart): Laravel's and Symfony's
@@ -1040,6 +1051,12 @@ impl Default for Apps {
     fn default() -> Self {
         Apps::in_home(home())
     }
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Keys whose folder is gone: one `stat` each, the cheap sign that a site vanished.
@@ -1091,9 +1108,7 @@ impl Apps {
             if let Some(dir) = self.dirs.get(name) {
                 clear_vite_hot(dir);
             }
-            let at = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs());
+            let at = unix_now();
             self.exits.insert(name.to_string(), Exit { code, at });
         }
         // A Rust or Go app's address: why it ended (a failed build, else not running); under
@@ -1114,6 +1129,7 @@ impl Apps {
                 if page != b.page {
                     write_page(&self.home, name, &page, false);
                     b.page = page;
+                    b.since = unix_now();
                 }
             }
         }
@@ -1127,6 +1143,34 @@ impl Apps {
             .iter()
             .filter(|(k, b)| matches!(b.page, Page::Failed(..)) && self.children.contains_key(*k))
             .map(|(k, _)| k.clone())
+            .collect()
+    }
+
+    /// The first error of `name`'s latest build, with where, when it failed (`Page::Failed`),
+    /// and since when: what its row says, and why no crash notification does.
+    pub fn failed_build(&self, name: &str) -> Option<(String, u64)> {
+        let b = self.builds.get(name)?;
+        let Page::Failed(error, at) = &b.page else {
+            return None;
+        };
+        let line = at
+            .as_ref()
+            .map_or(error.clone(), |at| format!("{error} ({at})"));
+        Some((line, b.since))
+    }
+
+    /// Plain Rust and Go apps that run or ended on their own, with their folder and
+    /// runtime: what Rebuild on save watches. Read from memory: asked every 2 s.
+    pub fn plain_builds(&self) -> Vec<(String, PathBuf, &'static str)> {
+        self.builds
+            .iter()
+            .filter(|(k, b)| {
+                !b.watcher && (self.children.contains_key(*k) || self.exits.contains_key(*k))
+            })
+            .filter_map(|(k, b)| {
+                let dir = self.dirs.get(k)?.clone();
+                Some((k.clone(), dir, if b.rust { "rust" } else { "go" }))
+            })
             .collect()
     }
 
@@ -1275,6 +1319,7 @@ impl Apps {
                 watcher: is_laravel_native(&site.kind),
                 read: 0,
                 page: Page::Building,
+                since: unix_now(),
             };
             self.builds.insert(site.name.clone(), build);
         }
@@ -1369,10 +1414,7 @@ impl Apps {
         self.exits.remove(key);
         self.dirs.insert(key.to_string(), dir.to_path_buf());
         self.children.insert(key.to_string(), child);
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        self.started.insert(key.to_string(), now);
+        self.started.insert(key.to_string(), unix_now());
         Ok(())
     }
 
@@ -1395,8 +1437,26 @@ impl Apps {
     /// Forget `name` and hand back its process to stop with `Stopping::wait` once the
     /// lock on `Apps` is released: a shutdown can take 5 s.
     pub fn take(&mut self, name: &str) -> Option<Stopping> {
-        if self.builds.remove(name).is_some() {
+        self.take_showing(name, &Page::NotRunning)
+    }
+
+    /// `take` for a start that follows (Rebuild on save): meanwhile a Rust or Go app's
+    /// address says it builds, and asks again.
+    pub fn take_to_restart(&mut self, name: &str) -> Option<Stopping> {
+        self.take_showing(name, &Page::Building)
+    }
+
+    /// The start after `take_to_restart` was called off (a Stop or Quit meanwhile): the
+    /// address says not running, unless the app was started again since.
+    pub fn restart_called_off(&self, name: &str) {
+        if !self.builds.contains_key(name) {
             write_page(&self.home, name, &Page::NotRunning, false);
+        }
+    }
+
+    fn take_showing(&mut self, name: &str, page: &Page) -> Option<Stopping> {
+        if self.builds.remove(name).is_some() {
+            write_page(&self.home, name, page, false);
         }
         self.processes.remove(name);
         self.once.remove(name);
@@ -1436,7 +1496,13 @@ impl Apps {
 
     /// `take` every app and process, to stop together with `stop_all`.
     pub fn take_all(&mut self) -> Vec<Stopping> {
-        let names: Vec<String> = self.children.keys().cloned().collect();
+        // A Rust or Go app whose build failed has no process, but its page says so.
+        let names: BTreeSet<String> = self
+            .children
+            .keys()
+            .chain(self.builds.keys())
+            .cloned()
+            .collect();
         names.iter().filter_map(|n| self.take(n)).collect()
     }
 
@@ -1704,6 +1770,7 @@ mod tests {
             watcher,
             read: 0,
             page: Page::Building,
+            since: 0,
         };
         // `cargo run` whose build fails ends: its first error, until it's stopped.
         fs::write(dir.join("out"), CARGO_FAILED).unwrap();
@@ -1714,8 +1781,32 @@ mod tests {
         assert!(!apps.running("shop"));
         assert!(page().contains("<h2>shop failed to build</h2><pre><b>error[E0425]</b>"));
         assert!(apps.failed_builds().is_empty(), "a crash already");
-        assert!(apps.take("shop").is_none());
+        let (error, since) = apps.failed_build("shop").unwrap();
+        assert_eq!(
+            error,
+            "error[E0425]: cannot find value `y` in this scope (src/main.rs:6:5)"
+        );
+        assert!(since > 0);
+        // Crashed, it's still watched: a save rebuilds it.
+        assert_eq!(apps.plain_builds(), [("shop".into(), dir.clone(), "rust")]);
+        // Stopping everything (Quit, the CLI's end) says not running, crashed apps too.
+        assert!(apps.take_all().is_empty());
         assert!(page().contains("<h2>shop is not running</h2>"));
+        assert!(apps.plain_builds().is_empty());
+
+        // A save's restart: building between the stop and the start; called off, not
+        // running, unless it was started again meanwhile.
+        apps.spawn("shop", &dir, "exec sleep 30", vec![], false)
+            .unwrap();
+        apps.builds.insert("shop".into(), build(false));
+        apps.take_to_restart("shop").unwrap().wait(GRACE);
+        assert!(page().contains("<h2>shop is building</h2>"));
+        apps.builds.insert("shop".into(), build(false));
+        apps.restart_called_off("shop");
+        assert!(page().contains("shop is building"));
+        apps.builds.remove("shop");
+        apps.restart_called_off("shop");
+        assert!(page().contains("shop is not running"));
 
         // Under nodemon it lives on: failed, then building again on the next start.
         fs::write(
@@ -1729,7 +1820,10 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert!(apps.running("shop"));
         assert_eq!(apps.failed_builds(), ["shop"]);
+        assert!(apps.failed_build("shop").is_some());
         assert!(page().contains("shop failed to build"));
+        // Its own watcher rebuilds it.
+        assert!(apps.plain_builds().is_empty());
         use std::io::Write;
         fs::OpenOptions::new()
             .append(true)

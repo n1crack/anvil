@@ -35,6 +35,7 @@ const mockSite = (name, kind, extra = {}) => ({
   dumps: true,
   can_dump: kind === "laravel",
   packages_pinned: null,
+  rebuild: false,
   worktree_of: null,
   branch: null,
   aliases: [],
@@ -187,8 +188,10 @@ const mockRow = (o) => ({
   pid: null,
   started: null,
   crashed: null,
+  failed: false,
   ...o,
 });
+window.mockRow = mockRow;
 const mockContainer = (service, state, o = {}) => ({ service, state, health: null, ports: [], exit_code: null, ...o });
 window.mockOv = {
   notes: { rows: [], commands: [], containers: null, docker_error: null, hidden: [] },
@@ -1254,7 +1257,9 @@ const mockHandle = (cmd, a) => {
       const site = mockSnap.sites.find((x) => x.name === a.site);
       if (a.command) Object.assign(site, { command: a.command, command_custom: true });
       if (a.port) site.port = a.port;
-      const restarted = !("autostart" in a) && ["running", "starting", "crashed"].includes(mockSnap.app_states[a.site]);
+      if ("rebuild" in a) site.rebuild = a.rebuild;
+      const restarted =
+        !("autostart" in a) && !("rebuild" in a) && ["running", "starting", "crashed"].includes(mockSnap.app_states[a.site]);
       return { ...mockSnap, restarted };
     }
     case "set_site_ini": {

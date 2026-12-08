@@ -3616,6 +3616,86 @@ describe("run settings", () => {
     }
   });
 
+  test("Rebuild on save: a switch for plain Rust and Go apps, with their kind's files, saved when turned", async () => {
+    w.mockSnap.sites.push(w.mockSite("tracker", "rust", { rebuild: true }), w.mockSite("svc", "go"), w.mockSite("ferris", "laravel-rust"));
+    w.mockSnap.kinds.push(["rust", "Rust"], ["go", "Go"], ["laravel-rust", "Laravel Rust"]);
+    const state = async () => {
+      await (await import("../src/app")).call("state");
+      await wait(40);
+    };
+    const row = () => $("#site .rebuild-row");
+    const box = () => $("#site #app-rebuild") as HTMLInputElement;
+    try {
+      await state();
+      await select("tracker");
+      $('.tabs [data-tab="settings"]').click();
+      expect(row().querySelector("label")!.textContent).toBe("Rebuild on save");
+      expect(row().querySelector(".rebuild-hint")!.textContent).toBe(
+        "Rebuilds and restarts the app when you save a .rs file, Cargo.toml or .env.",
+      );
+      expect(box().checked).toBe(true);
+      box().checked = false;
+      box().dispatchEvent(new Event("change"));
+      await wait(40);
+      expect(calls("set_app").at(-1)![1]).toEqual({ site: "tracker", rebuild: false });
+      expect(box().checked).toBe(false);
+      await select("svc");
+      expect(row().querySelector(".rebuild-hint")!.textContent).toBe(
+        "Rebuilds and restarts the app when you save a .go file, go.mod or .env.",
+      );
+      // Laravel Rust and Go rebuild under their own watcher; Node apps under theirs.
+      await select("ferris");
+      expect(row()).toBeNull();
+      await select("vuefinder");
+      expect(row()).toBeNull();
+    } finally {
+      $('.tabs [data-tab="overview"]').click();
+      w.mockSnap.sites.splice(-3);
+      w.mockSnap.kinds.splice(-3);
+      await state();
+    }
+  });
+
+  test("an app whose build failed: its row is red and says so, with the first error", async () => {
+    w.mockSnap.sites.push(w.mockSite("tracker", "rust", { command: "cargo run", port: 41000 }));
+    w.mockSnap.kinds.push(["rust", "Rust"]);
+    w.mockOv.tracker = {
+      rows: [
+        w.mockRow({
+          name: "server",
+          command: "cargo run",
+          source: "anvil",
+          server: true,
+          kind: "server",
+          main: true,
+          port: 41000,
+          crashed: { code: null, at: Math.floor(Date.now() / 1000) - 5 },
+          failed: true,
+          last: "error[E0425]: cannot find value `y` in this scope (src/main.rs:6:5)",
+        }),
+      ],
+      commands: [],
+      containers: null,
+      docker_error: null,
+      hidden: [],
+    };
+    try {
+      await (await import("../src/app")).call("state");
+      await select("tracker");
+      const proc = $(".run-card .proc");
+      expect(proc.classList.contains("crashed")).toBe(true);
+      expect(proc.querySelector(".dot")!.className).toBe("dot bad");
+      // Not "ended by a signal": a Laravel app's watcher still runs.
+      expect(proc.querySelector(".proc-end .up")!.textContent).toMatch(/^build failed · /);
+      expect($(".run-card .run-card-count").textContent).toBe("1 crashed");
+    } finally {
+      delete w.mockOv.tracker;
+      w.mockSnap.sites.pop();
+      w.mockSnap.kinds.pop();
+      await (await import("../src/app")).call("state");
+    }
+  });
+
   test("a change that restarts the running app says so beside the field; stopped, nothing; refused, why", async () => {
     const state = async () => {
       await (await import("../src/app")).call("state");

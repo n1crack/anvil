@@ -220,6 +220,8 @@ export interface ProcessRow extends Process {
   /** Unix seconds. */
   started: number | null;
   crashed: Exit | null;
+  /** The app's own row: its latest build failed (`last` is the first error). */
+  failed: boolean;
 }
 
 export interface CommandChip {
