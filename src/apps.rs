@@ -1402,7 +1402,7 @@ impl Apps {
         let child = cmd
             .spawn()
             .with_context(|| format!("failed to start {key}"))?;
-        drop(cmd); // its copies of the terminal: the reader sees it close
+        drop(cmd); // its copies of the terminal
         if let Some(pty) = pty {
             pty.copy_to(log, child.id());
         }

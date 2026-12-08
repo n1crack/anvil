@@ -95,14 +95,22 @@ impl Pty {
         use nix::poll::{PollFd, PollFlags, poll};
         use std::os::fd::AsFd;
         use std::time::{Duration, Instant};
-        drop(self.slave); // only the child's copies are left
-        let master = fs::File::from(self.master);
+        let (master, slave) = (fs::File::from(self.master), self.slave);
         std::thread::spawn(move || {
+            // Its own copy of the terminal stays open while it reads: as the last copy
+            // closes, macOS holds the exit about half a second for what nobody read yet,
+            // then throws it away, and on a busy Mac this thread can wait that long to run.
+            let _slave = slave;
             let mut buf = [0u8; 16384];
             let mut gone: Option<Instant> = None;
-            // ponytail: `alive` asks by pid; a pid reused right after the reap keeps this
-            // reading until EOF or that process ends, which is harmless.
+            // ponytail: `alive` asks by pid: this reads until the child is reaped (the app's
+            // polls do) and 300 ms more; a pid reused right after the reap keeps it reading
+            // until that process ends, which is harmless.
             while gone.is_none_or(|t| t.elapsed() < Duration::from_millis(300)) {
+                // Before the poll: what the child wrote before it ended is still read.
+                if gone.is_none() && !alive(pid) {
+                    gone = Some(Instant::now());
+                }
                 let mut fds = [PollFd::new(master.as_fd(), PollFlags::POLLIN)];
                 match poll(&mut fds, 100u16) {
                     Ok(0) | Err(nix::errno::Errno::EINTR) => {}
@@ -114,12 +122,9 @@ impl Pty {
                             }
                         }
                         Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                        // EOF; on Linux EIO once the last copy of the slave is closed.
+                        // No EOF while `_slave` is open: an error.
                         _ => break,
                     },
-                }
-                if gone.is_none() && !alive(pid) {
-                    gone = Some(Instant::now());
                 }
             }
         });
