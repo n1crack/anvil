@@ -3688,7 +3688,22 @@ describe("run settings", () => {
       // Not "ended by a signal": a Laravel app's watcher still runs.
       expect(proc.querySelector(".proc-end .up")!.textContent).toMatch(/^build failed · /);
       expect($(".run-card .run-card-count").textContent).toBe("1 crashed");
+      // Dev: a plain app's ended, so ✕ dismisses; a Laravel app's watcher runs on, so ■ stops.
+      const button = (label: string) => $$(".dev-head button").find((b) => b.getAttribute("aria-label") === label);
+      $('.tabs [data-tab="dev"]').click();
+      await wait(80);
+      $('.dev-item[data-key="app"]').click();
+      await wait(80);
+      expect($(".dev-head .dev-exit.bad").textContent).toBe("build failed");
+      expect(button("Dismiss server")).toBeTruthy();
+      w.mockOv.tracker.rows[0].pid = 4242;
+      await (await import("../src/app")).call("state");
+      $('.dev-item[data-key="app"]').click();
+      await wait(80);
+      expect(button("Dismiss server")).toBeUndefined();
+      expect(button("Stop server")).toBeTruthy();
     } finally {
+      $('.tabs [data-tab="overview"]').click();
       delete w.mockOv.tracker;
       w.mockSnap.sites.pop();
       w.mockSnap.kinds.pop();

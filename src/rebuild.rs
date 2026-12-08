@@ -13,28 +13,17 @@ const QUIET: Duration = Duration::from_millis(300);
 /// (`rust` or `go`): its sources, manifests and .env, not build output, dependencies,
 /// hidden folders or editors' temp files.
 pub fn relevant(runtime: &str, rel: &Path) -> bool {
-    let parts: Vec<String> = rel
-        .iter()
-        .map(|p| p.to_string_lossy().into_owned())
-        .collect();
+    let parts = parts(rel);
     let Some((name, dirs)) = parts.split_last() else {
         return false;
     };
     let name = name.as_str();
-    // A `target` folder is cargo's output, a nested crate's too, unless it's a module
-    // inside `src/`; `vendor` only the project's own.
-    let skipped = |(i, d): (usize, &String)| {
-        d.starts_with('.')
-            || d == "node_modules"
-            || (d == "target" && !dirs[..i].iter().any(|a| a == "src"))
-            || (i == 0 && d == "vendor")
-    };
     let temp = name.ends_with('~')
         || name.starts_with(".#")
         || name.ends_with(".swp")
         || name.ends_with(".swx")
         || name == "4913";
-    if temp || dirs.iter().enumerate().any(skipped) {
+    if temp || skipped(runtime, dirs) {
         return false;
     }
     let (ext, files) = match runtime {
@@ -43,6 +32,24 @@ pub fn relevant(runtime: &str, rel: &Path) -> bool {
         _ => return false,
     };
     name.ends_with(ext) || files.contains(&name)
+}
+
+fn parts(rel: &Path) -> Vec<String> {
+    rel.iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// Whether the folder `dirs`, inside the app's, holds none of its sources: build output,
+/// dependencies, hidden folders. A Rust app's `target` is cargo's output at any depth (a
+/// nested crate's), unless it's a module inside `src/`; `vendor` is only the project's own.
+fn skipped(runtime: &str, dirs: &[String]) -> bool {
+    dirs.iter().enumerate().any(|(i, d)| {
+        d.starts_with('.')
+            || d == "node_modules"
+            || (i == 0 && (d == "target" || d == "vendor"))
+            || (runtime == "rust" && d == "target" && !dirs[..i].iter().any(|a| a == "src"))
+    })
 }
 
 /// When the restart is due: `QUIET` after the last relevant change.
@@ -72,22 +79,32 @@ impl Debounce {
 
 /// Whether `e`, under one of `roots`, rebuilds: a relevant file's contents, name or
 /// existence changed (not only its metadata: a chmod, `touch`, a Finder tag), or events were
-/// dropped, so anything may have.
+/// dropped where sources may be (not in target/ under a build's load).
 /// ponytail: FSEvents repeats a file's "created" for ~30 s, so a chmod of a file that new
 /// still rebuilds; compare contents if that ever matters.
 fn counts(e: &notify::Event, roots: &[PathBuf], runtime: &str) -> bool {
     use notify::event::{EventKind, ModifyKind};
+    let under = |p: &PathBuf| {
+        roots
+            .iter()
+            .find_map(|r| p.strip_prefix(r).ok().map(Path::to_path_buf))
+    };
     if e.need_rescan() {
-        return true;
+        // inotify's overflow names no folder.
+        return e.paths.is_empty()
+            || e.paths
+                .iter()
+                .filter_map(under)
+                .any(|rel| !skipped(runtime, &parts(&rel)));
     }
     !matches!(
         e.kind,
         EventKind::Access(_) | EventKind::Modify(ModifyKind::Metadata(_))
-    ) && e.paths.iter().any(|p| {
-        roots
-            .iter()
-            .any(|r| p.strip_prefix(r).is_ok_and(|rel| relevant(runtime, rel)))
-    })
+    ) && e
+        .paths
+        .iter()
+        .filter_map(under)
+        .any(|rel| relevant(runtime, &rel))
 }
 
 /// An app's folder being watched; dropping it stops, a restart pending included.
@@ -184,6 +201,9 @@ mod tests {
         assert!(yes("rust", "src/target/mod.rs"));
         assert!(yes("rust", "crates/db/src/target/mod.rs"));
         assert!(yes("go", "internal/vendor/x.go"));
+        // Go builds nothing into target/: a package may be named so.
+        assert!(yes("go", "internal/target/deploy.go"));
+        assert!(!yes("go", "target/x.go"));
     }
 
     #[test]
@@ -213,8 +233,15 @@ mod tests {
         }
         assert!(!counts(&at(data, "/app/README.md"), &roots, "rust"));
         assert!(!counts(&at(data, "/elsewhere/src/main.rs"), &roots, "rust"));
-        let dropped = at(EventKind::Other, "/app").set_flag(Flag::Rescan);
-        assert!(counts(&dropped, &roots, "rust"));
+        let dropped = |p: &str| at(EventKind::Other, p).set_flag(Flag::Rescan);
+        assert!(counts(&dropped("/app"), &roots, "rust"));
+        assert!(counts(&dropped("/app/src/db"), &roots, "rust"));
+        let overflow = notify::Event::new(EventKind::Other).set_flag(Flag::Rescan);
+        assert!(counts(&overflow, &roots, "rust"));
+        // Where a build writes thousands of files, or out of the app: no restart.
+        assert!(!counts(&dropped("/app/target/debug/deps"), &roots, "rust"));
+        assert!(!counts(&dropped("/app/.git"), &roots, "rust"));
+        assert!(!counts(&dropped("/elsewhere"), &roots, "rust"));
     }
 
     #[test]

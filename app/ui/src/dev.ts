@@ -486,10 +486,10 @@ export function drawDev(name: string) {
     const actions = pane.heading(r.name, r.command, ...bad);
     if (r.running || r.crashed) {
       actions.append(procBtn("Restart", `Restart ${r.name}`, () => runProc(name, one, "restart")));
-      // ■ stops; a crashed one has nothing to stop, so its ✕ only dismisses the crash.
-      actions.append(
-        procBtn(icon(r.running ? "stop" : "x"), r.running ? `Stop ${r.name}` : `Dismiss ${r.name}`, () => runProc(name, one, "stop")),
-      );
+      // ■ stops what runs; a crashed one has nothing to stop, so its ✕ only dismisses the
+      // crash. A Laravel Rust or Go app's failed build leaves its watcher running: ■.
+      const alive = r.running || (r.failed && r.pid != null);
+      actions.append(procBtn(icon(alive ? "stop" : "x"), alive ? `Stop ${r.name}` : `Dismiss ${r.name}`, () => runProc(name, one, "stop")));
     } else {
       const start = procBtn([icon("start"), "Start"], `Start ${r.name}`, () => runProc(name, one, "start"));
       start.classList.add("dev-head-start");

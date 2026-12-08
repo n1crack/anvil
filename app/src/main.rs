@@ -48,12 +48,21 @@ struct App {
     /// Apps shared through a tunnel (Settings › Features › Tunnel).
     shares: Mutex<anvil::tunnel::Shares>,
     /// Rebuild on save (`sync_watchers`): each plain Rust or Go app that runs or crashed,
-    /// with its folder and watcher, `None` when its switch is off.
-    watchers: Mutex<Watchers>,
+    /// with its folder and watch.
+    watchers: Mutex<std::collections::BTreeMap<String, (std::path::PathBuf, Watch)>>,
 }
 
-type Watchers =
-    std::collections::BTreeMap<String, (std::path::PathBuf, Option<anvil::rebuild::Watcher>)>;
+enum Watch {
+    /// Held for its drop, which stops it.
+    On(#[allow(dead_code)] anvil::rebuild::Watcher),
+    /// Its switch is off.
+    Off,
+    /// Its folder couldn't be watched (said once): tried again `RETRY` later, or at its
+    /// next start.
+    Failed(std::time::Instant),
+}
+
+const RETRY: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[derive(Default)]
 struct Rebuilds {
@@ -1992,15 +2001,17 @@ fn restore_processes(app: &App, cfg: &Config, keys: &[String]) {
 /// Stop an app or process without keeping `apps` locked while it shuts down (up to 5 s).
 fn stop_app(app: &App, key: &str) {
     // A save's restart under way doesn't start it again: one starting now is done first.
-    let stopping = {
+    // Its process is the restart's to stop then, but the tunnel still ends here.
+    let (stopping, restarting) = {
         let mut r = anvil::lock(&app.rebuilding);
-        r.now.remove(key);
-        anvil::lock(&app.apps).take(key)
+        let restarting = r.now.remove(key);
+        (anvil::lock(&app.apps).take(key), restarting)
     };
-    let Some(s) = stopping else {
-        return;
-    };
-    s.wait(anvil::apps::GRACE);
+    match stopping {
+        Some(s) => s.wait(anvil::apps::GRACE),
+        None if restarting => {}
+        None => return,
+    }
     // The app's own server, or its Octane, stopped: so does its tunnel. (A PHP app's
     // own key runs nothing; Caddy serves it.)
     let site = key
@@ -2119,10 +2130,17 @@ fn sync_watchers(app: &App) {
     let up = anvil::lock(&app.apps).plain_builds();
     // Between a save's stop and start, an app keeps its watcher.
     let restarting = anvil::lock(&app.rebuilding).now.clone();
+    let mut retry = std::collections::BTreeSet::new();
     let new: Vec<_> = {
         let mut watchers = anvil::lock(&app.watchers);
-        watchers.retain(|name, (dir, _)| {
-            restarting.contains(name) || up.iter().any(|(n, d, _)| n == name && d == dir)
+        watchers.retain(|name, (dir, w)| {
+            let keep =
+                restarting.contains(name) || up.iter().any(|(n, d, _)| n == name && d == dir);
+            if keep && matches!(w, Watch::Failed(at) if at.elapsed() >= RETRY) {
+                retry.insert(name.clone());
+                return false;
+            }
+            keep
         });
         up.into_iter()
             .filter(|(n, _, _)| !watchers.contains_key(n))
@@ -2141,15 +2159,16 @@ fn sync_watchers(app: &App) {
         let w = if on {
             let n = name.clone();
             match anvil::rebuild::watch(&dir, runtime, move || rebuild(&n)) {
-                Ok(w) => Some(w),
-                // Not kept: the next look tries again.
+                Ok(w) => Watch::On(w),
                 Err(e) => {
-                    eprintln!("Anvil: Rebuild on save can't watch {}: {e}", dir.display());
-                    continue;
+                    if !retry.contains(&name) {
+                        eprintln!("Anvil: Rebuild on save can't watch {}: {e}", dir.display());
+                    }
+                    Watch::Failed(std::time::Instant::now())
                 }
             }
         } else {
-            None
+            Watch::Off
         };
         watchers.insert(name, (dir, w));
     }
