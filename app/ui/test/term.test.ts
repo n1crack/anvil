@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
-import { ansi, clean, colorize } from "../src/term";
+import { ansi, clean, colorize, type LinkApp } from "../src/term";
 
 describe("clean", () => {
   test("keeps what a terminal would show after \\r and backspaces", () => {
@@ -238,5 +238,74 @@ describe("links", () => {
     expect(document.documentElement.classList.contains("link-mod")).toBe(true);
     dispatchEvent(new KeyboardEvent("keyup", { key: "Meta" }));
     expect(document.documentElement.classList.contains("link-mod")).toBe(false);
+  });
+});
+
+describe("file locations", () => {
+  const app: LinkApp = { site: "shop", path: "/Users/dev/shop", editor: "Zed" };
+  const links = (text: string, a: LinkApp | null = app) => {
+    const div = document.createElement("div");
+    div.append(colorize(text, undefined, a ?? undefined));
+    return [...div.querySelectorAll<HTMLElement>(".term-link")].map((l): Record<string, string> => ({
+      ...l.dataset,
+      text: l.textContent!,
+      title: l.title,
+    }));
+  };
+  const file = (text: string) => links(text).map((l) => `${l.file}:${l.line}`);
+
+  test("rustc, panics, Go, PHP and Node locations link to the app's file and line", () => {
+    expect(file("  --> src/bin/api.rs:1:12")).toEqual(["src/bin/api.rs:1"]);
+    expect(file("   ::: src/lib.rs:3:5")).toEqual(["src/lib.rs:3"]);
+    expect(file("thread 'main' panicked at src/main.rs:5:9:")).toEqual(["src/main.rs:5"]);
+    expect(file("./main.go:4:2: undefined: y")).toEqual(["main.go:4"]);
+    expect(file("handlers/user.go:12:9: cannot use x")).toEqual(["handlers/user.go:12"]);
+    expect(file("Parse error in /Users/dev/shop/index.php:3")).toEqual(["index.php:3"]);
+    expect(file("Warning: x in /Users/dev/shop/app/x.php on line 12")).toEqual(["app/x.php:12"]);
+    expect(file("    at fn (/Users/dev/shop/server/x.js:42:7)")).toEqual(["server/x.js:42"]);
+  });
+  test("the link is the location, with a tooltip naming the editor, on a colored line too", () => {
+    const [l] = links("\x1b[1m\x1b[94m--> \x1b[0msrc/bin/api.rs:1:12 and more");
+    expect(l).toMatchObject({ text: "src/bin/api.rs:1:12", site: "shop", editor: "Zed", file: "src/bin/api.rs", line: "1" });
+    expect(l.title).toMatch(/open in Zed$/);
+  });
+  test("dependencies, the toolchain and anything outside the app don't link", () => {
+    for (const t of [
+      "at /Users/dev/shop/vendor/laravel/x.php:10",
+      "at /Users/dev/shop/node_modules/x/y.js:1:2",
+      "--> vendor/x/y.php:3",
+      "--> /Users/me/.cargo/registry/src/index.crates.io-1/serde-1.0/src/lib.rs:1:1",
+      "--> /rustc/abc123/library/core/src/option.rs:2:5",
+      "/usr/local/go/src/fmt/print.go:12:3",
+      "/Users/dev/other/src/main.rs:1:1",
+      "--> ../elsewhere/src/main.rs:1:1",
+      "--> registry/src/foo.rs",
+    ])
+      expect(links(t), t).toEqual([]);
+  });
+  test("a line with a URL and a file links both, and a URL's own :port isn't a file", () => {
+    expect(links("see https://example.com/docs and src/main.rs:5:9").map((l) => l.url ?? l.file)).toEqual([
+      "https://example.com/docs",
+      "src/main.rs",
+    ]);
+    expect(links("http://localhost:5173/src/main.js:12")).toHaveLength(1);
+  });
+  test("no app or no editor: no file links, URLs still link", () => {
+    expect(links("src/main.rs:5:9", null)).toEqual([]);
+    expect(links("src/main.rs:5:9", { ...app, editor: "" })).toEqual([]);
+    expect(links("http://a.dev/x src/main.rs:5:9", { ...app, editor: undefined }).map((l) => l.url)).toEqual(["http://a.dev/x"]);
+  });
+  test("5,000 lines of cargo output are colored in well under a second", () => {
+    const sample = [
+      "   Compiling serde v1.0.229",
+      "error[E0425]: cannot find value `x`",
+      "  --> src/bin/api.rs:1:12",
+      "    Finished `dev` profile in 3.41s",
+      "INFO listening on http://127.0.0.1:8080",
+    ];
+    const lines = Array.from({ length: 5000 }, (_, i) => sample[i % sample.length]);
+    const t = performance.now();
+    for (const l of lines) colorize(l, undefined, app);
+    expect(performance.now() - t).toBeLessThan(1000);
   });
 });

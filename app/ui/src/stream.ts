@@ -1,10 +1,10 @@
-import { el, mode, selected, tab, whenSettled } from "./app";
+import { el, mode, selected, snap, tab, whenSettled } from "./app";
 import { termOut } from "./console";
 import { icon } from "./icons";
 import { shown } from "./live";
 import { loadProcs, procBtn, procLoading } from "./processes";
 import { listSplitter } from "./split";
-import { type Sgr, clean, colorize } from "./term";
+import { type LinkApp, type Sgr, clean, colorize } from "./term";
 
 /* The pane the Dev and Containers tabs share: a toolbar, a list of entries on the left
  * (All first) and the chosen one's output live on the right, with its header, an empty
@@ -191,14 +191,20 @@ export function streamPane(o: {
   return { box, bar, main, list, head, term, empty, syncEmpty, pick, entry, attach, heading, notice, push, shownTab, poll };
 }
 
+/** The app's files in output link to the editor from Settings: none without one. */
+export function linkApp(site: string): LinkApp | undefined {
+  const path = snap.sites.find((x) => x.name === site)?.path;
+  return path && snap.editor ? { site, path, editor: snap.editor } : undefined;
+}
+
 /** One line of output, its style carried on in `s`; in All (`width` ≥ 0), tagged with its
- * entry's name in its color. */
-export function line(x: { key: string; name: string; color: string }, text: string, s: Sgr, width: number) {
+ * entry's name in its color. `app`: where the file locations in it point. */
+export function line(x: { key: string; name: string; color: string }, text: string, s: Sgr, width: number, app?: LinkApp) {
   const d = el("div", "dev-line");
   d.dataset.key = x.key;
   // The text in its own column, so a wrapped line stays right of the tag.
   const body = el("span", "dev-text");
-  body.append(colorize(clean(text, true), s));
+  body.append(colorize(clean(text, true), s, app));
   if (width >= 0) d.append(el("span", `dev-tag ${x.color}`.trim(), `${x.name.padEnd(width)} │ `));
   d.append(body);
   return d;

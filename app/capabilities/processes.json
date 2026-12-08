@@ -16,6 +16,7 @@
     "allow-log-text",
     "allow-menu-origin",
     "allow-once-stop",
+    "allow-open-in-editor",
     "allow-open-url",
     "allow-process-run",
     "allow-service-run",

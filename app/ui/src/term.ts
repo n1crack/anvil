@@ -205,12 +205,12 @@ function stamped(line: string) {
 /** A log as a terminal shows it (`clean(text, true)` first): lines with escape codes
  * drawn by `ansi`, plain ones by `stamped`. `s` carries colors across calls. Links are
  * found line by line: DOM ranges get slower the more siblings their parent has. */
-export function colorize(text: string, s: Sgr = sgr()) {
+export function colorize(text: string, s: Sgr = sgr(), app?: LinkApp) {
   const out = document.createDocumentFragment();
   text.split("\n").forEach((line, i) => {
     if (i) out.append("\n");
     const styled = Object.values(s).some((v) => v != null && v !== false);
-    out.append(linkify(styled || line.includes("\x1b") ? ansi(line, s) : stamped(line)));
+    out.append(linkify(styled || line.includes("\x1b") ? ansi(line, s) : stamped(line), app));
   });
   return out;
 }
@@ -222,13 +222,54 @@ const URL_RE = /\bhttps?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]}]/g;
 // until it is collected, so a range per call (per line) made all changes slower.
 let linkRange: Range | undefined;
 
+/** The app a file location is read against: where it is, the editor from Settings opens it. */
+export interface LinkApp {
+  site: string;
+  path: string;
+  editor?: string;
+}
+
+// A file with an extension and a line: rustc's "src/bin/api.rs:1:12", Go's "./main.go:4:2",
+// PHP's "/abs/x.php:3" and "/abs/x.php on line 12", Node's "(/abs/x.js:42:7)".
+const FILE_RE = /(?<![\w./~@-])((?:\.\/|\/)?[\w.@-]+(?:\/[\w.@-]+)*\.[A-Za-z]\w{0,7})(?::(\d+)(?::\d+)?| on line (\d+))/g;
+// Not the app's own: dependencies, the toolchain's sources.
+const NOT_APP = /(^|\/)(vendor|node_modules)\/|\.cargo\/registry|^\/rustc\//;
+
+/** The file relative to the app: a relative path as written, an absolute one under the app.
+ * No container fallback (logs.ts' `appFile`): it would take `…/registry/src/…` for the app's. */
+function appRelative(root: string, file: string) {
+  if (NOT_APP.test(file)) return null;
+  const dir = root.replace(/\/$/, "");
+  const rel = file.startsWith("/") ? (file.startsWith(`${dir}/`) ? file.slice(dir.length + 1) : null) : file.replace(/^\.\//, "");
+  return rel && !/(^|\/)\.\.(\/|$)/.test(rel) ? rel : null;
+}
+
 /** Drawn output with its URLs as links, also when colors split one (vite's bold port in
- * http://localhost:5173/). A link opens on ⌘-click (see below); a plain click selects. */
-export function linkify<T extends Node>(root: T): T {
+ * http://localhost:5173/), and, with an `app` that has an editor, the app's own files at
+ * their line. A link opens on ⌘-click (see below); a plain click selects. */
+export function linkify<T extends Node>(root: T, app?: LinkApp): T {
   const text = root.textContent ?? "";
-  if (!text.includes("http")) return root;
-  // The text nodes and where each starts, read once. Links go in from the last, so the
-  // nodes before each one keep their place: a node split by a link keeps its first part.
+  // Most lines have neither: a substring test each, one regex for the rare file location.
+  const files = !!app?.editor && (text.includes(":") || text.includes(" on line ")) && FILE_RE.test(text);
+  FILE_RE.lastIndex = 0;
+  const urls = text.includes("http");
+  if (!urls && !files) return root;
+  // [start, end, data] of each link, last first: the nodes before each one keep their
+  // place, a node split by a link keeps its first part.
+  const found: [number, number, Record<string, string>][] = [];
+  if (urls) for (const m of text.matchAll(URL_RE)) found.push([m.index, m.index + m[0].length, { url: m[0] }]);
+  if (files) {
+    for (const m of text.matchAll(FILE_RE)) {
+      const end = m.index + m[0].length;
+      const rel = appRelative(app!.path, m[1]);
+      // Inside a URL (http://host/a.js:80) is the URL's.
+      if (rel && !found.some(([a, b]) => m.index < b && end > a))
+        found.push([m.index, end, { file: rel, line: m[2] ?? m[3], site: app!.site, editor: app!.editor! }]);
+    }
+    found.sort((x, y) => x[0] - y[0]);
+  }
+  if (!found.length) return root;
+  // The text nodes and where each starts, read once.
   const texts: Text[] = [];
   const starts: number[] = [];
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -242,13 +283,13 @@ export function linkify<T extends Node>(root: T): T {
     return [texts[i], pos - starts[i]];
   };
   const range = (linkRange ??= document.createRange());
-  for (const m of [...text.matchAll(URL_RE)].reverse()) {
-    range.setEnd(...at(m.index + m[0].length, true));
-    range.setStart(...at(m.index, false));
+  for (const [start, end, data] of found.reverse()) {
+    range.setEnd(...at(end, true));
+    range.setStart(...at(start, false));
     const a = document.createElement("span");
     a.className = "term-link";
-    a.dataset.url = m[0];
-    a.title = keys("⌘-click to open");
+    Object.assign(a.dataset, data);
+    a.title = keys(data.editor ? `⌘-click to open in ${data.editor}` : "⌘-click to open");
     a.append(range.extractContents());
     range.insertNode(a);
   }
@@ -256,7 +297,8 @@ export function linkify<T extends Node>(root: T): T {
 }
 
 // ⌘ (Ctrl elsewhere) held: links underline on hover; ⌘-click opens one through open_url,
-// which refuses anything but https and local http; its reason shows as the link's tooltip.
+// which refuses anything but https and local http, or a file through open_in_editor,
+// which refuses files outside the app; the reason shows as the link's tooltip.
 const held = (e: KeyboardEvent | MouseEvent) => document.documentElement.classList.toggle("link-mod", e.metaKey || e.ctrlKey);
 addEventListener("keydown", held);
 addEventListener("keyup", held);
@@ -269,7 +311,9 @@ addEventListener(
     if (!a || !(e.metaKey || e.ctrlKey)) return;
     e.preventDefault();
     e.stopPropagation();
-    (window as any).__TAURI__.core.invoke("open_url", { url: a.dataset.url }).catch((err) => (a.title = String(err)));
+    const { url, file, line, site } = a.dataset;
+    const call = file ? ["open_in_editor", { site, path: file, line: Number(line) }] : ["open_url", { url }];
+    (window as any).__TAURI__.core.invoke(...call).catch((err) => (a.title = String(err)));
   },
   true,
 );

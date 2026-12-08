@@ -24,7 +24,7 @@ import { late } from "./late";
 import { icon } from "./icons";
 import { askProcs, confirmPop, crashedTag, devAll, devRows, drawProcs, exitWord, loadProcs, procBtn, procCache } from "./processes";
 import { type Sgr, sgr } from "./term";
-import { line, streamPane } from "./stream";
+import { line, linkApp, streamPane } from "./stream";
 
 /* Dev tab: the app's dev processes on the left, the chosen one's output live on the right,
  * as `php artisan dev` shows them in a terminal. "All" (the default) merges every
@@ -514,11 +514,12 @@ function append(v: View, x: Item, text: string, width: number) {
   if (!v.styles.has(x.key)) v.styles.set(x.key, sgr());
   const s = v.styles.get(x.key)!;
   const out = document.createDocumentFragment();
-  for (const l of lines) out.append(line(x, l, s, width));
+  const app = linkApp(v.site);
+  for (const l of lines) out.append(line(x, l, s, width, app));
   v.live?.remove();
   v.live = null;
   if (width < 0 && rest) {
-    const live = line(x, rest, { ...s }, width);
+    const live = line(x, rest, { ...s }, width, app);
     v.live = live;
     out.append(live);
   }

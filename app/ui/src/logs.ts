@@ -22,6 +22,7 @@ import { copy } from "./services";
 import { icon } from "./icons";
 import { confirmPop } from "./processes";
 import { shown } from "./live";
+import { linkApp } from "./stream";
 import { ansi, clean, linkify, sgr } from "./term";
 
 /* Logs tab: an app's log files, newest first. app.js calls logsTab() from showTab. */
@@ -325,9 +326,10 @@ const TEXT_MAX = 524288;
  * colors carried in `v.style`, links found line by line. */
 function textBlock(v, lines: string[]) {
   const b = el("span", "term-block");
+  const app = linkApp(v.site);
   lines.forEach((l, i) => {
     if (i) b.append("\n");
-    b.append(linkify(ansi(l, v.style)));
+    b.append(linkify(ansi(l, v.style), app));
   });
   b.size = lines.reduce((n, l) => n + l.length + 1, 0);
   return b;
@@ -369,7 +371,7 @@ function liveLine(v) {
   v.live = null;
   if (!v.pending) return;
   v.live = el("span", "term-block");
-  v.live.append(linkify(ansi(clean(v.pending, true), { ...v.style })));
+  v.live.append(linkify(ansi(clean(v.pending, true), { ...v.style }), linkApp(v.site)));
   v.term.out.append(v.live);
 }
 
