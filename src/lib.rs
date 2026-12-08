@@ -5863,6 +5863,8 @@ mod tests {
 
     #[test]
     fn the_database_viewer_is_served_by_the_default_php_unless_an_app_has_its_address() {
+        // caddyfile and home() read ANVIL_HOME, which other tests set under this lock.
+        let _env = crate::lock(&ENV_LOCK);
         let shop = site("shop", "/s/shop", Some("8.3"));
         let mut cfg = Config {
             php: Some("8.4".into()),
@@ -6282,6 +6284,8 @@ mod tests {
     /// not running), whose polls skip the requests log; a Node app keeps the inline page.
     #[test]
     fn a_rust_apps_address_serves_its_build_page() {
+        // caddyfile and apps::pages read ANVIL_HOME, which other tests set under this lock.
+        let _env = crate::lock(&ENV_LOCK);
         let cfg = Config::default();
         let mut rust = site("tracker", "/s/tracker", None);
         rust.kind = "rust".into();

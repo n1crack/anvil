@@ -1869,7 +1869,8 @@ pub fn copy_env_example(dir: &Path) -> Result<()> {
 /// Set up's `.env` steps (`packages::setup`): whether `cp .env.example .env` is needed (no
 /// `.env`, an `.env.example` to copy), whether `key:generate` is (no APP_KEY in the `.env`
 /// there or to be copied) and whether `migrate` is (the `.env` there or to be copied says
-/// `DB_CONNECTION=sqlite` without a DB_DATABASE, and `sqlite_file` is missing or empty).
+/// `DB_CONNECTION=sqlite` without a DB_DATABASE line, and `sqlite_file` is missing or empty;
+/// an empty `DB_DATABASE=` is no default to Laravel, it opens the app folder and fails).
 /// One `env_file` refuses gets none: Set up would only fail on it.
 pub fn env_steps(dir: &Path) -> (bool, bool, bool) {
     let env = env_file(dir, ".env");
@@ -1885,7 +1886,7 @@ pub fn env_steps(dir: &Path) -> (bool, bool, bool) {
         Err(_) => false,
     };
     let database = last_value(&text, "DB_CONNECTION") == Some("sqlite")
-        && last_value(&text, "DB_DATABASE").is_none_or(str::is_empty)
+        && last_value(&text, "DB_DATABASE").is_none()
         && sqlite_file(dir).is_ok_and(|f| !fs::metadata(f).is_ok_and(|m| m.len() > 0));
     (copy, key, database)
 }

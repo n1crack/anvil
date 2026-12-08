@@ -408,19 +408,15 @@ const setupRuns = new Map<string, SetupRun>();
 const and = (words: string[]) => (words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : words[0]);
 
 /** The Overview's Setup card, above the facts: what is missing and Set up; while it runs a
- * line per step, done or failed how it ended. Gone once nothing is missing. */
+ * line per step, done or failed how it ended. Gone once nothing is missing and that is read. */
 function drawSetup(name: string) {
   const panel = $('#site [data-panel="overview"]');
   if (!panel || name !== selected) return;
   const needed = procCache.get(name)?.setup ?? [];
-  // Done stays until another app is shown (a refresh can't take it before it's read);
-  // failed, until nothing is missing.
-  for (const [other, r] of setupRuns) if (other !== name && r.at === r.steps.length) setupRuns.delete(other);
-  let run = setupRuns.get(name);
-  if (run?.error && !needed.length) {
-    setupRuns.delete(name);
-    run = undefined;
-  }
+  // Done or failed stays until another app is shown: a refresh can't take it before it's
+  // read, even once nothing is missing (a migrate that failed halfway leaves a database).
+  for (const [other, r] of setupRuns) if (other !== name && (r.at === r.steps.length || r.error)) setupRuns.delete(other);
+  const run = setupRuns.get(name);
   let card = $(".setup-card", panel);
   if (!run && !needed.length) return card?.remove();
   if (!card) {

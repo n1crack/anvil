@@ -5446,9 +5446,35 @@ describe("set up", () => {
     delete w.mockFail;
     expect($("#site .setup-card .error-text").textContent).toBe("/Users/x/Sites/shop/.env.example links outside the app folder");
     expect($$("#site .setup-card button").map((b) => b.textContent)).toEqual(["Set up"]);
-    // Fixed by hand: nothing missing, the card goes.
+    // Fixed by hand: nothing missing, the card goes once another app was shown.
     w.mockOv.shop.setup = [];
     await state();
+    expect($("#site .setup-card .error-text").textContent).toBe("/Users/x/Sites/shop/.env.example links outside the app folder");
+    await select("vuefinder");
+    await select("shop");
+    expect(card()).toBeNull();
+  });
+
+  test("a migrate that failed halfway: its line stays until another app is shown, without Set up", async () => {
+    await select("shop");
+    w.mockOv.shop.setup = ["database"];
+    await state();
+    $("#site .setup-card .inline-action").click();
+    ($(".pop-confirm .primary") as HTMLElement).click();
+    await wait(60);
+    expect(calls("package_run").at(-1)![1].id).toBe("pkg-migrate");
+    // Some tables made, then an error: the backend no longer lists the step.
+    w.mockOv.shop.setup = [];
+    w.mockPackageExit({ code: 1, at: 1 });
+    await wait(80);
+    expect($("#site .setup-card .error-text").textContent).toBe("php artisan migrate failed (exit code 1).");
+    expect(steps()).toEqual([["bad", "php artisan migrate"]]);
+    expect($$("#site .setup-card button").map((b) => b.textContent)).toEqual(["Show in Dev"]);
+    // A refresh doesn't take it; leaving the app does.
+    await state();
+    expect($("#site .setup-card .error-text").textContent).toBe("php artisan migrate failed (exit code 1).");
+    await select("vuefinder");
+    await select("shop");
     expect(card()).toBeNull();
   });
 });

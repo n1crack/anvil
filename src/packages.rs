@@ -2665,9 +2665,10 @@ renamed = { package = "real-name", version = "0.3" }
         for (env, database) in [
             ("DB_CONNECTION=sqlite\n", true),
             ("DB_CONNECTION=\"sqlite\" # local\n", true),
-            ("DB_CONNECTION=sqlite\nDB_DATABASE=\n", true),
-            ("DB_CONNECTION=sqlite\nDB_DATABASE=\"\" # default\n", true),
-            ("DB_CONNECTION=mysql\nDB_DATABASE=\n", false),
+            // DB_DATABASE set, even empty: not the default file (empty opens the app folder).
+            ("DB_CONNECTION=sqlite\nDB_DATABASE=\n", false),
+            ("DB_CONNECTION=sqlite\nDB_DATABASE=\"\" # default\n", false),
+            ("DB_CONNECTION=mysql\n", false),
             ("# DB_CONNECTION=sqlite\n", false),
             (
                 "DB_CONNECTION=sqlite\nDB_DATABASE=/tmp/blog.sqlite\n",
@@ -2676,7 +2677,6 @@ renamed = { package = "real-name", version = "0.3" }
             // The last line of a key is the one Laravel reads.
             ("DB_CONNECTION=sqlite\nDB_CONNECTION=mysql\n", false),
             ("DB_CONNECTION=mysql\nDB_CONNECTION=sqlite\n", true),
-            ("DB_CONNECTION=sqlite\nDB_DATABASE=x\nDB_DATABASE=\n", true),
         ] {
             fs::write(dir.join(".env"), format!("APP_KEY=base64:abc=\n{env}")).unwrap();
             assert_eq!(setup(&site) == ["database"], database, "{env}");
