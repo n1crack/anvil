@@ -1544,21 +1544,15 @@ pub fn runs(dir: &Path) -> Vec<crate::processes::Script> {
 
 /// What a fresh clone of a Laravel app lacks before its first page works, in the order the
 /// Overview's Set up runs it: `composer` (no vendor/autoload.php), `env` (no .env, an
-/// .env.example to copy) and `key` (no APP_KEY in the .env there is or `env` makes). A few
-/// stats and the .env read, for the shown app. Worktrees have their after-create commands.
+/// .env.example to copy) and `key` (no APP_KEY in the .env there is or `env` makes), none
+/// of the two for a .env or .env.example linked away (`services::env_steps`). A few stats and
+/// the .env read, for the shown app. Worktrees have their after-create commands.
 pub fn setup(site: &crate::Site) -> Vec<&'static str> {
     if site.kind != "laravel" || site.worktree_of.is_some() {
         return vec![];
     }
     let dir = &site.path;
-    let env = dir.join(".env");
-    // A link counts as there, even a dangling one: never copied over.
-    let has_env = fs::symlink_metadata(&env).is_ok();
-    let copy = !has_env && dir.join(".env.example").is_file();
-    let key = (has_env || copy)
-        && crate::resources::dotenv_file(&env)
-            .get("APP_KEY")
-            .is_none_or(|k| k.is_empty());
+    let (copy, key) = crate::services::env_steps(dir);
     let composer =
         dir.join("composer.json").is_file() && !dir.join("vendor/autoload.php").is_file();
     [("composer", composer), ("env", copy), ("key", key)]
@@ -1569,10 +1563,12 @@ pub fn setup(site: &crate::Site) -> Vec<&'static str> {
 
 /// What one of `runs` runs: Composer on the app's PHP (downloaded when missing), or the
 /// app's package manager as a missing node_modules gets installed (`apps::js_install`,
-/// shared store included), `update` in place of `install`.
+/// shared store included), `update` in place of `install`. key:generate's .env gets the
+/// `APP_KEY=` line it fills first (`services::app_key_line`).
 pub fn run_command(cfg: &crate::Config, site: &crate::Site, id: &str) -> anyhow::Result<String> {
     let dir = &site.path;
     if id == "pkg-key-generate" {
+        crate::services::app_key_line(dir)?;
         // On the app's PHP: first on the PATH `processes::env` gives the run.
         return Ok("php artisan key:generate --ansi".into());
     }
@@ -2586,6 +2582,8 @@ renamed = { package = "real-name", version = "0.3" }
         assert_eq!(setup(&site), ["key"]);
         fs::write(dir.join(".env"), "APP_KEY=\"\"\n").unwrap();
         assert_eq!(setup(&site), ["key"]);
+        fs::write(dir.join(".env"), "APP_KEY= # key:generate sets it\n").unwrap();
+        assert_eq!(setup(&site), ["key"]);
         fs::write(dir.join(".env"), "APP_KEY=base64:abc=\n").unwrap();
         assert!(setup(&site).is_empty());
         // Only vendor/ missing.
@@ -2609,10 +2607,16 @@ renamed = { package = "real-name", version = "0.3" }
             (key.id.as_str(), key.label()),
             ("pkg-key-generate", "php artisan key:generate")
         );
+        // Its .env gets the APP_KEY= line it fills first.
+        fs::write(dir.join(".env"), "APP_NAME=blog\n").unwrap();
         let cfg = crate::Config::default();
         assert_eq!(
             run_command(&cfg, &site, &key.id).unwrap(),
             "php artisan key:generate --ansi"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join(".env")).unwrap(),
+            "APP_NAME=blog\nAPP_KEY=\n"
         );
     }
 

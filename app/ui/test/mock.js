@@ -1135,6 +1135,10 @@ const mockHandle = (cmd, a) => {
         memory: "911.12K",
         messages: 3,
       };
+    case "setup_env":
+      // Copied: the Overview no longer lists the .env step (packages::setup).
+      if (ov?.setup) ov.setup = ov.setup.filter((s) => s !== "env");
+      return null;
     case "once_stop":
       Object.assign(
         ov.commands.find((c) => c.id === a.id),

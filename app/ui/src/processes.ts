@@ -401,8 +401,8 @@ const SETUP: Record<string, [string, string]> = {
 // The run each is, as Packages' Install (output in Dev); the .env copy is setup_env's.
 const SETUP_RUN: Record<string, string> = { composer: "pkg-composer-install", key: "pkg-key-generate" };
 // By app: the steps asked for and the one at, then how it ended: the run that failed (its
-// output in Dev), why; done, the snapshot it ended under, shown until the next one.
-type SetupRun = { steps: string[]; at: number; id?: string; error?: string; snap?: unknown };
+// output in Dev) and why, or done (`at` past the last), shown until another app is.
+type SetupRun = { steps: string[]; at: number; id?: string; error?: string };
 const setupRuns = new Map<string, SetupRun>();
 const and = (words: string[]) => (words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : words[0]);
 
@@ -412,8 +412,11 @@ function drawSetup(name: string) {
   const panel = $('#site [data-panel="overview"]');
   if (!panel || name !== selected) return;
   const needed = procCache.get(name)?.setup ?? [];
+  // Done stays until another app is shown (a refresh can't take it before it's read);
+  // failed, until nothing is missing.
+  for (const [other, r] of setupRuns) if (other !== name && r.at === r.steps.length) setupRuns.delete(other);
   let run = setupRuns.get(name);
-  if (run && ((run.snap && run.snap !== snap) || (run.error && !needed.length))) {
+  if (run?.error && !needed.length) {
     setupRuns.delete(name);
     run = undefined;
   }
@@ -466,37 +469,55 @@ function drawSetup(name: string) {
   }
 }
 
-/** Run the steps one after another, each only once the one before exited 0. */
+/** Run the steps one after another, each once the one before exited 0 and did its job: one
+ * the backend still finds missing failed (key:generate exits 0 when it couldn't write the key). */
 async function runSetup(name: string, steps: string[]) {
   const run: SetupRun = { steps, at: 0 };
   setupRuns.set(name, run);
   for (; run.at < steps.length; run.at++) {
     drawSetup(name);
-    const [command] = SETUP[steps[run.at]];
-    const id = SETUP_RUN[steps[run.at]];
+    const step = steps[run.at];
+    const [command, gives] = SETUP[step];
+    const id = SETUP_RUN[step];
     run.id = undefined;
     try {
-      if (!id) {
-        await invoke("setup_env", { site: name });
-        continue;
-      }
-      await askProcs(name, "package_run", { id });
-      run.id = id;
-      if (selected === name) drawProcs(name); // Dev lists the run from now on
-      const exit = await invoke("package_wait", { site: name, id });
-      if (exit?.code === 0) continue;
-      run.error = !exit
-        ? `${command} was stopped.`
-        : `${command} failed (${exit.code == null ? "ended by a signal" : `exit code ${exit.code}`}).`;
+      if (id) {
+        await askProcs(name, "package_run", { id, ...setupColumns() });
+        run.id = id;
+        if (selected === name) drawProcs(name); // Dev lists the run from now on
+        const exit = await invoke("package_wait", { site: name, id });
+        if (exit?.code !== 0) {
+          run.error = !exit
+            ? `${command} was stopped.`
+            : `${command} failed (${exit.code == null ? "ended by a signal" : `exit code ${exit.code}`}).`;
+          break;
+        }
+      } else await invoke("setup_env", { site: name });
     } catch (e) {
       run.error = String(e);
+      break;
     }
-    break;
+    // What is still missing (and Dev's runs as they ended); unknown when that can't be read.
+    if ((await loadProcs(name)) && procCache.get(name)?.setup?.includes(step)) {
+      run.error = `The ${gives} ${gives === "dependencies" ? "are" : "is"} still missing.`; // the step marked under it
+      break;
+    }
   }
-  if (!run.error) run.snap = snap;
-  // What is still missing, and Dev's runs as they ended.
-  await loadProcs(name);
+  if (run.error) await loadProcs(name);
   drawSetup(name);
+}
+
+/** The card's width in Dev's output characters, for COLUMNS as Packages' Install passes its
+ * window's: Dev, where the output is, can't be measured while the Overview shows. */
+function setupColumns(): { columns?: number } {
+  const dd = $("#site .setup-card dd");
+  if (!dd?.clientWidth) return {};
+  const probe = el("span", null, "0".repeat(20));
+  probe.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font:11px ui-monospace,"SF Mono",Menlo,monospace`;
+  dd.append(probe);
+  const width = probe.getBoundingClientRect().width;
+  probe.remove();
+  return width ? { columns: Math.max(20, Math.floor(dd.clientWidth / (width / 20)) - 1) } : {};
 }
 
 /** The Dev card's uptimes tick once a second, in place: one timer, alive only while the

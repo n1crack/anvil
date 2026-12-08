@@ -1832,6 +1832,77 @@ pub fn copy_env_example(dir: &Path) -> Result<()> {
         .with_context(|| format!("Can't write {}", new.display()))
 }
 
+/// Set up's `.env` steps (`packages::setup`): whether `cp .env.example .env` is needed (no
+/// `.env`, an `.env.example` to copy) and whether `key:generate` is (no APP_KEY in the `.env`
+/// there or to be copied). One `env_file` refuses gets neither: Set up would only fail on it.
+pub fn env_steps(dir: &Path) -> (bool, bool) {
+    let env = env_file(dir, ".env");
+    let copy = matches!(env, Ok(None)) && matches!(env_file(dir, ".env.example"), Ok(Some(_)));
+    let key = match env {
+        Ok(Some(f)) => !fs::read_to_string(f)
+            .unwrap_or_default()
+            .lines()
+            .find_map(app_key)
+            .is_some_and(|(_, v)| !v.is_empty()),
+        Ok(None) => copy,
+        Err(_) => false,
+    };
+    (copy, key)
+}
+
+/// The `.env` line's APP_KEY when it is that line: whether it is `export`ed, and its value
+/// as phpdotenv reads it, enough to tell an empty one (`""`, `APP_KEY= # note`).
+fn app_key(line: &str) -> Option<(bool, &str)> {
+    let (k, v) = line.split_once('=')?;
+    let k = k.trim();
+    if k.strip_prefix("export ").unwrap_or(k).trim() != "APP_KEY" {
+        return None;
+    }
+    let v = v.trim();
+    let v = if v.starts_with('#') {
+        ""
+    } else {
+        v.split(" #").next().unwrap_or_default()
+    };
+    Some((k.starts_with("export "), v.trim().trim_matches(['"', '\''])))
+}
+
+/// Before Set up's key:generate, which only replaces an `APP_KEY=` line that is there (with
+/// none it says so and still exits 0): the `.env` (`env_file`'s rules) gets one at its end
+/// when it has none, and an empty one (`APP_KEY=""`, `APP_KEY= # note`) becomes `APP_KEY=`,
+/// which Laravel replaces whole. The rest of the file stays as it is.
+pub fn app_key_line(dir: &Path) -> Result<()> {
+    let Some(file) = env_file(dir, ".env")? else {
+        bail!("{} has no .env", dir.display());
+    };
+    let text =
+        fs::read_to_string(&file).with_context(|| format!("Can't read {}", file.display()))?;
+    let mut found = false;
+    let mut out = String::with_capacity(text.len() + 9);
+    for piece in text.split_inclusive('\n') {
+        let line = piece.trim_end_matches(['\r', '\n']);
+        if !found && let Some((export, v)) = app_key(line) {
+            found = true;
+            if !export && v.is_empty() {
+                out.push_str("APP_KEY=");
+                out.push_str(&piece[line.len()..]);
+                continue;
+            }
+        }
+        out.push_str(piece);
+    }
+    if !found {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str("APP_KEY=\n");
+    }
+    if out != text {
+        fs::write(&file, out).with_context(|| format!("Can't write {}", file.display()))?;
+    }
+    Ok(())
+}
+
 /// What `write_env` did: the keys set, and for a `.env` it had to create, what it was copied
 /// from and whether git ignores it (`None`: not a repository, or git can't say).
 #[derive(Debug, serde::Serialize)]
@@ -2760,6 +2831,77 @@ mod tests {
         symlink(&gone, dir.join(".env")).unwrap();
         assert!(copy_env_example(dir).is_err());
         assert!(!gone.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn set_up_offers_no_env_step_its_links_would_refuse() {
+        use std::os::unix::fs::symlink;
+        let (app, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (dir, secret) = (app.path(), outside.path().join("config"));
+        fs::write(&secret, "APP_NAME=elsewhere\n").unwrap();
+        let gone = outside.path().join("gone");
+        // .env.example linked out: no copy, and no key without a .env.
+        symlink(&secret, dir.join(".env.example")).unwrap();
+        assert_eq!(env_steps(dir), (false, false));
+        fs::remove_file(dir.join(".env.example")).unwrap();
+        fs::write(dir.join(".env.example"), "APP_KEY=\n").unwrap();
+        assert_eq!(env_steps(dir), (true, true));
+        // .env linked out or dangling: no key step, and key:generate's line isn't written there.
+        for target in [&secret, &gone] {
+            symlink(target, dir.join(".env")).unwrap();
+            assert_eq!(env_steps(dir), (false, false));
+            assert!(app_key_line(dir).is_err());
+            fs::remove_file(dir.join(".env")).unwrap();
+        }
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "APP_NAME=elsewhere\n");
+        assert!(!gone.exists());
+        // Linked inside the app: the file it names.
+        fs::write(dir.join("real.env"), "APP_NAME=blog\n").unwrap();
+        symlink(dir.join("real.env"), dir.join(".env")).unwrap();
+        assert_eq!(env_steps(dir), (false, true));
+        app_key_line(dir).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("real.env")).unwrap(),
+            "APP_NAME=blog\nAPP_KEY=\n"
+        );
+        assert!(dir.join(".env").is_symlink());
+    }
+
+    #[test]
+    fn key_generate_gets_an_app_key_line_it_can_fill() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, env) = (tmp.path(), tmp.path().join(".env"));
+        assert!(app_key_line(dir).is_err());
+        let after = |before: &str| {
+            fs::write(&env, before).unwrap();
+            app_key_line(dir).unwrap();
+            fs::read_to_string(&env).unwrap()
+        };
+        // None: one at the end, after a last line without its newline too.
+        assert_eq!(after("APP_NAME=blog\n"), "APP_NAME=blog\nAPP_KEY=\n");
+        assert_eq!(after("APP_NAME=blog"), "APP_NAME=blog\nAPP_KEY=\n");
+        assert_eq!(after("# APP_KEY=old\n"), "# APP_KEY=old\nAPP_KEY=\n");
+        // Empty, as phpdotenv reads it: written as Laravel's pattern replaces it whole.
+        assert_eq!(
+            after("A=1\r\nAPP_KEY=\"\"\r\nB=2\r\n"),
+            "A=1\r\nAPP_KEY=\r\nB=2\r\n"
+        );
+        assert_eq!(after("APP_KEY= # set below\nB=2\n"), "APP_KEY=\nB=2\n");
+        // Set, or exported: left as it is.
+        assert_eq!(after("APP_KEY=base64:abc=\n"), "APP_KEY=base64:abc=\n");
+        assert_eq!(after("export APP_KEY=\n"), "export APP_KEY=\n");
+        // What Set up sees: an empty key needs key:generate, a set one doesn't.
+        for (text, key) in [
+            ("APP_KEY= # note\n", true),
+            ("APP_KEY=''\n", true),
+            ("APP_KEY=\"\" # note\n", true),
+            ("APP_KEY=base64:abc= # note\n", false),
+            ("export APP_KEY=base64:abc=\n", false),
+        ] {
+            fs::write(&env, text).unwrap();
+            assert_eq!(env_steps(dir), (false, key), "{text}");
+        }
     }
 
     #[test]

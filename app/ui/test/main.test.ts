@@ -5266,8 +5266,9 @@ describe("set up", () => {
       ["wait", "php artisan key:generate"],
     ]);
     expect($("#site .setup-step.run .spin-dot")).not.toBeNull();
-    // Each starts once the one before exited 0.
+    // Each starts once the one before exited 0 and the backend no longer lists it.
     expect(calls("setup_env")).toHaveLength(0);
+    w.mockOv.shop.setup = ["env", "key"];
     w.mockPackageExit({ code: 0, at: 1 });
     await wait(80);
     expect(calls("setup_env").at(-1)![1]).toEqual({ site: "shop" });
@@ -5280,8 +5281,11 @@ describe("set up", () => {
     expect(text()).toBe("Dependencies, .env and app key are in place");
     expect(steps().map(([s]) => s)).toEqual(["done", "done", "done"]);
     expect($$("#site .setup-step.done svg")).toHaveLength(3);
-    // Until the next state refresh.
+    // A refresh doesn't take it before it's read; leaving the app does.
     await state();
+    expect(text()).toBe("Dependencies, .env and app key are in place");
+    await select("vuefinder");
+    await select("shop");
     expect(card()).toBeNull();
   });
 
@@ -5308,6 +5312,19 @@ describe("set up", () => {
     expect($('.tabs [data-tab="dev"]').getAttribute("aria-selected")).toBe("true");
     expect($('.dev-item[data-key="once:pkg-composer-install"]').getAttribute("aria-selected")).toBe("true");
     $('.tabs [data-tab="overview"]').click();
+    // Exited 0 but the backend still finds it missing (key:generate that couldn't write the
+    // key): failed, its output in Dev, not Done.
+    w.mockOv.shop.setup = ["key"];
+    await state();
+    $("#site .setup-card .inline-action").click();
+    ($(".pop-confirm .primary") as HTMLElement).click();
+    await wait(60);
+    expect(calls("package_run").at(-1)![1].id).toBe("pkg-key-generate");
+    w.mockPackageExit({ code: 0, at: 2 });
+    await wait(80);
+    expect($("#site .setup-card .error-text").textContent).toBe("The app key is still missing.");
+    expect(steps().map(([s]) => s)).toEqual(["bad"]);
+    expect($$("#site .setup-card button").map((b) => b.textContent)).toEqual(["Show in Dev", "Set up"]);
     // A step refused before it ran (the .env copy): why, and no output to show.
     w.mockOv.shop.setup = ["env", "key"];
     w.mockFail = { setup_env: "/Users/x/Sites/shop/.env.example links outside the app folder" };
