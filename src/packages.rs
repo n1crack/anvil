@@ -1508,7 +1508,7 @@ fn switch_in(
 /// The Packages tab's Install and Update of the app's Composer and JS packages, as
 /// one-off runs (`Apps::run_once`) whose output the Dev tab shows; `run_command` fills
 /// in `run`. yarn 2+ has no update within the ranges, so it gets Install only. A Laravel
-/// app's `php artisan key:generate` is one too, for the Overview's Set up (`setup`).
+/// app's `php artisan key:generate` and `migrate` are too, for the Overview's Set up (`setup`).
 pub fn runs(dir: &Path) -> Vec<crate::processes::Script> {
     let mut out = vec![];
     let mut add = |id: &str, name: String| {
@@ -1538,39 +1538,51 @@ pub fn runs(dir: &Path) -> Vec<crate::processes::Script> {
     }
     if dir.join("artisan").is_file() {
         add("key-generate", "php artisan key:generate".into());
+        add("migrate", "php artisan migrate".into());
     }
     out
 }
 
 /// What a fresh clone of a Laravel app lacks before its first page works, in the order the
 /// Overview's Set up runs it: `composer` (no vendor/autoload.php), `env` (no .env, an
-/// .env.example to copy) and `key` (no APP_KEY in the .env there is or `env` makes), none
-/// of the two for a .env or .env.example linked away (`services::env_steps`). A few stats and
-/// the .env read, for the shown app. Worktrees have their after-create commands.
+/// .env.example to copy), `key` (no APP_KEY in the .env there is or `env` makes) and
+/// `database` (that .env's SQLite database at its default place missing or never migrated),
+/// none of the last three for a .env or .env.example linked away (`services::env_steps`). A
+/// few stats and the .env read, for the shown app. Worktrees have their after-create commands.
 pub fn setup(site: &crate::Site) -> Vec<&'static str> {
     if site.kind != "laravel" || site.worktree_of.is_some() {
         return vec![];
     }
     let dir = &site.path;
-    let (copy, key) = crate::services::env_steps(dir);
+    let (copy, key, database) = crate::services::env_steps(dir);
     let composer =
         dir.join("composer.json").is_file() && !dir.join("vendor/autoload.php").is_file();
-    [("composer", composer), ("env", copy), ("key", key)]
-        .into_iter()
-        .filter_map(|(step, needed)| needed.then_some(step))
-        .collect()
+    [
+        ("composer", composer),
+        ("env", copy),
+        ("key", key),
+        ("database", database),
+    ]
+    .into_iter()
+    .filter_map(|(step, needed)| needed.then_some(step))
+    .collect()
 }
 
 /// What one of `runs` runs: Composer on the app's PHP (downloaded when missing), or the
 /// app's package manager as a missing node_modules gets installed (`apps::js_install`,
 /// shared store included), `update` in place of `install`. key:generate's .env gets the
-/// `APP_KEY=` line it fills first (`services::app_key_line`).
+/// `APP_KEY=` line it fills first (`services::app_key_line`), migrate its empty SQLite
+/// database (`services::create_sqlite`), never `--force`d.
 pub fn run_command(cfg: &crate::Config, site: &crate::Site, id: &str) -> anyhow::Result<String> {
     let dir = &site.path;
+    // On the app's PHP: first on the PATH `processes::env` gives the run.
     if id == "pkg-key-generate" {
         crate::services::app_key_line(dir)?;
-        // On the app's PHP: first on the PATH `processes::env` gives the run.
         return Ok("php artisan key:generate --ansi".into());
+    }
+    if id == "pkg-migrate" {
+        crate::services::create_sqlite(dir)?;
+        return Ok("php artisan migrate --no-interaction --ansi".into());
     }
     if let Some(action) = id.strip_prefix("pkg-composer-") {
         crate::create::composer()?;
@@ -2599,25 +2611,84 @@ renamed = { package = "real-name", version = "0.3" }
         site.worktree_of = None;
         site.kind = "symfony".into();
         assert!(setup(&site).is_empty());
-        // key:generate runs once like Install, on the app's PHP.
+        // key:generate and migrate run once like Install, on the app's PHP.
         assert!(!runs(dir).iter().any(|s| s.id == "pkg-key-generate"));
         fs::write(dir.join("artisan"), "<?php").unwrap();
-        let key = runs(dir).pop().unwrap();
+        let ran: Vec<_> = runs(dir)
+            .iter()
+            .rev()
+            .take(2)
+            .map(|s| (s.id.clone(), s.label().to_string()))
+            .collect();
         assert_eq!(
-            (key.id.as_str(), key.label()),
-            ("pkg-key-generate", "php artisan key:generate")
+            ran,
+            [
+                ("pkg-migrate".into(), "php artisan migrate".into()),
+                ("pkg-key-generate".into(), "php artisan key:generate".into())
+            ]
         );
-        // Its .env gets the APP_KEY= line it fills first.
+        // key:generate's .env gets the APP_KEY= line it fills first.
         fs::write(dir.join(".env"), "APP_NAME=blog\n").unwrap();
         let cfg = crate::Config::default();
         assert_eq!(
-            run_command(&cfg, &site, &key.id).unwrap(),
+            run_command(&cfg, &site, "pkg-key-generate").unwrap(),
             "php artisan key:generate --ansi"
         );
         assert_eq!(
             fs::read_to_string(dir.join(".env")).unwrap(),
             "APP_NAME=blog\nAPP_KEY=\n"
         );
+        // migrate's SQLite database is made first (it won't, without asking), never forced.
+        assert!(run_command(&cfg, &site, "pkg-migrate").is_err());
+        fs::create_dir(dir.join("database")).unwrap();
+        assert_eq!(
+            run_command(&cfg, &site, "pkg-migrate").unwrap(),
+            "php artisan migrate --no-interaction --ansi"
+        );
+        assert_eq!(fs::read(dir.join("database/database.sqlite")).unwrap(), b"");
+    }
+
+    #[test]
+    fn set_up_migrates_a_laravel_app_whose_sqlite_database_is_missing_or_empty() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut site = crate::tests::site("blog", &dir.display().to_string(), Some("8.4"));
+        site.kind = "laravel".into();
+        let db = dir.join("database/database.sqlite");
+        fs::create_dir(dir.join("database")).unwrap();
+        // Laravel 11+'s .env.example, before it is copied: every step.
+        let example =
+            "APP_KEY=\nDB_CONNECTION=sqlite\n# DB_HOST=127.0.0.1\n# DB_DATABASE=laravel\n";
+        fs::write(dir.join(".env.example"), example).unwrap();
+        assert_eq!(setup(&site), ["env", "key", "database"]);
+        fs::write(dir.join(".env"), "APP_KEY=base64:abc=\n").unwrap();
+        for (env, database) in [
+            ("DB_CONNECTION=sqlite\n", true),
+            ("DB_CONNECTION=\"sqlite\" # local\n", true),
+            ("DB_CONNECTION=sqlite\nDB_DATABASE=\n", true),
+            ("DB_CONNECTION=sqlite\nDB_DATABASE=\"\" # default\n", true),
+            ("DB_CONNECTION=mysql\nDB_DATABASE=\n", false),
+            ("# DB_CONNECTION=sqlite\n", false),
+            (
+                "DB_CONNECTION=sqlite\nDB_DATABASE=/tmp/blog.sqlite\n",
+                false,
+            ),
+            // The last line of a key is the one Laravel reads.
+            ("DB_CONNECTION=sqlite\nDB_CONNECTION=mysql\n", false),
+            ("DB_CONNECTION=mysql\nDB_CONNECTION=sqlite\n", true),
+            ("DB_CONNECTION=sqlite\nDB_DATABASE=x\nDB_DATABASE=\n", true),
+        ] {
+            fs::write(dir.join(".env"), format!("APP_KEY=base64:abc=\n{env}")).unwrap();
+            assert_eq!(setup(&site) == ["database"], database, "{env}");
+        }
+        // Touched but never migrated: still to do; migrated: done.
+        fs::write(&db, "").unwrap();
+        assert_eq!(setup(&site), ["database"]);
+        fs::write(&db, "SQLite format 3\0").unwrap();
+        assert!(setup(&site).is_empty());
+        // No database folder: Set up couldn't make it there.
+        fs::remove_dir_all(dir.join("database")).unwrap();
+        assert!(setup(&site).is_empty());
     }
 
     #[test]

@@ -5339,9 +5339,9 @@ describe("set up", () => {
   test("a fresh Laravel clone: the card lists what is missing, asks first, counts the steps, then is gone", async () => {
     await select("shop");
     expect(card()).toBeNull();
-    w.mockOv.shop.setup = ["composer", "env", "key"];
+    w.mockOv.shop.setup = ["composer", "env", "key", "database"];
     await state();
-    expect($("#site .setup-card dd").textContent).toBe("Not set up yet: dependencies, .env and app key Set up");
+    expect($("#site .setup-card dd").textContent).toBe("Not set up yet: dependencies, .env, app key and database Set up");
     const runs = calls("package_run").length;
     $("#site .setup-card .inline-action").click();
     await wait();
@@ -5349,36 +5349,42 @@ describe("set up", () => {
     expect(calls("package_run")).toHaveLength(runs);
     expect($$(".pop-confirm p").map((p) => p.textContent)).toEqual([
       "Set up runs these in ~/Sites/shop:",
-      "composer install\ncp .env.example .env\nphp artisan key:generate",
+      "composer install\ncp .env.example .env\nphp artisan key:generate\nphp artisan migrate",
     ]);
     ($(".pop-confirm .primary") as HTMLElement).click();
     await wait(60);
     expect(calls("package_run").at(-1)![1]).toMatchObject({ site: "shop", id: "pkg-composer-install" });
-    expect(text()).toBe("Setting up (1 of 3)");
+    expect(text()).toBe("Setting up (1 of 4)");
     expect(steps()).toEqual([
       ["run", "composer install"],
       ["wait", "cp .env.example .env"],
       ["wait", "php artisan key:generate"],
+      ["wait", "php artisan migrate"],
     ]);
     expect($("#site .setup-step.run .spin-dot")).not.toBeNull();
     // Each starts once the one before exited 0 and the backend no longer lists it.
     expect(calls("setup_env")).toHaveLength(0);
-    w.mockOv.shop.setup = ["env", "key"];
+    w.mockOv.shop.setup = ["env", "key", "database"];
     w.mockPackageExit({ code: 0, at: 1 });
     await wait(80);
     expect(calls("setup_env").at(-1)![1]).toEqual({ site: "shop" });
     expect(calls("package_run").at(-1)![1]).toMatchObject({ site: "shop", id: "pkg-key-generate" });
-    expect(text()).toBe("Setting up (3 of 3)");
-    expect(steps().map(([s]) => s)).toEqual(["done", "done", "run"]);
-    w.mockOv.shop.setup = [];
+    expect(text()).toBe("Setting up (3 of 4)");
+    expect(steps().map(([s]) => s)).toEqual(["done", "done", "run", "wait"]);
+    w.mockOv.shop.setup = ["database"];
     w.mockPackageExit({ code: 0, at: 2 });
     await wait(80);
-    expect(text()).toBe("Dependencies, .env and app key are in place");
-    expect(steps().map(([s]) => s)).toEqual(["done", "done", "done"]);
-    expect($$("#site .setup-step.done svg")).toHaveLength(3);
+    expect(calls("package_run").at(-1)![1]).toMatchObject({ site: "shop", id: "pkg-migrate" });
+    expect(text()).toBe("Setting up (4 of 4)");
+    w.mockOv.shop.setup = [];
+    w.mockPackageExit({ code: 0, at: 3 });
+    await wait(80);
+    expect(text()).toBe("Dependencies, .env, app key and database are in place");
+    expect(steps().map(([s]) => s)).toEqual(["done", "done", "done", "done"]);
+    expect($$("#site .setup-step.done svg")).toHaveLength(4);
     // A refresh doesn't take it before it's read; leaving the app does.
     await state();
-    expect(text()).toBe("Dependencies, .env and app key are in place");
+    expect(text()).toBe("Dependencies, .env, app key and database are in place");
     await select("vuefinder");
     await select("shop");
     expect(card()).toBeNull();
@@ -5420,6 +5426,16 @@ describe("set up", () => {
     expect($("#site .setup-card .error-text").textContent).toBe("The app key is still missing.");
     expect(steps().map(([s]) => s)).toEqual(["bad"]);
     expect($$("#site .setup-card button").map((b) => b.textContent)).toEqual(["Show in Dev", "Set up"]);
+    // migrate that exited 0 and left the database file empty: said so.
+    w.mockOv.shop.setup = ["database"];
+    await state();
+    $("#site .setup-card .inline-action").click();
+    ($(".pop-confirm .primary") as HTMLElement).click();
+    await wait(60);
+    expect(calls("package_run").at(-1)![1].id).toBe("pkg-migrate");
+    w.mockPackageExit({ code: 0, at: 3 });
+    await wait(80);
+    expect($("#site .setup-card .error-text").textContent).toBe("The database is still empty.");
     // A step refused before it ran (the .env copy): why, and no output to show.
     w.mockOv.shop.setup = ["env", "key"];
     w.mockFail = { setup_env: "/Users/x/Sites/shop/.env.example links outside the app folder" };

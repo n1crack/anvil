@@ -397,9 +397,10 @@ const SETUP: Record<string, [string, string]> = {
   composer: ["composer install", "dependencies"],
   env: ["cp .env.example .env", ".env"],
   key: ["php artisan key:generate", "app key"],
+  database: ["php artisan migrate", "database"],
 };
 // The run each is, as Packages' Install (output in Dev); the .env copy is setup_env's.
-const SETUP_RUN: Record<string, string> = { composer: "pkg-composer-install", key: "pkg-key-generate" };
+const SETUP_RUN: Record<string, string> = { composer: "pkg-composer-install", key: "pkg-key-generate", database: "pkg-migrate" };
 // By app: the steps asked for and the one at, then how it ended: the run that failed (its
 // output in Dev) and why, or done (`at` past the last), shown until another app is.
 type SetupRun = { steps: string[]; at: number; id?: string; error?: string };
@@ -499,7 +500,9 @@ async function runSetup(name: string, steps: string[]) {
     }
     // What is still missing (and Dev's runs as they ended); unknown when that can't be read.
     if ((await loadProcs(name)) && procCache.get(name)?.setup?.includes(step)) {
-      run.error = `The ${gives} ${gives === "dependencies" ? "are" : "is"} still missing.`; // the step marked under it
+      // The step marked under it; a database migrate left without tables is there, empty.
+      run.error =
+        step === "database" ? "The database is still empty." : `The ${gives} ${gives === "dependencies" ? "are" : "is"} still missing.`;
       break;
     }
   }

@@ -1791,27 +1791,61 @@ pub fn env_lines(cfg: &Config, id: &str) -> String {
 /// followed. A link out of `dir` (`.env -> ~/.ssh/config`), a dangling one and anything
 /// that isn't a file are refused, never followed.
 fn env_file(dir: &Path, name: &str) -> Result<Option<PathBuf>> {
+    let real = inside(dir, name)?;
+    if real.as_ref().is_some_and(|r| !r.is_file()) {
+        bail!("{} isn't a file", dir.join(name).display());
+    }
+    Ok(real)
+}
+
+/// `dir/name` inside `dir`: `None` when there is none, else its path with links followed. A
+/// link out of `dir` and a dangling one are refused, never followed.
+fn inside(dir: &Path, name: &str) -> Result<Option<PathBuf>> {
     let file = dir.join(name);
     let meta = match std::fs::symlink_metadata(&file) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e).with_context(|| format!("Can't read {}", file.display())),
     };
-    let real = if meta.is_symlink() {
-        let Ok(target) = crate::platform::canonicalize(&file) else {
-            bail!("{} links to a file that doesn't exist", file.display());
-        };
-        if !crate::platform::canonicalize(dir).is_ok_and(|d| target.starts_with(d)) {
-            bail!("{} links outside the app folder", file.display());
-        }
-        target
-    } else {
-        file.clone()
-    };
-    if !real.is_file() {
-        bail!("{} isn't a file", file.display());
+    if !meta.is_symlink() {
+        return Ok(Some(file));
     }
-    Ok(Some(real))
+    let Ok(target) = crate::platform::canonicalize(&file) else {
+        bail!("{} links to a file that doesn't exist", file.display());
+    };
+    if !crate::platform::canonicalize(dir).is_ok_and(|d| target.starts_with(d)) {
+        bail!("{} links outside the app folder", file.display());
+    }
+    Ok(Some(target))
+}
+
+/// Laravel's default SQLite database, `database/database.sqlite`, when its folder is one in
+/// the app (`inside`): a `database` linked out of it, dangling or not a folder is refused.
+fn sqlite_file(dir: &Path) -> Result<PathBuf> {
+    let Some(folder) = inside(dir, "database")? else {
+        bail!("{} has no database folder", dir.display());
+    };
+    if !folder.is_dir() {
+        bail!("{} isn't a folder", dir.join("database").display());
+    }
+    Ok(folder.join("database.sqlite"))
+}
+
+/// Before Set up's migrate, which with --no-interaction won't create a missing SQLite
+/// database: an empty `database/database.sqlite` (`sqlite_file`). One there already, a link
+/// too, is never written over.
+pub fn create_sqlite(dir: &Path) -> Result<()> {
+    let file = sqlite_file(dir)?;
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&file)
+    {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+            Err(e).with_context(|| format!("Can't create {}", file.display()))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Set up's `cp .env.example .env`, without a shell: an `.env.example` linked out of `dir`
@@ -1833,29 +1867,43 @@ pub fn copy_env_example(dir: &Path) -> Result<()> {
 }
 
 /// Set up's `.env` steps (`packages::setup`): whether `cp .env.example .env` is needed (no
-/// `.env`, an `.env.example` to copy) and whether `key:generate` is (no APP_KEY in the `.env`
-/// there or to be copied). One `env_file` refuses gets neither: Set up would only fail on it.
-pub fn env_steps(dir: &Path) -> (bool, bool) {
+/// `.env`, an `.env.example` to copy), whether `key:generate` is (no APP_KEY in the `.env`
+/// there or to be copied) and whether `migrate` is (the `.env` there or to be copied says
+/// `DB_CONNECTION=sqlite` without a DB_DATABASE, and `sqlite_file` is missing or empty).
+/// One `env_file` refuses gets none: Set up would only fail on it.
+pub fn env_steps(dir: &Path) -> (bool, bool, bool) {
     let env = env_file(dir, ".env");
-    let copy = matches!(env, Ok(None)) && matches!(env_file(dir, ".env.example"), Ok(Some(_)));
+    let example = env_file(dir, ".env.example");
+    let copy = matches!(env, Ok(None)) && matches!(example, Ok(Some(_)));
+    let text = match (&env, &example) {
+        (Ok(Some(f)), _) | (Ok(None), Ok(Some(f))) => fs::read_to_string(f).unwrap_or_default(),
+        _ => String::new(),
+    };
     let key = match env {
-        Ok(Some(f)) => !fs::read_to_string(f)
-            .unwrap_or_default()
-            .lines()
-            .find_map(app_key)
-            .is_some_and(|(_, v)| !v.is_empty()),
+        Ok(Some(_)) => !last_value(&text, "APP_KEY").is_some_and(|v| !v.is_empty()),
         Ok(None) => copy,
         Err(_) => false,
     };
-    (copy, key)
+    let database = last_value(&text, "DB_CONNECTION") == Some("sqlite")
+        && last_value(&text, "DB_DATABASE").is_none_or(str::is_empty)
+        && sqlite_file(dir).is_ok_and(|f| !fs::metadata(f).is_ok_and(|m| m.len() > 0));
+    (copy, key, database)
 }
 
-/// The `.env` line's APP_KEY when it is that line: whether it is `export`ed, and its value
+/// `key`'s value in a `.env`'s text: its last line's, which phpdotenv keeps (`env_value`).
+fn last_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    text.lines()
+        .rev()
+        .find_map(|l| env_value(l, key))
+        .map(|(_, v)| v)
+}
+
+/// The `.env` line's `key` when it is that key's line: whether it is `export`ed, and its value
 /// as phpdotenv reads it, enough to tell an empty one (`""`, `APP_KEY= # note`).
-fn app_key(line: &str) -> Option<(bool, &str)> {
+fn env_value<'a>(line: &'a str, key: &str) -> Option<(bool, &'a str)> {
     let (k, v) = line.split_once('=')?;
     let k = k.trim();
-    if k.strip_prefix("export ").unwrap_or(k).trim() != "APP_KEY" {
+    if k.strip_prefix("export ").unwrap_or(k).trim() != key {
         return None;
     }
     let v = v.trim();
@@ -1870,28 +1918,32 @@ fn app_key(line: &str) -> Option<(bool, &str)> {
 /// Before Set up's key:generate, which only replaces an `APP_KEY=` line that is there (with
 /// none it says so and still exits 0): the `.env` (`env_file`'s rules) gets one at its end
 /// when it has none, and an empty one (`APP_KEY=""`, `APP_KEY= # note`) becomes `APP_KEY=`,
-/// which Laravel replaces whole. The rest of the file stays as it is.
+/// which Laravel replaces whole. Of two, the last, the one phpdotenv keeps. The rest of the
+/// file stays as it is.
 pub fn app_key_line(dir: &Path) -> Result<()> {
     let Some(file) = env_file(dir, ".env")? else {
         bail!("{} has no .env", dir.display());
     };
     let text =
         fs::read_to_string(&file).with_context(|| format!("Can't read {}", file.display()))?;
-    let mut found = false;
+    let line = |piece: &str| piece.trim_end_matches(['\r', '\n']).len();
+    let pieces: Vec<&str> = text.split_inclusive('\n').collect();
+    let last = pieces
+        .iter()
+        .rposition(|p| env_value(&p[..line(p)], "APP_KEY").is_some());
     let mut out = String::with_capacity(text.len() + 9);
-    for piece in text.split_inclusive('\n') {
-        let line = piece.trim_end_matches(['\r', '\n']);
-        if !found && let Some((export, v)) = app_key(line) {
-            found = true;
-            if !export && v.is_empty() {
-                out.push_str("APP_KEY=");
-                out.push_str(&piece[line.len()..]);
-                continue;
-            }
+    for (i, piece) in pieces.iter().enumerate() {
+        let n = line(piece);
+        if Some(i) == last
+            && env_value(&piece[..n], "APP_KEY").is_some_and(|(export, v)| !export && v.is_empty())
+        {
+            out.push_str("APP_KEY=");
+            out.push_str(&piece[n..]);
+        } else {
+            out.push_str(piece);
         }
-        out.push_str(piece);
     }
-    if !found {
+    if last.is_none() {
         if !out.is_empty() && !out.ends_with('\n') {
             out.push('\n');
         }
@@ -2839,27 +2891,32 @@ mod tests {
         use std::os::unix::fs::symlink;
         let (app, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (dir, secret) = (app.path(), outside.path().join("config"));
-        fs::write(&secret, "APP_NAME=elsewhere\n").unwrap();
+        fs::write(&secret, "DB_CONNECTION=sqlite\n").unwrap();
         let gone = outside.path().join("gone");
-        // .env.example linked out: no copy, and no key without a .env.
+        fs::create_dir(dir.join("database")).unwrap();
+        // .env.example linked out: no copy, and no key or database without a .env.
         symlink(&secret, dir.join(".env.example")).unwrap();
-        assert_eq!(env_steps(dir), (false, false));
+        assert_eq!(env_steps(dir), (false, false, false));
         fs::remove_file(dir.join(".env.example")).unwrap();
-        fs::write(dir.join(".env.example"), "APP_KEY=\n").unwrap();
-        assert_eq!(env_steps(dir), (true, true));
-        // .env linked out or dangling: no key step, and key:generate's line isn't written there.
+        fs::write(dir.join(".env.example"), "APP_KEY=\nDB_CONNECTION=sqlite\n").unwrap();
+        assert_eq!(env_steps(dir), (true, true, true));
+        // .env linked out or dangling: no key or database step, and key:generate's line isn't
+        // written there.
         for target in [&secret, &gone] {
             symlink(target, dir.join(".env")).unwrap();
-            assert_eq!(env_steps(dir), (false, false));
+            assert_eq!(env_steps(dir), (false, false, false));
             assert!(app_key_line(dir).is_err());
             fs::remove_file(dir.join(".env")).unwrap();
         }
-        assert_eq!(fs::read_to_string(&secret).unwrap(), "APP_NAME=elsewhere\n");
+        assert_eq!(
+            fs::read_to_string(&secret).unwrap(),
+            "DB_CONNECTION=sqlite\n"
+        );
         assert!(!gone.exists());
         // Linked inside the app: the file it names.
         fs::write(dir.join("real.env"), "APP_NAME=blog\n").unwrap();
         symlink(dir.join("real.env"), dir.join(".env")).unwrap();
-        assert_eq!(env_steps(dir), (false, true));
+        assert_eq!(env_steps(dir), (false, true, false));
         app_key_line(dir).unwrap();
         assert_eq!(
             fs::read_to_string(dir.join("real.env")).unwrap(),
@@ -2891,6 +2948,15 @@ mod tests {
         // Set, or exported: left as it is.
         assert_eq!(after("APP_KEY=base64:abc=\n"), "APP_KEY=base64:abc=\n");
         assert_eq!(after("export APP_KEY=\n"), "export APP_KEY=\n");
+        // Two: the last, the one phpdotenv keeps (key:generate replaces both with its value).
+        assert_eq!(
+            after("APP_KEY=base64:old=\nAPP_KEY=\"\"\n"),
+            "APP_KEY=base64:old=\nAPP_KEY=\n"
+        );
+        assert_eq!(
+            after("APP_KEY=\"\"\nAPP_KEY=base64:abc=\n"),
+            "APP_KEY=\"\"\nAPP_KEY=base64:abc=\n"
+        );
         // What Set up sees: an empty key needs key:generate, a set one doesn't.
         for (text, key) in [
             ("APP_KEY= # note\n", true),
@@ -2898,10 +2964,55 @@ mod tests {
             ("APP_KEY=\"\" # note\n", true),
             ("APP_KEY=base64:abc= # note\n", false),
             ("export APP_KEY=base64:abc=\n", false),
+            ("APP_KEY=base64:abc=\nAPP_KEY=\n", true),
+            ("APP_KEY=\nAPP_KEY=base64:abc=\n", false),
         ] {
             fs::write(&env, text).unwrap();
-            assert_eq!(env_steps(dir), (false, key), "{text}");
+            assert_eq!(env_steps(dir), (false, key, false), "{text}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn set_up_makes_the_sqlite_database_in_the_app_and_never_writes_over_one() {
+        use std::os::unix::fs::symlink;
+        let (app, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (dir, db) = (app.path(), app.path().join("database/database.sqlite"));
+        fs::write(dir.join(".env"), "APP_KEY=x\nDB_CONNECTION=sqlite\n").unwrap();
+        assert!(format!("{:#}", create_sqlite(dir).unwrap_err()).ends_with("no database folder"));
+        // A database folder linked out of the app, or a file: refused, and no step for it.
+        symlink(outside.path(), dir.join("database")).unwrap();
+        let e = create_sqlite(dir).unwrap_err();
+        assert!(
+            format!("{e:#}").ends_with("links outside the app folder"),
+            "{e:#}"
+        );
+        assert!(!env_steps(dir).2);
+        assert!(!outside.path().join("database.sqlite").exists());
+        fs::remove_file(dir.join("database")).unwrap();
+        fs::write(dir.join("database"), "").unwrap();
+        assert!(create_sqlite(dir).is_err() && !env_steps(dir).2);
+        fs::remove_file(dir.join("database")).unwrap();
+        // A real folder: an empty file, still to migrate.
+        fs::create_dir(dir.join("database")).unwrap();
+        assert!(env_steps(dir).2);
+        create_sqlite(dir).unwrap();
+        assert_eq!(fs::read(&db).unwrap(), b"");
+        assert!(env_steps(dir).2);
+        // One with tables, or a link (dangling too): never truncated or written through.
+        fs::write(&db, "SQLite format 3\0").unwrap();
+        create_sqlite(dir).unwrap();
+        assert_eq!(fs::read(&db).unwrap(), b"SQLite format 3\0");
+        fs::remove_file(&db).unwrap();
+        let (theirs, gone) = (outside.path().join("x.sqlite"), outside.path().join("gone"));
+        fs::write(&theirs, "data").unwrap();
+        symlink(&theirs, &db).unwrap();
+        create_sqlite(dir).unwrap();
+        assert_eq!(fs::read(&theirs).unwrap(), b"data");
+        fs::remove_file(&db).unwrap();
+        symlink(&gone, &db).unwrap();
+        create_sqlite(dir).unwrap();
+        assert!(!gone.exists());
     }
 
     #[test]

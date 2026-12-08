@@ -10,6 +10,7 @@ contain breaking changes.
 ### Added
 
 - A freshly cloned Laravel app offers Set up on its Overview: composer install, a .env from .env.example and an app key.
+- Set up also creates a Laravel app's SQLite database and runs its migrations.
 - A Rust or Go app without Rust or Go offers Install Rust or Install Go on its Overview.
 - Settings › PHP shows Anvil's Composer version and offers its update.
 - Packages › Check security also covers Cargo and Go packages (from osv.dev).

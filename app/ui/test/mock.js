@@ -703,6 +703,7 @@ window.mockContainers = [
       ["pkg-js-update", "pnpm update"],
       // A Laravel app's, for the Overview's Set up (packages::runs).
       ["pkg-key-generate", "php artisan key:generate"],
+      ["pkg-migrate", "php artisan migrate"],
     ],
   };
   const updates = [
