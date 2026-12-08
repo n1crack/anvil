@@ -31,6 +31,7 @@ contain breaking changes.
 - Settings › Storage opens at once when you switch back to it.
 - Rust and Go apps use your own Rust and Go when you have them; Anvil installs its own only when you don't.
 - A Rust or Go app's address says it is building and loads the app when it's done; a failed build shows its first error there and turns the app red.
+- Restarting a shared app keeps its public address.
 
 ### Fixed
 

@@ -1497,7 +1497,7 @@ fn process_run(
                 .collect(),
         };
         for key in keys {
-            stop_app(&app, &key);
+            stop_for(&app, &key, &action);
             anvil::lock(&app.app_errors).remove(&key);
         }
     }
@@ -2000,17 +2000,34 @@ fn restore_processes(app: &App, cfg: &Config, keys: &[String]) {
 
 /// Stop an app or process without keeping `apps` locked while it shuts down (up to 5 s).
 fn stop_app(app: &App, key: &str) {
+    stop_for(app, key, "stop");
+}
+
+/// `stop_app`, or for "restart" the stop before a start (Dev's Restart): that one keeps the
+/// app's tunnel, which goes through Caddy, as a save's restart does (`rebuild`), and a Rust
+/// or Go app's address says it builds meanwhile.
+fn stop_for(app: &App, key: &str, action: &str) {
+    let restart = action == "restart";
     // A save's restart under way doesn't start it again: one starting now is done first.
-    // Its process is the restart's to stop then, but the tunnel still ends here.
+    // Its process is the restart's to stop then, but a Stop's tunnel still ends here.
     let (stopping, restarting) = {
         let mut r = anvil::lock(&app.rebuilding);
         let restarting = r.now.remove(key);
-        (anvil::lock(&app.apps).take(key), restarting)
+        let mut apps = anvil::lock(&app.apps);
+        let taken = if restart {
+            apps.take_to_restart(key)
+        } else {
+            apps.take(key)
+        };
+        (taken, restarting)
     };
     match stopping {
         Some(s) => s.wait(anvil::apps::GRACE),
         None if restarting => {}
         None => return,
+    }
+    if restart {
+        return;
     }
     // The app's own server, or its Octane, stopped: so does its tunnel. (A PHP app's
     // own key runs nothing; Caddy serves it.)
@@ -2113,7 +2130,7 @@ fn stop_everything(app: &App) {
 
 fn run_app(app: &App, cfg: &Config, site: &str, action: &str) {
     if action != "start" {
-        stop_app(app, site);
+        stop_for(app, site, action);
         anvil::lock(&app.app_errors).remove(site);
     }
     if action != "stop" {
