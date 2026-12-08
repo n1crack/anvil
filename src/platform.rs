@@ -87,8 +87,9 @@ impl Pty {
     }
 
     /// Once `pid` has been spawned (and the `Command` dropped): copy what it writes into
-    /// `log` on a thread of its own, until the terminal closes or shortly after `pid` is
-    /// gone (reaped), as background processes it left can keep the terminal open.
+    /// `log` on a thread of its own, until shortly after `pid` is gone (reaped). The thread
+    /// keeps its own end of the terminal open meanwhile: macOS discards output nobody has read
+    /// once the last one closes, and background processes `pid` left can keep it open too.
     #[cfg(unix)]
     pub fn copy_to(self, mut log: fs::File, pid: u32) {
         use io::{Read, Write};

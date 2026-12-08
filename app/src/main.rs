@@ -3425,7 +3425,9 @@ fn leftover_keep(
 /// Unlinks linked names and hides parked folders. Never deletes files.
 #[tauri::command(async)]
 fn remove_site(handle: AppHandle, app: State<App>, site: String) -> Res<Snapshot> {
-    // Its processes and commands stop with it: afterwards nothing could reach them.
+    // Its server, processes and commands stop with it (a restart waiting to spawn too):
+    // afterwards nothing could reach them.
+    stop_app(&app, &site);
     for key in process_keys(&app, &site) {
         stop_app(&app, &key);
     }
