@@ -9,6 +9,7 @@ contain breaking changes.
 
 ### Added
 
+- A Rust or Go app without Rust or Go offers Install Rust or Install Go on its Overview.
 - Settings › PHP shows Anvil's Composer version and offers its update.
 - Packages › Check security also covers Cargo and Go packages (from osv.dev).
 - dump() and dd() of Laravel and Symfony apps are copied to Anvil and still show on the page; other PHP apps with var-dumper can turn it on in Settings.

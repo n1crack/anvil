@@ -3556,11 +3556,62 @@ describe("run settings", () => {
       // "Laravel Rust", not "Laravel Rust on Rust".
       await select("ferris");
       expect($('#site [data-field="runtime"]').textContent).toBe("Laravel Rust (your own Rust, 1.99.0)");
+      // Your own counts as installed: nothing to install.
+      expect($('#site [data-field="runtime"] .inline-action')).toBeNull();
     } finally {
       w.mockSnap.sites.splice(-2);
       w.mockSnap.kinds.splice(-2);
       delete w.mockSnap.runtimes.go;
       delete w.mockSnap.own_runtimes;
+      await state();
+    }
+  });
+
+  test("a Rust or Go app with none installs the newest version Settings offers from Runs on", async () => {
+    w.mockSnap.sites.push(
+      w.mockSite("tracker", "rust", { runtime_version: null }),
+      w.mockSite("gopher", "laravel-go", { runtime_version: null }),
+      w.mockSite("pinned", "go", { runtime_version: "1.26.8" }),
+    );
+    w.mockSnap.kinds.push(["rust", "Rust"], ["laravel-go", "Laravel Go"], ["go", "Go"]);
+    const state = async () => {
+      await (await import("../src/app")).call("state");
+      await wait(40);
+    };
+    const button = () => $('#site [data-field="runtime"] .inline-action') as HTMLButtonElement;
+    try {
+      await state();
+      await select("tracker");
+      expect($('#site [data-field="runtime"]').textContent).toBe("Rust (not installed) Install Rust");
+      w.mockDelay = { runtime_install: 300 };
+      button().click();
+      await wait(30);
+      // Busy until it's in, also across a redraw.
+      expect([button().textContent, button().disabled]).toEqual(["Installing Rust…", true]);
+      await state();
+      expect([button().textContent, button().disabled]).toEqual(["Installing Rust…", true]);
+      await wait(350);
+      expect(calls("runtime_install").at(-1)![1]).toEqual({ id: "rust", version: "stable" });
+      expect(button().textContent).toBe("Install Rust");
+      await select("gopher");
+      expect(button().textContent).toBe("Install Go");
+      button().click();
+      await wait(400);
+      expect(calls("runtime_install").at(-1)![1]).toEqual({ id: "go", version: "1.27.2" });
+      // A failed install is said under the app's name, as Install PHP's.
+      delete w.mockDelay;
+      w.mockFail = { runtime_install: "go.dev didn't answer" };
+      button().click();
+      await wait(80);
+      expect($("#site .run-error").textContent).toBe("go.dev didn't answer");
+      expect(button().textContent).toBe("Install Go");
+      await select("pinned");
+      expect(button()).toBeNull();
+    } finally {
+      delete w.mockFail;
+      delete w.mockDelay;
+      w.mockSnap.sites.splice(-3);
+      w.mockSnap.kinds.splice(-3);
       await state();
     }
   });

@@ -81,6 +81,7 @@
     "allow-resources",
     "allow-run-states",
     "allow-runtime-install",
+    "allow-runtimes",
     "allow-service-contents",
     "allow-service-data",
     "allow-service-installing",

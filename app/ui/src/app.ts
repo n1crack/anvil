@@ -2154,6 +2154,8 @@ export function renderSite() {
     };
     $('[data-field="runtime"]', root).append(" ", install);
   }
+  const rt = RUNTIME_ID[s.kind];
+  if ((rt === "rust" || rt === "go") && !s.runtime_version) runtimeInstall(s, rt, root);
   if (s.kind === "wordpress" && s.php && snap.php_no_mysqli?.includes(s.php)) mysqliLine(s, root);
   aliasesLine(s, root);
   projectNeeds(s, root);
@@ -2621,6 +2623,33 @@ function mysqliLine(s, root) {
 }
 
 const installing = new Set<string>(); // "php:8.3" while it installs, across re-renders
+
+/** Install Rust or Go in Runs on, for an app with neither (your own counts): the newest
+ * version Settings › Rust / Go offers, installed at once, as Install PHP. */
+function runtimeInstall(s, rt: "rust" | "go", root) {
+  const name = RUNTIME[s.kind];
+  const b = el("button", "inline-action", installing.has(rt) ? `Installing ${name}…` : `Install ${name}`);
+  b.disabled = installing.has(rt);
+  b.onclick = async () => {
+    installing.add(rt);
+    b.disabled = true;
+    b.textContent = `Installing ${name}…`;
+    try {
+      const info = (await invoke("runtimes")).find((r) => r.id === rt);
+      const [version] = info.available
+        .filter((v) => !info.unsupported?.[v])
+        .sort((a, c) => c.localeCompare(a, undefined, { numeric: true }));
+      if (!version) throw new Error(`No ${name} version found. Check the internet connection.`);
+      await invoke("runtime_install", { id: rt, version });
+      actionDone(s.name);
+    } catch (e) {
+      actionFailed(s.name, "runtime_install", e instanceof Error ? e.message : e);
+    }
+    installing.delete(rt);
+    call("state");
+  };
+  $('[data-field="runtime"]', root).append(" ", b);
+}
 const needExtErrors = new Map<string, string>(); // app -> why the line's Add of an extension failed
 
 /** One quiet line when the app's .anvil.toml asks for something Anvil doesn't have yet:
