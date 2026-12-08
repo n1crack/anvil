@@ -3696,23 +3696,34 @@ describe("run settings", () => {
       await wait(80);
       expect($(".dev-head .dev-exit.bad").textContent).toBe("build failed");
       expect(button("Dismiss server")).toBeTruthy();
-      // The x key does what ■ does: nothing here, Stop once a watcher runs.
-      const x = async () => {
+      // The keys and the right-click menu go with ■/✕: Start here, Stop once a watcher runs.
+      const press = async (key: string) => {
         const before = calls("app_run").length;
-        $(".dev-list").dispatchEvent(new KeyboardEvent("keydown", { key: "x", bubbles: true }));
+        $(".dev-list").dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
         await wait(80);
         return calls("app_run")
           .slice(before)
           .map(([, a]) => a.action);
       };
-      expect(await x()).toEqual([]);
+      const menu = async () => {
+        $('.dev-item[data-key="app"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+        await wait();
+        return (w.mockMenu as any[]).map((i) => i.text ?? i.item);
+      };
+      expect(await press("x")).toEqual([]);
+      expect(await press("s")).toEqual(["start"]);
+      expect(await menu()).toContain("Start");
+      expect(await menu()).not.toContain("Stop");
       w.mockOv.tracker.rows[0].pid = 4242;
       await (await import("../src/app")).call("state");
       $('.dev-item[data-key="app"]').click();
       await wait(80);
       expect(button("Dismiss server")).toBeUndefined();
       expect(button("Stop server")).toBeTruthy();
-      expect(await x()).toEqual(["stop"]);
+      expect(await press("x")).toEqual(["stop"]);
+      expect(await press("s")).toEqual([]);
+      expect((await menu()).slice(0, 2)).toEqual(["Stop", "Restart"]);
+      expect(await menu()).not.toContain("Start");
     } finally {
       $('.tabs [data-tab="overview"]').click();
       delete w.mockOv.tracker;

@@ -739,6 +739,10 @@ fn start_app(app: &App, cfg: &Config, name: &str) {
         let started = anvil::lock(&app.apps).start(&site, cfg);
         started.map_err(err)
     });
+    // A restart's "building" (`take_to_restart`) doesn't outlive a start that failed.
+    if result.is_err() {
+        anvil::lock(&app.apps).restart_called_off(name);
+    }
     let mut errors = anvil::lock(&app.app_errors);
     match result {
         Ok(()) => errors.remove(name),
@@ -1199,7 +1203,16 @@ fn activity(app: State<App>) -> Res<Activity> {
             .iter()
             .filter_map(|(k, _, _)| Some((k.clone(), apps.once_name(k)?.to_string())))
             .collect();
-        (listed, apps.crashed(), apps.failed_builds(), scripts)
+        let crashed = apps.crashed();
+        // Latest build failed: a Laravel Rust or Go app's watcher runs on, a plain one ended.
+        let mut failed = apps.failed_builds();
+        failed.extend(
+            crashed
+                .iter()
+                .map(|(k, _)| k.clone())
+                .filter(|k| apps.failed_build(k).is_some()),
+        );
+        (listed, crashed, failed, scripts)
     };
     let (infos, service_pids) = {
         let mut services = anvil::lock(&app.services);
@@ -1306,8 +1319,9 @@ fn activity(app: State<App>) -> Res<Activity> {
                     name(&rest[1..])
                 };
                 let mut r = row(key.clone(), shown, "crashed", true);
-                // Short, as every other view says it: "exited 1".
+                // Short, as every other view says it: "build failed", "exited 1".
                 r.detail = Some(match exit.code {
+                    _ if failed.contains(key) => "build failed".into(),
                     Some(c) => format!("exited {c}"),
                     None => "ended by a signal".into(),
                 });

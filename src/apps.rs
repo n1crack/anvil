@@ -1446,10 +1446,11 @@ impl Apps {
         self.take_showing(name, &Page::Building)
     }
 
-    /// The start after `take_to_restart` was called off (a Stop or Quit meanwhile): the
-    /// address says not running, unless the app was started again since.
+    /// The start after `take_to_restart` was called off (a Stop or Quit meanwhile) or
+    /// failed: the address says not running, unless the app was started again since. Only
+    /// an app with a page (Rust or Go) gets one.
     pub fn restart_called_off(&self, name: &str) {
-        if !self.builds.contains_key(name) {
+        if !self.builds.contains_key(name) && page_in(&self.home, name).exists() {
             write_page(&self.home, name, &Page::NotRunning, false);
         }
     }
@@ -1807,6 +1808,9 @@ mod tests {
         apps.builds.remove("shop");
         apps.restart_called_off("shop");
         assert!(page().contains("shop is not running"));
+        // A failed start of an app without a page (not Rust or Go) makes none.
+        apps.restart_called_off("api");
+        assert!(!page_in(&home, "api").exists());
 
         // Under nodemon it lives on: failed, then building again on the next start.
         fs::write(

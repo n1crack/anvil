@@ -56,8 +56,8 @@ const procItems = (name: string): Item[] =>
     crashed: !!r.crashed && !r.running,
     row: r,
   }));
-/** Something runs to stop (■, the x key): also a Laravel Rust or Go app's watcher after a
- * failed build, which shows crashed. */
+/** Something runs to stop (■, x, the menu's Stop) and not to start (s): also a Laravel Rust
+ * or Go app's watcher after a failed build, which shows crashed. */
 const alive = (r: ProcessRow) => r.running || (r.failed && r.pid != null);
 /** Scripts run from Run ▾ that are running or ended and not yet dismissed. */
 const runItems = (name: string): Item[] =>
@@ -161,7 +161,7 @@ function keys(k: string, name: string) {
   const one = [...procs, ...runItems(name)].find((x) => x.key === v.key);
   if (k === "s") {
     if (!one) headerAll("start");
-    else if (one.row && !one.running) runProc(name, one, "start");
+    else if (one.row && !alive(one.row)) runProc(name, one, "start");
   } else if (k === "x") {
     if (!one) headerAll("stop");
     else if (one.row && alive(one.row)) runProc(name, one, "stop");
@@ -246,7 +246,7 @@ async function itemMenu(name: string, x: Item, at: HTMLElement) {
     if (!c.running) items.push(item("Dismiss", () => dismiss(name, c)));
   } else {
     const r = x.row!;
-    if (r.running)
+    if (alive(r))
       items.push(
         item("Stop", () => runProc(name, x, "stop")),
         item("Restart", () => runProc(name, x, "restart")),
