@@ -2249,11 +2249,34 @@ pub fn caddyfile(cfg: &Config, sites: &[Site]) -> String {
                 true => browser::site_lines(&site.name) + &browser::doc_route(port),
                 false => String::new(),
             };
+            // A Rust or Go app's page says whether it builds, failed to or doesn't run
+            // (`apps::Page`); it asks at `apps::UP`, which stays out of the requests log.
+            let pages = caddy_path(&apps::pages());
+            let (up, errors) = match apps::builds(&site.kind)
+                && !pages.contains(['"', '\\', '\n', '\r'])
+            {
+                true => (
+                    format!(
+                        "\thandle {} {{\n\t\tlog_skip\n\t\treverse_proxy 127.0.0.1:{port}\n\t}}\n",
+                        apps::UP
+                    ),
+                    format!(
+                        "\t\troot * \"{pages}\"\n\t\trewrite * /{}.html\n\t\theader Cache-Control no-store\n\t\tfile_server {{\n\t\t\tstatus 502\n\t\t}}\n",
+                        site.name
+                    ),
+                ),
+                false => (
+                    String::new(),
+                    format!(
+                        "\t\theader Content-Type \"text/html; charset=utf-8\"\n\t\trespond `{}` 502\n",
+                        not_running_page(&site.name)
+                    ),
+                ),
+            };
             s += &format!(
-                "\n{}{}\treverse_proxy 127.0.0.1:{port}\n\thandle_errors {{\n\t\theader Content-Type \"text/html; charset=utf-8\"\n\t\trespond `{}` 502\n\t}}\n}}\n",
+                "\n{}{}{up}\treverse_proxy 127.0.0.1:{port}\n\thandle_errors {{\n{errors}\t}}\n}}\n",
                 open(site, &names),
                 bridge(port),
-                not_running_page(&site.name),
             );
             if site.secure {
                 s += &redirect(site, &names);
@@ -2469,7 +2492,7 @@ fn access_log(cfg: &Config, site: &str) -> String {
 }
 
 /// Shown instead of a bare 502 when an app that runs its own server is stopped.
-fn not_running_page(name: &str) -> String {
+pub(crate) fn not_running_page(name: &str) -> String {
     error_page(
         &format!("{name} is not running"),
         "Start it in Anvil, then reload this page.",
@@ -3603,6 +3626,10 @@ impl Server {
                 Err(e) => eprintln!("Anvil: the browser bridge can't listen: {e}"),
             }
         }
+        // A page for each Rust or Go app's address, one that hasn't run yet included.
+        for s in sites.iter().filter(|s| apps::builds(&s.kind)) {
+            apps::ensure_page(&s.name);
+        }
         let file = home().join("run").join("Caddyfile");
         fs::write(&file, caddyfile(cfg, &sites))?;
         let log = fs::File::create(caddy_log())?;
@@ -3842,13 +3869,10 @@ impl Server {
         Some(format!("{label} stopped unexpectedly{how}{log}"))
     }
 
-    /// Blocks until the web server exits; meanwhile Windows' php-cgi workers that end
-    /// start again (`respawn_cgi`).
-    pub fn wait(&mut self) -> Result<()> {
-        if self.cgi.is_empty() {
-            self.children.last_mut().unwrap().wait()?;
-            return Ok(());
-        }
+    /// Blocks until the web server exits, calling `tick` every half second (`anvil start`
+    /// looks at its apps: a Rust or Go app's page follows its build, `Apps::running`);
+    /// meanwhile Windows' php-cgi workers that end start again (`respawn_cgi`).
+    pub fn wait(&mut self, mut tick: impl FnMut()) -> Result<()> {
         loop {
             if self.children.last_mut().unwrap().try_wait()?.is_some() {
                 return Ok(());
@@ -3859,6 +3883,7 @@ impl Server {
             for i in ended {
                 self.respawn_cgi(i);
             }
+            tick();
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
     }
@@ -6182,6 +6207,32 @@ mod tests {
         s.kind = "vite".into();
         s.port = Some(41002);
         (dir, s)
+    }
+
+    /// A Rust or Go app's address serves the page Anvil keeps for it (building, failed to,
+    /// not running), whose polls skip the requests log; a Node app keeps the inline page.
+    #[test]
+    fn a_rust_apps_address_serves_its_build_page() {
+        let cfg = Config::default();
+        let mut rust = site("tracker", "/s/tracker", None);
+        rust.kind = "rust".into();
+        rust.port = Some(41000);
+        let mut node = site("web", "/s/web", None);
+        node.kind = "node".into();
+        node.port = Some(41001);
+        let out = caddyfile(&cfg, &[rust, node]);
+        let block = |name: &str| {
+            let at = out.find(&format!("\n{name}.test, ")).unwrap();
+            &out[at..at + out[at..].find("\n}\n").unwrap()]
+        };
+        let pages = caddy_path(&apps::pages());
+        assert!(block("tracker").ends_with(&format!(
+            "\thandle /__anvil/up {{\n\t\tlog_skip\n\t\treverse_proxy 127.0.0.1:41000\n\t}}\n\treverse_proxy 127.0.0.1:41000\n\thandle_errors {{\n\t\troot * \"{pages}\"\n\t\trewrite * /tracker.html\n\t\theader Cache-Control no-store\n\t\tfile_server {{\n\t\t\tstatus 502\n\t\t}}\n\t}}"
+        )));
+        assert!(block("web").ends_with(&format!(
+            "\treverse_proxy 127.0.0.1:41001\n\thandle_errors {{\n\t\theader Content-Type \"text/html; charset=utf-8\"\n\t\trespond `{}` 502\n\t}}",
+            not_running_page("web")
+        )));
     }
 
     #[test]

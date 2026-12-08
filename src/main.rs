@@ -997,7 +997,8 @@ fn start(cfg: &Config) -> Result<()> {
         // Stopping the web server ends `server.wait()` below.
         sigterm(pids.last().unwrap().1);
     });
-    server.wait()?;
+    // Meanwhile an app that ends is noticed: a Rust or Go app's page says why.
+    server.wait(|| drop(apps.crashed()))?;
     drop(apps);
     drop(server);
     drop(services);

@@ -218,7 +218,8 @@ fn worktree_view(
 type Res<T> = Result<T, String>;
 
 /// The sidebar's dot per app, as its header: "crashed" when one of its processes ended
-/// on its own or one of its containers exited with an error, even while others run;
+/// on its own (or its watcher's latest build failed, `Apps::failed_builds`) or one of its
+/// containers exited with an error, even while others run;
 /// else "starting" while its own server's port doesn't answer yet, "running" when
 /// anything of it runs (its server, a dev process `<site>@…`, a container). One-off
 /// scripts (`<site>#…`) don't count.
@@ -418,7 +419,9 @@ fn states_of(app: &App, sites: &[Site]) -> std::collections::BTreeMap<String, &'
     let (live, crashed) = {
         let mut apps = anvil::lock(&app.apps);
         let live: Vec<String> = apps.list().into_iter().map(|(k, _, _)| k).collect();
-        let crashed: Vec<String> = apps.crashed().into_iter().map(|(k, _)| k).collect();
+        let mut crashed: Vec<String> = apps.crashed().into_iter().map(|(k, _)| k).collect();
+        // A Laravel Rust or Go app whose watcher runs on after a failed build.
+        crashed.extend(apps.failed_builds());
         (live, crashed)
     };
     let (up, broken) = compose_states(sites);

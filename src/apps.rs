@@ -228,6 +228,11 @@ pub fn is_laravel_native(kind: &str) -> bool {
     matches!(kind, "laravel-rust" | "laravel-go")
 }
 
+/// Rust and Go apps build before they answer: their address says so (`Page`).
+pub fn builds(kind: &str) -> bool {
+    matches!(runtime(kind), Some("rust" | "go"))
+}
+
 /// What `laravel dev` starts in a Laravel Rust or Go app: package.json's `dev`, a
 /// `concurrently` of `server`, `queue` and `vite`, as (name, command).
 pub fn laravel_dev(dir: &Path) -> Vec<(String, String)> {
@@ -704,7 +709,8 @@ fn rustc_error(lines: &[String]) -> Option<usize> {
     })
 }
 
-fn last_line_of(path: &Path, rust: bool) -> Option<String> {
+/// The last 8 KiB of a process's output as lines, without their colors.
+fn tail(path: &Path) -> Option<Vec<String>> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = fs::File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
@@ -712,7 +718,133 @@ fn last_line_of(path: &Path, rust: bool) -> Option<String> {
     let mut buf = Vec::new();
     f.read_to_end(&mut buf).ok()?;
     let text = String::from_utf8_lossy(&buf);
-    let raw: Vec<String> = text.lines().map(crate::logs::strip_ansi).collect();
+    Some(text.lines().map(crate::logs::strip_ansi).collect())
+}
+
+/// The first compiler error of a Rust or Go app's latest build, and where it is (rustc's
+/// ` --> ` line), when that build failed. A watcher's latest build starts after its last
+/// (re)start: nodemon's `[nodemon] starting`, cargo-watch's `[Running`, air's `… has changed`.
+fn build_error(path: &Path, rust: bool) -> Option<(String, Option<String>)> {
+    let lines: Vec<String> = tail(path)?.iter().map(|l| l.trim().to_string()).collect();
+    let from = lines
+        .iter()
+        .rposition(|l| {
+            l.starts_with("[nodemon] starting ")
+                || l.starts_with("[Running ")
+                || l.ends_with(" has changed")
+        })
+        .map_or(0, |i| i + 1);
+    let lines = &lines[from..];
+    if !rust {
+        let first = lines.iter().find(|l| crate::logs::go_error(l))?;
+        return Some((first.clone(), None));
+    }
+    let i = rustc_error(lines)?;
+    let at = lines.get(i + 1).and_then(|l| l.strip_prefix("--> "));
+    Some((lines[i].clone(), at.map(String::from)))
+}
+
+/// What a Rust or Go app's address shows while nothing answers there: a file Caddy serves
+/// with a 502 (`pages`), which `Apps` rewrites as the app builds and ends.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Page {
+    /// Loads the app once it answers.
+    Building,
+    /// The latest build's first error and where it is.
+    Failed(String, Option<String>),
+    NotRunning,
+}
+
+/// What a page asks for until the app answers: the app's own, else the page again, which
+/// Caddy leaves out of the requests log.
+pub const UP: &str = "/__anvil/up";
+
+/// Where the pages are: `<app>.html`.
+pub fn pages() -> PathBuf {
+    home().join("run").join("pages")
+}
+
+fn page_in(home: &Path, name: &str) -> PathBuf {
+    home.join("run").join("pages").join(format!("{name}.html"))
+}
+
+fn html(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// The page (mockup 11): Building asks every second, Failed every 2 s (a save rebuilds,
+/// Rebuild on save); a different answer there (the app, or the next page) loads.
+fn page_html(name: &str, page: &Page) -> String {
+    let name = html(name);
+    let (title, body, every) = match page {
+        Page::NotRunning => return crate::not_running_page(&name),
+        Page::Building => (
+            format!("{name} is building"),
+            "<p>This page loads by itself when the build is done.</p>".to_string(),
+            1000,
+        ),
+        Page::Failed(error, at) => {
+            // rustc's `error[E0425]` in red; Go's line as it is.
+            let error = match error.split_once(':') {
+                Some((head, rest)) if head.starts_with("error") => {
+                    format!("<b>{}</b>:{}", html(head), html(rest))
+                }
+                _ => html(error),
+            };
+            let at = at
+                .as_deref()
+                .map_or(String::new(), |a| format!("\n --&gt; {}", html(a)));
+            (
+                format!("{name} failed to build"),
+                format!("<pre>{error}{at}</pre><p>The full output is in Anvil › {name} › Dev.</p>"),
+                2000,
+            )
+        }
+    };
+    let id = format!("{:08x}", crate::stable_hash(&format!("{title}{body}")));
+    format!(
+        "<!doctype html><title>{title}</title><meta name=\"color-scheme\" content=\"light dark\"><style>{PAGE_STYLE}</style><body><div><h2>{title}</h2>{body}</div><script>setInterval(async()=>{{try{{const r=await fetch(\"{UP}\",{{cache:\"no-store\",redirect:\"manual\"}});if(r.status!=502||!(await r.text()).includes(\"{id}\"))location.reload()}}catch{{}}}},{every})</script>"
+    )
+}
+
+const PAGE_STYLE: &str = "body{margin:0;padding:8px;font:15px -apple-system,system-ui;display:grid;place-items:center;height:90vh;color:#444}p{color:inherit}pre{margin:14px 0;padding:10px 14px;border-radius:6px;background:#f3f1ef;color:#333;font:13px/1.5 ui-monospace,\"SF Mono\",Menlo,monospace;text-align:left;white-space:pre}pre b{font-weight:600;color:#b3261e}@media (prefers-color-scheme:dark){body{background:#1c1b1a;color:#cfcac5}pre{background:#2a2826;color:#e6e1dc}pre b{color:#ff8a80}}";
+
+/// Replace the app's page at once (Caddy never reads half of one); with `keep`, only make
+/// one when there is none.
+fn write_page(home: &Path, name: &str, page: &Page, keep: bool) {
+    use std::io::Write;
+    let file = page_in(home, name);
+    if keep && file.exists() {
+        return;
+    }
+    let dir = file.parent().unwrap_or(home);
+    let written = fs::create_dir_all(dir)
+        .and_then(|()| tempfile::NamedTempFile::new_in(dir))
+        .and_then(|mut t| {
+            t.write_all(page_html(name, page).as_bytes())?;
+            match keep {
+                true => t.persist_noclobber(&file).map(drop),
+                false => t.persist(&file).map(drop),
+            }
+            .map_err(|e| e.error)
+        });
+    if let Err(e) = written
+        && !(keep && e.kind() == std::io::ErrorKind::AlreadyExists)
+    {
+        eprintln!("Anvil: couldn't write {}: {e}", file.display());
+    }
+}
+
+/// A page for Caddy to serve for a Rust or Go app that hasn't run yet.
+pub fn ensure_page(name: &str) {
+    write_page(&home(), name, &Page::NotRunning, true);
+}
+
+fn last_line_of(path: &Path, rust: bool) -> Option<String> {
+    let raw = tail(path)?;
     let lines: Vec<String> = raw.iter().map(|l| l.trim().to_string()).collect();
     let rustc = if rust { rustc_error(&lines) } else { None };
     let line = match rustc {
@@ -791,6 +923,19 @@ fn clear_stale_in(home: &Path) {
                 .and_then(|l| l.set_len(0));
         }
     }
+    // A killed Anvil may have left an app's address saying it builds.
+    for f in fs::read_dir(home.join("run").join("pages"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let file = f.file_name().to_string_lossy().into_owned();
+        if let Some(name) = file.strip_suffix(".html")
+            && !running_in(home, name)
+        {
+            write_page(home, name, &Page::NotRunning, false);
+        }
+    }
 }
 
 fn pid_in(home: &Path, name: &str) -> PathBuf {
@@ -863,6 +1008,19 @@ pub struct Apps {
     exits: BTreeMap<String, Exit>,
     /// Each app's terminal size in characters (its Dev output pane), as the UI last said.
     sizes: BTreeMap<String, (u16, u16)>,
+    /// Rust and Go apps, from `start` to `take`: what their address shows (`Page`).
+    builds: BTreeMap<String, Build>,
+}
+
+/// A Rust or Go app's build, for its page.
+struct Build {
+    rust: bool,
+    /// Run by its own watcher (`laravel dev`'s nodemon or air), which lives on after a
+    /// failed build and builds again on a change.
+    watcher: bool,
+    /// How long its output was when last read.
+    read: u64,
+    page: Page,
 }
 
 /// COLUMNS and LINES when the UI hasn't said (autostart): Laravel's and Symfony's
@@ -905,6 +1063,7 @@ impl Apps {
             once: Default::default(),
             exits: BTreeMap::new(),
             sizes: BTreeMap::new(),
+            builds: BTreeMap::new(),
         }
     }
 
@@ -937,7 +1096,38 @@ impl Apps {
                 .map_or(0, |d| d.as_secs());
             self.exits.insert(name.to_string(), Exit { code, at });
         }
-        self.children.contains_key(name)
+        // A Rust or Go app's address: why it ended (a failed build, else not running); under
+        // its own watcher, whether the latest build failed or another one began.
+        let alive = self.children.contains_key(name);
+        if let Some(b) = self.builds.get_mut(name)
+            && (ended.is_some() || (alive && b.watcher))
+        {
+            let log = log_in(&self.home, name);
+            let len = fs::metadata(&log).map_or(0, |m| m.len());
+            if ended.is_some() || len != b.read {
+                b.read = len;
+                let page = match build_error(&log, b.rust) {
+                    Some((error, at)) => Page::Failed(error, at),
+                    None if alive => Page::Building,
+                    None => Page::NotRunning,
+                };
+                if page != b.page {
+                    write_page(&self.home, name, &page, false);
+                    b.page = page;
+                }
+            }
+        }
+        alive
+    }
+
+    /// Apps whose own watcher runs on after their latest build failed (`laravel dev`):
+    /// crashed, as a plain Rust or Go app whose build fails is.
+    pub fn failed_builds(&self) -> Vec<String> {
+        self.builds
+            .iter()
+            .filter(|(k, b)| matches!(b.page, Page::Failed(..)) && self.children.contains_key(*k))
+            .map(|(k, _)| k.clone())
+            .collect()
     }
 
     /// Processes that ended on their own (not `run_once` ones), newest record per key.
@@ -1077,7 +1267,18 @@ impl Apps {
         {
             with_runtime(&mut env, "node", &v);
         }
-        self.spawn(&site.name, &site.path, &command, env, false)
+        self.spawn(&site.name, &site.path, &command, env, false)?;
+        if builds(&site.kind) {
+            write_page(&self.home, &site.name, &Page::Building, false);
+            let build = Build {
+                rust: runtime == "rust",
+                watcher: is_laravel_native(&site.kind),
+                read: 0,
+                page: Page::Building,
+            };
+            self.builds.insert(site.name.clone(), build);
+        }
+        Ok(())
     }
 
     /// One of an app's other processes (queue, Vite…), see `processes`; `cfg` as in `start`.
@@ -1194,6 +1395,9 @@ impl Apps {
     /// Forget `name` and hand back its process to stop with `Stopping::wait` once the
     /// lock on `Apps` is released: a shutdown can take 5 s.
     pub fn take(&mut self, name: &str) -> Option<Stopping> {
+        if self.builds.remove(name).is_some() {
+            write_page(&self.home, name, &Page::NotRunning, false);
+        }
         self.processes.remove(name);
         self.once.remove(name);
         self.exits.remove(name);
@@ -1378,6 +1582,175 @@ mod tests {
             last_line_of(&f, true).as_deref(),
             Some("panicked at t.rs:4:17 assertion `left == right` failed")
         );
+    }
+
+    // Real output (2026-12-08): cargo 1.99 with Anvil's colors, go 1.26 `go run .`,
+    // nodemon 3.1.11 running `cargo run` with laravel-rust's flags, air 1.67.4 with
+    // laravel-go's .air.toml (`main_only`: it prints only `… has changed`).
+    const CARGO_FAILED: &str = "\x1b[1m\x1b[92m   Compiling\x1b[0m tiny v0.1.0 (/private/tmp/bs/tiny)\n\x1b[1m\x1b[91merror[E0425]\x1b[0m\x1b[1m: cannot find value `y` in this scope\x1b[0m\n \x1b[1m\x1b[94m--> \x1b[0msrc/main.rs:6:5\n  \x1b[1m\x1b[94m|\x1b[0m\n\x1b[1m\x1b[94m6\x1b[0m \x1b[1m\x1b[94m|\x1b[0m     y;\n  \x1b[1m\x1b[94m|\x1b[0m     \x1b[1m\x1b[91m^\x1b[0m\n  \x1b[1m\x1b[94m|\x1b[0m\n\x1b[1m\x1b[96mhelp\x1b[0m: a local variable with a similar name exists\n  \x1b[1m\x1b[94m|\x1b[0m\n\x1b[1m\x1b[94m6\x1b[0m \x1b[91m- \x1b[0m    \x1b[91my\x1b[0m;\n\x1b[1m\x1b[94m6\x1b[0m \x1b[92m+ \x1b[0m    \x1b[92ml\x1b[0m;\n  \x1b[1m\x1b[94m|\x1b[0m\n\n\x1b[1mFor more information about this error, try `rustc --explain E0425`.\x1b[0m\n\x1b[1m\x1b[91merror\x1b[0m: could not compile `tiny` (bin \"tiny\") due to 1 previous error\n";
+    const NODEMON_OK: &str = "\x1b[33m[nodemon] 3.1.11\x1b[39m\n\x1b[33m[nodemon] to restart at any time, enter `rs`\x1b[39m\n\x1b[33m[nodemon] watching path(s): src/**/* Cargo.toml Cargo.lock .env\x1b[39m\n\x1b[33m[nodemon] watching extensions: rs,sql,toml,lock,env\x1b[39m\n\x1b[32m[nodemon] starting `cargo run`\x1b[39m\n\x1b[1m\x1b[92m   Compiling\x1b[0m tiny v0.1.0 (/private/tmp/bs/tiny)\n\x1b[1m\x1b[92m    Finished\x1b[0m `dev` profile [unoptimized + debuginfo] target(s) in 0.13s\n\x1b[1m\x1b[92m     Running\x1b[0m `/tmp/bs/target/debug/tiny`\ntiny v1 listening on 18999\nGET / HTTP/1.1\n";
+    const NODEMON_AGAIN: &str = "\x1b[32m[nodemon] restarting due to changes...\x1b[39m\n\x1b[32m[nodemon] starting `cargo run`\x1b[39m\n";
+    const NODEMON_CRASHED: &str =
+        "\x1b[31m[nodemon] app crashed - waiting for file changes before starting...\x1b[39m\n";
+    const AIR_OK: &str = "[warning] build.bin is deprecated; set build.entrypoint instead\ngotiny v1 listening on 18998\n";
+    const AIR_FAILED: &str = "main.go has changed\n# gotiny\n./main.go:12:2: undefined: y\ngotiny v1 listening on 18998\n";
+
+    #[test]
+    fn a_failed_build_is_told_from_the_real_output_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("a.log");
+        let error = |out: &str, rust: bool| {
+            fs::write(&f, out).unwrap();
+            build_error(&f, rust)
+        };
+        let rust = || {
+            Some((
+                "error[E0425]: cannot find value `y` in this scope".to_string(),
+                Some("src/main.rs:6:5".to_string()),
+            ))
+        };
+        // `cargo run` and `go run .` that ended.
+        assert_eq!(error(CARGO_FAILED, true), rust());
+        assert_eq!(
+            error("# gotiny\n./main.go:7:2: undefined: y\n", false),
+            Some(("./main.go:7:2: undefined: y".into(), None))
+        );
+        // A build that worked, then a panic, isn't a failed build.
+        let panic = "   Compiling x v0.1.0 (/p)\n    Finished `dev` profile\n     Running `target/debug/x`\nthread 'main' panicked at src/main.rs:2:5:\nboom\n";
+        assert_eq!(error(panic, true), None);
+        assert_eq!(
+            error(
+                "listening\npanic: boom\n\ngoroutine 1 [running]:\nmain.main()\n\t/p/main.go:9 +0x1c\nexit status 2\n",
+                false
+            ),
+            None
+        );
+
+        // nodemon: the latest build failed, and the app waits for a change…
+        let failed = format!("{NODEMON_OK}{NODEMON_AGAIN}{CARGO_FAILED}{NODEMON_CRASHED}");
+        assert_eq!(error(&failed, true), rust());
+        // …until the next one starts.
+        assert_eq!(error(&format!("{failed}{NODEMON_AGAIN}"), true), None);
+        assert_eq!(error(NODEMON_OK, true), None);
+
+        // air: the failed build's error, even with the previous binary running again…
+        assert_eq!(
+            error(&format!("{AIR_OK}{AIR_FAILED}"), false),
+            Some(("./main.go:12:2: undefined: y".into(), None))
+        );
+        // …or none (the first build), until the next change builds.
+        let first = "[warning] build.bin is deprecated; set build.entrypoint instead\n# gotiny\n./main.go:12:2: undefined: y\n/bin/sh: /tmp/bs/gotiny/storage/framework/air/main: No such file or directory\n";
+        assert!(error(first, false).is_some());
+        assert_eq!(error(&format!("{first}main.go has changed\n"), false), None);
+        assert_eq!(
+            error(
+                &format!("{AIR_OK}{AIR_FAILED}main.go has changed\ngotiny v2 listening on 18998\n"),
+                false
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn the_build_page_says_what_it_is_escaped_and_polls() {
+        let building = page_html("a<b>", &Page::Building);
+        assert!(building.contains("<title>a&lt;b&gt; is building</title>"));
+        assert!(building.contains("<p>This page loads by itself when the build is done.</p>"));
+        assert!(
+            building.contains("fetch(\"/__anvil/up\"") && building.ends_with(",1000)</script>")
+        );
+        assert!(!building.contains("a<b>"));
+
+        let failed = page_html(
+            "tracker",
+            &Page::Failed(
+                "error[E0308]: expected `Vec<u8>`, found `&str` </pre><script>".into(),
+                Some("src/main.rs:4:5".into()),
+            ),
+        );
+        assert!(failed.contains("<h2>tracker failed to build</h2><pre><b>error[E0308]</b>: expected `Vec&lt;u8&gt;`, found `&amp;str` &lt;/pre&gt;&lt;script&gt;\n --&gt; src/main.rs:4:5</pre><p>The full output is in Anvil › tracker › Dev.</p>"));
+        assert!(failed.ends_with(",2000)</script>"));
+        assert_eq!(failed.matches("<script>").count(), 1);
+        // Go's error is its line, nothing in red.
+        let go = page_html(
+            "api",
+            &Page::Failed("./main.go:7:2: undefined: y".into(), None),
+        );
+        assert!(go.contains("<pre>./main.go:7:2: undefined: y</pre>"));
+        // Dark as the mockups are.
+        assert!(failed.contains("@media (prefers-color-scheme:dark){body{background:#1c1b1a"));
+        // Each page knows itself by its text: another one there reloads it.
+        let id = |p: &str| p.split(".includes(\"").nth(1).unwrap()[..8].to_string();
+        assert_ne!(
+            id(&building),
+            id(&page_html("a<b>", &Page::Failed("x".into(), None)))
+        );
+        assert_eq!(id(&building), id(&page_html("a<b>", &Page::Building)));
+        // Not running is the page every other app gets.
+        assert_eq!(
+            page_html("api", &Page::NotRunning),
+            crate::not_running_page("api")
+        );
+    }
+
+    #[test]
+    fn a_rust_apps_page_follows_its_build_start_and_stop() {
+        let dir = project(&[("pages/x", "")]);
+        let home = dir.join("home");
+        let mut apps = Apps::in_home(home.clone());
+        let page = || fs::read_to_string(page_in(&home, "shop")).unwrap_or_default();
+        let build = |watcher| Build {
+            rust: true,
+            watcher,
+            read: 0,
+            page: Page::Building,
+        };
+        // `cargo run` whose build fails ends: its first error, until it's stopped.
+        fs::write(dir.join("out"), CARGO_FAILED).unwrap();
+        apps.spawn("shop", &dir, "cat out; exit 101", vec![], false)
+            .unwrap();
+        apps.builds.insert("shop".into(), build(false));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!apps.running("shop"));
+        assert!(page().contains("<h2>shop failed to build</h2><pre><b>error[E0425]</b>"));
+        assert!(apps.failed_builds().is_empty(), "a crash already");
+        assert!(apps.take("shop").is_none());
+        assert!(page().contains("<h2>shop is not running</h2>"));
+
+        // Under nodemon it lives on: failed, then building again on the next start.
+        fs::write(
+            dir.join("out"),
+            format!("{NODEMON_OK}{NODEMON_AGAIN}{CARGO_FAILED}{NODEMON_CRASHED}"),
+        )
+        .unwrap();
+        apps.spawn("shop", &dir, "cat out; exec sleep 30", vec![], false)
+            .unwrap();
+        apps.builds.insert("shop".into(), build(true));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(apps.running("shop"));
+        assert_eq!(apps.failed_builds(), ["shop"]);
+        assert!(page().contains("shop failed to build"));
+        use std::io::Write;
+        fs::OpenOptions::new()
+            .append(true)
+            .open(log_in(&home, "shop"))
+            .unwrap()
+            .write_all(NODEMON_AGAIN.as_bytes())
+            .unwrap();
+        assert!(apps.running("shop"));
+        assert!(apps.failed_builds().is_empty());
+        assert!(page().contains("<h2>shop is building</h2>"));
+        apps.stop("shop");
+        assert!(page().contains("shop is not running"));
+
+        // A killed Anvil's "building" goes at the next start.
+        write_page(&home, "shop", &Page::Building, false);
+        clear_stale_in(&home);
+        assert!(page().contains("shop is not running"));
+        // A page is made only where there is none.
+        write_page(&home, "shop", &Page::Building, true);
+        assert!(page().contains("shop is not running"));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

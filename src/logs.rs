@@ -593,7 +593,7 @@ fn rustc_continues(plain: &str) -> bool {
 }
 
 /// `./main.go:4:2: undefined: y`, a Go compiler error.
-fn go_error(plain: &str) -> bool {
+pub(crate) fn go_error(plain: &str) -> bool {
     let Some((file, rest)) = plain.split_once(".go:") else {
         return false;
     };
