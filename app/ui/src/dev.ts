@@ -61,8 +61,14 @@ const runItems = (name: string): Item[] =>
   (procCache.get(name)?.commands ?? [])
     .filter((c) => c.running || c.exit)
     .map((c) => ({ key: `once:${c.id}`, name: c.name, color: "", running: c.running, crashed: !c.running && c.exit?.code !== 0, run: c }));
-const scriptLabel = (c: CommandChip) =>
-  c.source === "Packages" ? c.name : c.source === "composer.json" ? `composer ${c.name}` : `npm run ${c.name}`;
+const scriptLabel = (c: Pick<CommandChip, "name" | "command" | "source">) =>
+  c.source === "Packages"
+    ? c.name
+    : c.source === "composer.json"
+      ? `composer ${c.name}`
+      : c.source === "package.json"
+        ? `npm run ${c.name}`
+        : c.command;
 /** The scripts Run ▾ offers: not the Packages tab's Install and Update. */
 const scripts = (name: string) => (procCache.get(name)?.commands ?? []).filter((c) => c.source !== "Packages");
 
@@ -271,8 +277,8 @@ function entry(name: string, x: Item) {
     status.append(icon(ok ? "check" : "x"));
     status.title = ok ? "Succeeded" : exitWord(x.run.exit?.code);
   }
-  const label =
-    x.run?.source === "composer.json" && runItems(name).some((y) => y.key !== x.key && y.name === x.name) ? `composer ${x.name}` : x.name;
+  // Two runs of one name (package.json's and Cargo's `test`) show what each ran.
+  const label = x.run && runItems(name).some((y) => y.key !== x.key && y.name === x.name) ? scriptLabel(x.run) : x.name;
   const parts = [status, el("span", `dev-name ${x.color}`.trim(), label)];
   // All starts or stops everything; each process has its own ▶ or ■. A click on either
   // acts without picking the row.

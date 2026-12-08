@@ -928,7 +928,8 @@ pub struct Script {
     pub id: String,
     /// The script as written in its file.
     pub text: String,
-    /// `package.json`, `composer.json`, or `Packages` (`packages::runs`).
+    /// `package.json`, `composer.json`, `Cargo`, `Go`, `Pest`, `PHPUnit`, or `Packages`
+    /// (`packages::runs`).
     pub source: &'static str,
     /// What runs it.
     #[serde(skip)]
@@ -941,8 +942,90 @@ pub fn is_test_script(name: &str) -> bool {
 }
 
 /// The app's one-off scripts: package.json's commands (see `package_scripts`), then a PHP
-/// app's composer.json scripts other than `dev` and Composer's event hooks.
+/// app's composer.json scripts other than `dev` and Composer's event hooks, then the
+/// toolchain's own test and check commands (`toolchain_scripts`).
 pub fn one_off_scripts(site: &Site) -> Vec<Script> {
+    let mut out = file_scripts(site);
+    toolchain_scripts(site, &mut out);
+    out
+}
+
+/// A test or check command the app's toolchain has without a script for it: `cargo test`,
+/// `go test ./...`, and a PHP app's Pest or PHPUnit when composer.json has no `test`.
+fn toolchain_scripts(site: &Site, out: &mut Vec<Script>) {
+    let mut add = |source: &'static str, name: &str, id: &str, text: &str, run: String| {
+        let mut id = id.to_string();
+        if out.iter().any(|s| s.id == id) {
+            id = format!("{id}-{}", crate::short_hash(&format!("{source}:{name}")));
+        }
+        out.push(Script {
+            id,
+            name: name.into(),
+            text: text.into(),
+            source,
+            run,
+        });
+    };
+    match apps::runtime(&site.kind) {
+        Some("rust") if site.path.join("Cargo.toml").is_file() => {
+            add(
+                "Cargo",
+                "test",
+                "cargo-test",
+                "cargo test",
+                "cargo test".into(),
+            );
+            add(
+                "Cargo",
+                "check",
+                "cargo-check",
+                "cargo check",
+                "cargo check".into(),
+            );
+        }
+        Some("go") if site.path.join("go.mod").is_file() => {
+            add(
+                "Go",
+                "test",
+                "go-test",
+                "go test ./...",
+                "go test ./...".into(),
+            );
+            add("Go", "vet", "go-vet", "go vet ./...", "go vet ./...".into());
+        }
+        _ => {}
+    }
+    if !apps::is_php(&site.kind) || composer_scripts(site).contains_key("test") {
+        return;
+    }
+    let found = [
+        ("Pest", "vendor/bin/pest", "pest-test"),
+        ("PHPUnit", "vendor/bin/phpunit", "phpunit-test"),
+        ("PHPUnit", "bin/phpunit", "phpunit-test"),
+    ]
+    .into_iter()
+    .find(|(_, f, _)| site.path.join(f).is_file());
+    if let Some((source, file, id)) = found {
+        let php = crate::php_bin(site.php.as_deref().unwrap_or_default());
+        let run = format!(
+            "{} {file}",
+            crate::platform::shell_quote(&php.display().to_string())
+        );
+        add(source, "test", id, file, run);
+    }
+}
+
+/// composer.json's `scripts` (empty without them).
+fn composer_scripts(site: &Site) -> serde_json::Map<String, serde_json::Value> {
+    let json: serde_json::Value = fs::read_to_string(site.path.join("composer.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    json["scripts"].as_object().cloned().unwrap_or_default()
+}
+
+/// package.json's and composer.json's scripts.
+fn file_scripts(site: &Site) -> Vec<Script> {
     let texts = script_texts(&site.path);
     let ids = unique_ids(texts.keys());
     let mut out: Vec<Script> = package_scripts(&site.path)
@@ -959,17 +1042,11 @@ pub fn one_off_scripts(site: &Site) -> Vec<Script> {
     if !apps::is_php(&site.kind) {
         return out;
     }
-    let composer: serde_json::Value = fs::read_to_string(site.path.join("composer.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default();
-    let Some(scripts) = composer["scripts"].as_object() else {
-        return out;
-    };
+    let scripts = composer_scripts(site);
     let php = crate::php_bin(site.php.as_deref().unwrap_or_default());
     let phar = home().join("bin/composer.phar");
     let ids = unique_ids(scripts.keys());
-    for (name, v) in scripts {
+    for (name, v) in &scripts {
         // Composer's events are all `pre-…` and `post-…`; `dev` is what Dev runs.
         if name == "dev" || name.starts_with("pre-") || name.starts_with("post-") {
             continue;
@@ -2713,6 +2790,92 @@ echo '{DEV_JSON}'
         // Composer's scripts are a PHP app's only.
         assert_eq!(one_off_scripts(&site(&dir, "vite")).len(), 2);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// (source, name, id, text) of a toolchain script.
+    fn toolchain(dir: &std::path::Path, kind: &str) -> Vec<(&'static str, String, String, String)> {
+        one_off_scripts(&site(dir, kind))
+            .into_iter()
+            .map(|s| (s.source, s.name, s.id, s.text))
+            .collect()
+    }
+
+    #[test]
+    fn cargo_and_go_apps_run_their_tests_and_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let tc = |kind| toolchain(d, kind);
+        // No manifest, no scripts.
+        assert!(tc("rust").is_empty() && tc("go").is_empty());
+        fs::write(d.join("Cargo.toml"), "").unwrap();
+        let want = [
+            ("Cargo", "test", "cargo-test", "cargo test"),
+            ("Cargo", "check", "cargo-check", "cargo check"),
+        ]
+        .map(|(a, b, c, e)| (a, b.to_string(), c.to_string(), e.to_string()));
+        assert_eq!(tc("rust"), want);
+        assert_eq!(tc("laravel-rust"), want);
+        assert!(tc("go").is_empty());
+        assert_eq!(one_off_scripts(&site(d, "rust"))[0].run, "cargo test");
+        fs::write(d.join("go.mod"), "").unwrap();
+        let got = one_off_scripts(&site(d, "laravel-go"));
+        let got: Vec<_> = got
+            .iter()
+            .map(|s| (s.id.as_str(), s.text.as_str(), s.run.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("go-test", "go test ./...", "go test ./..."),
+                ("go-vet", "go vet ./...", "go vet ./...")
+            ]
+        );
+        // A package.json script with that id keeps it; the toolchain's gets the hash.
+        fs::write(d.join("package.json"), r#"{"scripts":{"cargo:test":"x"}}"#).unwrap();
+        fs::remove_file(d.join("go.mod")).unwrap();
+        let ids: Vec<_> = tc("rust").into_iter().map(|s| s.2).collect();
+        assert_eq!(ids.len(), 3);
+        assert!(
+            ids[1].starts_with("cargo-test-") && ids[2] == "cargo-check",
+            "{ids:?}"
+        );
+    }
+
+    #[test]
+    fn php_apps_without_a_composer_test_run_pest_or_phpunit() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let tc = || toolchain(d, "symfony");
+        assert!(tc().is_empty());
+        fs::create_dir_all(d.join("bin")).unwrap();
+        fs::create_dir_all(d.join("vendor/bin")).unwrap();
+        fs::write(d.join("bin/phpunit"), "").unwrap();
+        let (source, name, id, text) = tc().remove(0);
+        assert_eq!(
+            (source, name.as_str(), id.as_str(), text.as_str()),
+            ("PHPUnit", "test", "phpunit-test", "bin/phpunit")
+        );
+        let run = &one_off_scripts(&site(d, "symfony"))[0].run;
+        assert!(
+            run.ends_with("/php/8.4/php' bin/phpunit") || run.ends_with("php' bin/phpunit"),
+            "{run}"
+        );
+        fs::write(d.join("vendor/bin/phpunit"), "").unwrap();
+        assert_eq!(tc()[0].3, "vendor/bin/phpunit");
+        fs::write(d.join("vendor/bin/pest"), "").unwrap();
+        let (source, _, id, text) = tc().remove(0);
+        assert_eq!(
+            (source, id.as_str(), text.as_str()),
+            ("Pest", "pest-test", "vendor/bin/pest")
+        );
+        // composer.json's own `test` is enough.
+        fs::write(d.join("composer.json"), r#"{"scripts":{"test":"pest"}}"#).unwrap();
+        assert_eq!(
+            tc().iter().map(|s| s.0).collect::<Vec<_>>(),
+            ["composer.json"]
+        );
+        // Not a PHP app's.
+        assert!(toolchain(d, "node").is_empty());
     }
 
     #[test]

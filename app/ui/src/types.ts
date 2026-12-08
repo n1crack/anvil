@@ -225,7 +225,7 @@ export interface CommandChip {
   id: string;
   command: string;
   /** `Packages`: the Packages tab's Install and Update, listed once they ran. */
-  source: "package.json" | "composer.json" | "Packages";
+  source: "package.json" | "composer.json" | "Cargo" | "Go" | "Pest" | "PHPUnit" | "Packages";
   running: boolean;
   exit: Exit | null;
 }

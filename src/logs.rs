@@ -129,7 +129,12 @@ pub fn sources(site: &Site) -> Vec<LogSource> {
     // Commands run once, once they have written something.
     for script in once_scripts(site) {
         let (id, path) = once_log(&site.name, &script.id);
-        out.extend(source(&id, &script.name, &path));
+        // `test` of Cargo or Pest beside package.json's: what was typed tells them apart.
+        let label = match script.source {
+            "Cargo" | "Go" | "Pest" | "PHPUnit" => &script.text,
+            _ => &script.name,
+        };
+        out.extend(source(&id, label, &path));
     }
     if let Some(v) = site.php.as_ref().filter(|_| apps::is_php(&site.kind)) {
         let path = crate::php_fpm_log(v);
