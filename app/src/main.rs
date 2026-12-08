@@ -24,8 +24,11 @@ use tauri::{
 /// service_errors, container_logs, agent_log, shares, watchers).
 #[derive(Default)]
 struct App {
-    /// Rebuild on save's restarts under way (`rebuild`); held through one's start.
-    rebuilding: Mutex<Rebuilds>,
+    /// Restarts (Dev's, a setting's, a save's) between their stop and their spawn: a Stop
+    /// meanwhile takes the key out, so the spawn doesn't happen (`spawn_gated`).
+    rebuilding: Mutex<std::collections::BTreeSet<String>>,
+    /// Set as Anvil stops everything (Quit, Relaunch): no restart spawns anything any more.
+    quitting: AtomicBool,
     server: Mutex<Option<Server>>,
     /// Held through a whole `start`/`stop` of the web server, so two can't interleave;
     /// taken before `server`, which is only locked to swap.
@@ -63,14 +66,6 @@ enum Watch {
 }
 
 const RETRY: std::time::Duration = std::time::Duration::from_secs(60);
-
-#[derive(Default)]
-struct Rebuilds {
-    /// Apps between a save's stop and start: a Stop meanwhile takes its name out.
-    now: std::collections::BTreeSet<String>,
-    /// Set as Anvil stops everything: no save starts an app any more.
-    off: bool,
-}
 
 /// The mail catcher as the main window shows it (its Mail tab, the Overview's Mail line).
 #[derive(Serialize)]
@@ -732,16 +727,24 @@ fn sites_changed(handle: &AppHandle, app: &App, cfg: &Config) {
 }
 
 fn start_app(app: &App, cfg: &Config, name: &str) {
+    start_app_for(app, cfg, name, false);
+}
+
+/// `start_app`, or with `restart` a restart's start, whose spawn is gated (`spawn_gated`).
+fn start_app_for(app: &App, cfg: &Config, name: &str, restart: bool) {
     let result = site_in(cfg, name).and_then(|site| {
         prepare(app, &site).map_err(err)?;
         anvil::apps::pnpm_first(&site, site.command.as_deref().unwrap_or_default(), cfg)
             .map_err(err)?;
-        let started = anvil::lock(&app.apps).start(&site, cfg);
-        started.map_err(err)
+        spawn_gated(app, name, restart, |apps| apps.start(&site, cfg)).map_err(err)
     });
     // A restart's "building" (`take_to_restart`) doesn't outlive a start that failed.
     if result.is_err() {
-        anvil::lock(&app.apps).restart_called_off(name);
+        if restart {
+            restart_ended(app, name);
+        } else {
+            anvil::lock(&app.apps).restart_called_off(name);
+        }
     }
     let mut errors = anvil::lock(&app.app_errors);
     match result {
@@ -1504,7 +1507,7 @@ fn process_run(
         run_app(&app, &cfg, &s.name, &action);
         changed(&handle);
     }
-    // What a restart stopped: each starts again through `restart_start`.
+    // What a restart stopped: each starts again through `start_process_for`.
     let mut restarted = vec![];
     if action != "start" {
         // By key, not detection: a row whose script was renamed or removed still stops.
@@ -1537,7 +1540,7 @@ fn process_run(
             match restarted.iter().position(|k| *k == key) {
                 Some(i) => {
                     restarted.swap_remove(i);
-                    restart_start(&app, &key, || start_process(&app, &cfg, &s, &p));
+                    start_process_for(&app, &cfg, &s, &p, true);
                 }
                 None => start_process(&app, &cfg, &s, &p),
             }
@@ -1545,7 +1548,7 @@ fn process_run(
     }
     // One that doesn't start again (manual, or its script renamed or removed): its restart ends.
     for key in restarted {
-        anvil::lock(&app.rebuilding).now.remove(&key);
+        restart_ended(&app, &key);
     }
     Ok(overview(&app, &cfg, &s))
 }
@@ -1678,12 +1681,26 @@ fn prepare(app: &App, site: &Site) -> anyhow::Result<()> {
 }
 
 fn start_process(app: &App, cfg: &Config, site: &Site, p: &anvil::processes::Process) {
+    start_process_for(app, cfg, site, p, false);
+}
+
+/// `start_process`, or with `restart` a restart's start, whose spawn is gated (`spawn_gated`).
+fn start_process_for(
+    app: &App,
+    cfg: &Config,
+    site: &Site,
+    p: &anvil::processes::Process,
+    restart: bool,
+) {
+    let key = anvil::processes::key(&site.name, &p.id);
     let started = prepare(app, site)
         .and_then(|()| anvil::octane::prepare(site, p))
         .and_then(|()| anvil::apps::pnpm_first(site, &p.command, cfg))
-        .and_then(|()| anvil::lock(&app.apps).start_process(site, p, cfg));
+        .and_then(|()| spawn_gated(app, &key, restart, |apps| apps.start_process(site, p, cfg)));
     if let Err(e) = started {
-        let key = anvil::processes::key(&site.name, &p.id);
+        if restart {
+            restart_ended(app, &key);
+        }
         anvil::lock(&app.app_errors).insert(key, err(e));
         return;
     }
@@ -2038,18 +2055,19 @@ fn stop_app(app: &App, key: &str) {
     stop_for(app, key, "stop");
 }
 
-/// `stop_app`, or for "restart" the stop before `restart_start` (a Restart, or a change
-/// that restarts): that one keeps the app's tunnel, which goes through Caddy, as a save's
-/// restart does (`rebuild`), and a Rust or Go app's address says it builds meanwhile.
+/// `stop_app`, or for "restart" the stop before a restart's start (`start_app_for`,
+/// `start_process_for`; a Restart, or a change that restarts): that one keeps the app's
+/// tunnel, which goes through Caddy, as a save's restart does (`rebuild`), and a Rust or
+/// Go app's address says it builds meanwhile.
 fn stop_for(app: &App, key: &str, action: &str) {
     let restart = action == "restart";
-    // A restart under way doesn't start it again: one starting now is done first. Its
-    // process is the restart's to stop then, but a Stop's tunnel still ends here.
+    // A restart under way doesn't spawn it again (`spawn_gated`). Its process is the
+    // restart's to stop then, but a Stop's tunnel still ends here.
     let (stopping, restarting) = {
         let mut r = anvil::lock(&app.rebuilding);
-        let restarting = r.now.remove(key);
+        let restarting = r.remove(key);
         if restart {
-            r.now.insert(key.to_string());
+            r.insert(key.to_string());
         }
         let mut apps = anvil::lock(&app.apps);
         let taken = if restart {
@@ -2077,16 +2095,33 @@ fn stop_for(app: &App, key: &str, action: &str) {
     }
 }
 
-/// A restart's start (`stop_for`, `rebuild`): only when no Stop or Quit came during its
-/// stop, with `rebuilding` held through it, so one that comes now waits, then stops it.
-/// Called off, a Rust or Go app's address says not running.
-fn restart_start(app: &App, key: &str, start: impl FnOnce()) {
-    let mut r = anvil::lock(&app.rebuilding);
-    if r.now.remove(key) && !r.off {
-        start();
-    } else {
-        anvil::lock(&app.apps).restart_called_off(key);
+/// A start's spawn, with `apps` held. A restart's (`stop_for(.., "restart")`) happens only
+/// if no Stop of it and no Quit came since: checked right before it with `rebuilding` held
+/// too, so a Stop is before (no spawn) or after (it stops what spawned), and Quit's
+/// `take_all` takes what spawned. Nothing slow (a download, a build) runs under these
+/// locks, so no other app's Stop, nor Quit, waits on a restart.
+fn spawn_gated(
+    app: &App,
+    key: &str,
+    restart: bool,
+    spawn: impl FnOnce(&mut anvil::apps::Apps) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let mut r = restart.then(|| anvil::lock(&app.rebuilding));
+    let mut apps = anvil::lock(&app.apps);
+    if let Some(r) = &mut r
+        && !(r.remove(key) && !app.quitting.load(Ordering::SeqCst))
+    {
+        apps.restart_called_off(key);
+        return Ok(());
     }
+    spawn(&mut apps)
+}
+
+/// A restart that ends before its spawn (a step failed, or there's nothing to start again):
+/// its key leaves `rebuilding`, and a Rust or Go app's address says not running.
+fn restart_ended(app: &App, key: &str) {
+    anvil::lock(&app.rebuilding).remove(key);
+    anvil::lock(&app.apps).restart_called_off(key);
 }
 
 /// End an app's tunnel, without keeping `shares` locked while it shuts down.
@@ -2160,13 +2195,9 @@ fn stop_everything(app: &App) {
         let _ = std::fs::remove_file(anvil::control::socket_path());
     }
     anvil::lock(&app.container_logs).stop();
-    // No save starts an app from now on; one starting already is done first, so it's
-    // among those stopped below.
-    {
-        let mut r = anvil::lock(&app.rebuilding);
-        r.off = true;
-        r.now.clear();
-    }
+    // No restart spawns anything from now on (`spawn_gated`); one spawned already is among
+    // those stopped below. Not waited on: a restart's slow steps hold no lock.
+    app.quitting.store(true, Ordering::SeqCst);
     let mut all = anvil::lock(&app.apps).take_all();
     anvil::lock(&app.watchers).clear();
     // Held through the stop, like `stop`, so a web server start can't interleave.
@@ -2185,7 +2216,7 @@ fn run_app(app: &App, cfg: &Config, site: &str, action: &str) {
     }
     match action {
         "stop" => {}
-        "restart" => restart_start(app, site, || start_app(app, cfg, site)),
+        "restart" => start_app_for(app, cfg, site, true),
         _ => start_app(app, cfg, site),
     }
     sync_watchers(app);
@@ -2198,7 +2229,7 @@ fn run_app(app: &App, cfg: &Config, site: &str, action: &str) {
 fn sync_watchers(app: &App) {
     let up = anvil::lock(&app.apps).plain_builds();
     // Between a save's stop and start, an app keeps its watcher.
-    let restarting = anvil::lock(&app.rebuilding).now.clone();
+    let restarting = anvil::lock(&app.rebuilding).clone();
     let mut retry = std::collections::BTreeSet::new();
     let new: Vec<_> = {
         let mut watchers = anvil::lock(&app.watchers);
@@ -2257,20 +2288,20 @@ fn rebuild(name: &str) {
             let mut apps = anvil::lock(&app.apps);
             apps.running(name) || apps.crashed().iter().any(|(k, _)| k == name)
         };
-        if !up || r.off {
+        if !up || app.quitting.load(Ordering::SeqCst) {
             return;
         }
-        r.now.insert(name.to_string());
+        r.insert(name.to_string());
     }
     let stopping = anvil::lock(&app.apps).take_to_restart(name);
     if let Some(s) = stopping {
         s.wait(anvil::apps::GRACE);
     }
     anvil::lock(&app.app_errors).remove(name);
-    restart_start(&app, name, || match anvil::load() {
-        Ok(cfg) => start_app(&app, &cfg, name),
-        Err(_) => anvil::lock(&app.apps).restart_called_off(name),
-    });
+    match anvil::load() {
+        Ok(cfg) => start_app_for(&app, &cfg, name, true),
+        Err(_) => restart_ended(&app, name),
+    }
     sync_watchers(&app);
     changed(h);
 }
@@ -2354,7 +2385,7 @@ fn set_app(
         sites_changed(&handle, &app, &cfg);
     }
     if restarted {
-        restart_start(&app, &site, || start_app(&app, &cfg, &site));
+        start_app_for(&app, &cfg, &site, true);
     }
     // Rebuild on save starts or stops watching a running app at once; a new kind may
     // watch other files.
@@ -2423,7 +2454,7 @@ fn set_process(
         let (cfg, ()) = edit(|c| anvil::set_site_app(c, &s.name, None, command, None, autostart))?;
         if restart && anvil::lock(&app.apps).running(&s.name) {
             stop_for(&app, &s.name, "restart");
-            restart_start(&app, &s.name, || start_app(&app, &cfg, &s.name));
+            start_app_for(&app, &cfg, &s.name, true);
         }
     } else {
         let change = anvil::processes::ProcessChange {
@@ -2454,11 +2485,10 @@ fn set_process(
             let p = anvil::processes::detect_with(&s, Some(&cfg))
                 .into_iter()
                 .find(|p| p.id == id);
-            restart_start(&app, &key, || {
-                if let Some(p) = p {
-                    start_process(&app, &cfg, &s, &p);
-                }
-            });
+            match p {
+                Some(p) => start_process_for(&app, &cfg, &s, &p, true),
+                None => restart_ended(&app, &key),
+            }
         }
         // Only a server row's route needs the web server reloaded, and that restart
         // (Caddy, PHP-FPM) runs in the background so the click answers at once.
@@ -3511,7 +3541,7 @@ fn set_runtime(
     let restarted = anvil::lock(&app.apps).running(&site);
     if restarted {
         stop_for(&app, &site, "restart");
-        restart_start(&app, &site, || start_app(&app, &cfg, &site));
+        start_app_for(&app, &cfg, &site, true);
     }
     changed(&handle);
     applied(&app, restarted)
@@ -6381,7 +6411,11 @@ mod tests {
         let restart = |between: &dyn Fn()| {
             stop_for(&app, key, "restart");
             between();
-            restart_start(&app, key, || starts.set(starts.get() + 1));
+            spawn_gated(&app, key, true, |_| {
+                starts.set(starts.get() + 1);
+                Ok(())
+            })
+            .unwrap();
         };
         restart(&|| {});
         assert_eq!(starts.get(), 1, "nothing in between: it starts");
@@ -6389,7 +6423,37 @@ mod tests {
         assert_eq!(starts.get(), 1, "a Stop meanwhile holds");
         restart(&|| stop_everything(&app));
         assert_eq!(starts.get(), 1, "so does Quit");
-        assert!(anvil::lock(&app.rebuilding).now.is_empty());
+        assert!(anvil::lock(&app.rebuilding).is_empty());
+    }
+
+    #[test]
+    fn a_slow_restart_holds_up_neither_another_apps_stop_nor_quit() {
+        use std::time::{Duration, Instant};
+        let app = App::default();
+        let slow = "shop@slow-start";
+        let spawned = AtomicBool::new(false);
+        stop_for(&app, slow, "restart");
+        let t = Instant::now();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                // Its start's slow steps (a download, a build) come before the gated spawn.
+                std::thread::sleep(Duration::from_secs(2));
+                spawn_gated(&app, slow, true, |_| {
+                    spawned.store(true, Ordering::SeqCst);
+                    Ok(())
+                })
+                .unwrap();
+            });
+            std::thread::sleep(Duration::from_millis(50));
+            stop_app(&app, "blog@other");
+            assert!(
+                t.elapsed() < Duration::from_secs(1),
+                "another app's Stop waits"
+            );
+            stop_everything(&app);
+            assert!(t.elapsed() < Duration::from_secs(1), "Quit waits");
+        });
+        assert!(!spawned.load(Ordering::SeqCst), "nothing spawns after Quit");
     }
 
     #[test]
