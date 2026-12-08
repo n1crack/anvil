@@ -227,21 +227,31 @@ export interface LinkApp {
   site: string;
   path: string;
   editor?: string;
+  /** The app's address suffix (`test`): `shop.test:443` is a host, not a file. */
+  tld?: string;
 }
 
 // A file with an extension and a line: rustc's "src/bin/api.rs:1:12", Go's "./main.go:4:2",
-// PHP's "/abs/x.php:3" and "/abs/x.php on line 12", Node's "(/abs/x.js:42:7)".
-const FILE_RE = /(?<![\w./~@-])((?:\.\/|\/)?[\w.@-]+(?:\/[\w.@-]+)*\.[A-Za-z]\w{0,7})(?::(\d+)(?::\d+)?| on line (\d+))/g;
+// PHP's "/abs/x.php:3", "/abs/x.php on line 12" and "#1 /abs/x.php(34):", Node's
+// "(/abs/x.js:42:7)" and "file:///abs/x.mjs:4:7".
+// ponytail: paths are read from the app's root. A process run in a subfolder (`cwd`) or a Go
+// package's tests print paths from there, which open nothing: the tooltip says so. Add the
+// process's folder to LinkApp if that is common.
+const FILE_RE =
+  /(?<![\w./~@-])(?:file:\/\/)?((?:\.\/|\/)?[\w.@-]+(?:\/[\w.@-]+)*\.[A-Za-z]\w{0,7})(?::(\d+)(?::\d+)?| on line (\d+)|\((\d+)\))/g;
 // Not the app's own: dependencies, the toolchain's sources.
-const NOT_APP = /(^|\/)(vendor|node_modules)\/|\.cargo\/registry|^\/rustc\//;
+const NOT_APP = /(^|\/)(vendor|node_modules)\/|\.cargo\/registry/;
+// `host.tld:443`, not a file: no folder, no column, and an extension that is a name's end.
+const HOST = /\.(com|net|org|io|dev|app|local|localhost|internal|lan|test)$/i;
 
 /** The file relative to the app: a relative path as written, an absolute one under the app.
- * No container fallback (logs.ts' `appFile`): it would take `…/registry/src/…` for the app's. */
+ * No container fallback (logs.ts' `appFile`): it would take `…/registry/src/…` for the app's.
+ * Dependencies are told by the part inside the app: an app may itself live in a `vendor/`. */
 function appRelative(root: string, file: string) {
-  if (NOT_APP.test(file)) return null;
+  if (file.startsWith("/rustc/")) return null;
   const dir = root.replace(/\/$/, "");
   const rel = file.startsWith("/") ? (file.startsWith(`${dir}/`) ? file.slice(dir.length + 1) : null) : file.replace(/^\.\//, "");
-  return rel && !/(^|\/)\.\.(\/|$)/.test(rel) ? rel : null;
+  return rel && !NOT_APP.test(rel) && !/(^|\/)\.\.(\/|$)/.test(rel) ? rel : null;
 }
 
 /** Drawn output with its URLs as links, also when colors split one (vite's bold port in
@@ -261,10 +271,16 @@ export function linkify<T extends Node>(root: T, app?: LinkApp): T {
   if (files) {
     for (const m of text.matchAll(FILE_RE)) {
       const end = m.index + m[0].length;
-      const rel = appRelative(app!.path, m[1]);
+      const bare = !m[1].includes("/") && m[3] === undefined && !/:\d+:\d+$/.test(m[0]);
+      const tld = app!.tld?.toLowerCase();
+      // `x.php(3)` is a frame only with a full path: `console.log(5)` is a call.
+      const rel =
+        (bare && (HOST.test(m[1]) || (tld && m[1].toLowerCase().endsWith(`.${tld}`)))) || (m[4] !== undefined && !m[1].startsWith("/"))
+          ? null
+          : appRelative(app!.path, m[1]);
       // Inside a URL (http://host/a.js:80) is the URL's.
       if (rel && !found.some(([a, b]) => m.index < b && end > a))
-        found.push([m.index, end, { file: rel, line: m[2] ?? m[3], site: app!.site, editor: app!.editor! }]);
+        found.push([m.index, end, { file: rel, line: m[2] ?? m[3] ?? m[4], site: app!.site, editor: app!.editor! }]);
     }
     found.sort((x, y) => x[0] - y[0]);
   }

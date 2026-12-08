@@ -194,7 +194,7 @@ export function streamPane(o: {
 /** The app's files in output link to the editor from Settings: none without one. */
 export function linkApp(site: string): LinkApp | undefined {
   const path = snap.sites.find((x) => x.name === site)?.path;
-  return path && snap.editor ? { site, path, editor: snap.editor } : undefined;
+  return path && snap.editor ? { site, path, editor: snap.editor, tld: snap.tld } : undefined;
 }
 
 /** One line of output, its style carried on in `s`; in All (`width` ≥ 0), tagged with its

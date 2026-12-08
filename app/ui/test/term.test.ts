@@ -283,6 +283,26 @@ describe("file locations", () => {
     ])
       expect(links(t), t).toEqual([]);
   });
+  test("Node ESM and PHP stack frames link; a call that looks like one doesn't", () => {
+    expect(file("    at file:///Users/dev/shop/server.mjs:4:7")).toEqual(["server.mjs:4"]);
+    expect(file("#1 /Users/dev/shop/app/Jobs/X.php(34): App\\Jobs\\X->handle()")).toEqual(["app/Jobs/X.php:34"]);
+    expect(links("console.log(5): done")).toEqual([]);
+    expect(links("#1 /Users/dev/other/X.php(34): f()")).toEqual([]);
+  });
+  test("host:port is a host, not a file; a bare file with a line still links", () => {
+    for (const t of ["api.example.com:443", "shop.test:443", '{"host":"shop.test:443"}', "DB_HOST=db.example.com:5432"])
+      expect(links(t), t).toEqual([]);
+    expect(links("shop.mac:443", { ...app, tld: "mac" })).toEqual([]);
+    expect(file("./main.go:4:2: undefined: y")).toEqual(["main.go:4"]);
+    expect(file("main.rs:5 failed")).toEqual(["main.rs:5"]);
+    expect(file("src/main.rs:5:9")).toEqual(["src/main.rs:5"]);
+  });
+  test("dependencies are told by the part inside the app: an app may live in a vendor folder", () => {
+    const inside: LinkApp = { ...app, path: "/Users/dev/vendor/shop" };
+    expect(links("at /Users/dev/vendor/shop/src/a.php:3", inside).map((l) => l.file)).toEqual(["src/a.php"]);
+    expect(links("at /Users/dev/vendor/shop/vendor/x/a.php:3", inside)).toEqual([]);
+    expect(links("at /rustc/abc/library/core/src/option.rs:2:5", { ...app, path: "/rustc/abc" })).toEqual([]);
+  });
   test("a line with a URL and a file links both, and a URL's own :port isn't a file", () => {
     expect(links("see https://example.com/docs and src/main.rs:5:9").map((l) => l.url ?? l.file)).toEqual([
       "https://example.com/docs",
