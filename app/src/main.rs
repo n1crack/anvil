@@ -1514,8 +1514,7 @@ fn process_run(
         let keys = match &name {
             Some(n) => vec![anvil::processes::key(&s.name, n)],
             // Scripts run once (`<site>#…`) aren't Dev's: they finish on their own.
-            None => anvil::lock(&app.apps)
-                .process_keys(&s.name)
+            None => process_keys(&app, &s.name)
                 .into_iter()
                 .filter(|k| !k.contains('#'))
                 .collect(),
@@ -2117,6 +2116,22 @@ fn spawn_gated(
     spawn(&mut apps)
 }
 
+/// A site's process and command keys (`Apps::process_keys`), with its rows between a
+/// restart's stop and spawn, which `Apps` no longer holds: a Stop of all of them, or of a
+/// row that is gone, calls those restarts off too.
+fn process_keys(app: &App, site: &str) -> Vec<String> {
+    let mine = |k: &&String| k.strip_prefix(site).is_some_and(|r| r.starts_with('@'));
+    let mut keys: Vec<String> = anvil::lock(&app.rebuilding)
+        .iter()
+        .filter(mine)
+        .cloned()
+        .collect();
+    keys.extend(anvil::lock(&app.apps).process_keys(site));
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
 /// A restart that ends before its spawn (a step failed, or there's nothing to start again):
 /// its key leaves `rebuilding`, and a Rust or Go app's address says not running.
 fn restart_ended(app: &App, key: &str) {
@@ -2553,8 +2568,7 @@ fn processes_reset(handle: AppHandle, app: State<App>, site: String) -> Res<Over
         .into_iter()
         .map(|p| anvil::processes::key(&s.name, &p.id))
         .collect();
-    let gone: Vec<String> = anvil::lock(&app.apps)
-        .process_keys(&s.name)
+    let gone: Vec<String> = process_keys(&app, &s.name)
         .into_iter()
         .filter(|k| k.contains('@') && !listed.contains(k))
         .collect();
@@ -3412,8 +3426,7 @@ fn leftover_keep(
 #[tauri::command(async)]
 fn remove_site(handle: AppHandle, app: State<App>, site: String) -> Res<Snapshot> {
     // Its processes and commands stop with it: afterwards nothing could reach them.
-    let keys = anvil::lock(&app.apps).process_keys(&site);
-    for key in keys {
+    for key in process_keys(&app, &site) {
         stop_app(&app, &key);
     }
     let (cfg, ()) = edit(|c| anvil::remove(c, &site))?;
@@ -6423,6 +6436,36 @@ mod tests {
         assert_eq!(starts.get(), 1, "a Stop meanwhile holds");
         restart(&|| stop_everything(&app));
         assert_eq!(starts.get(), 1, "so does Quit");
+        assert!(anvil::lock(&app.rebuilding).is_empty());
+    }
+
+    #[test]
+    fn stop_all_calls_off_the_apps_restarts_under_way() {
+        let app = App::default();
+        let spawns = std::cell::RefCell::new(vec![]);
+        let spawn = |key: &str| {
+            spawn_gated(&app, key, true, |_| {
+                spawns.borrow_mut().push(key.to_string());
+                Ok(())
+            })
+            .unwrap()
+        };
+        // A save's rebuild of the app, `r` on its queue row, and another app's restart:
+        // between their stop and spawn, `Apps` holds nothing of them.
+        for key in ["shop", "shop@queue", "shopx@queue"] {
+            stop_for(&app, key, "restart");
+        }
+        assert_eq!(process_keys(&app, "shop"), ["shop@queue"]);
+        // Dev's Stop of all (the header's ■, q, the CLI's stop): the app's own key by name
+        // (`run_app`), then what `process_keys` lists.
+        stop_app(&app, "shop");
+        for key in process_keys(&app, "shop") {
+            stop_app(&app, &key);
+        }
+        for key in ["shop", "shop@queue", "shopx@queue"] {
+            spawn(key);
+        }
+        assert_eq!(*spawns.borrow(), ["shopx@queue"], "the app stays stopped");
         assert!(anvil::lock(&app.rebuilding).is_empty());
     }
 
