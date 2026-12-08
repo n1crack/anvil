@@ -1787,20 +1787,24 @@ pub fn env_lines(cfg: &Config, id: &str) -> String {
     }
 }
 
+/// What `write_env` did: the keys set, and for a `.env` it had to create, what it was copied
+/// from and whether git ignores it (`None`: not a repository, or git can't say).
+#[derive(Debug, serde::Serialize)]
+pub struct EnvWritten {
+    pub keys: Vec<String>,
+    pub created: bool,
+    /// `.env.example` when the new file started as a copy of it.
+    pub from: Option<String>,
+    pub git_ignores: Option<bool>,
+}
+
 /// Write the Connect lines (`env_lines`, pointed at `database` as the page shows them) into
-/// `dir`'s existing `.env`: those keys' lines are replaced or appended, the rest stays.
-/// Returns the keys written.
-pub fn write_env(
-    cfg: &Config,
-    id: &str,
-    dir: &Path,
-    database: Option<&str>,
-) -> Result<Vec<String>> {
+/// `dir`'s `.env`: those keys' lines are replaced or appended, the rest stays. Without a
+/// `.env` it is created, from `.env.example` when there is one.
+pub fn write_env(cfg: &Config, id: &str, dir: &Path, database: Option<&str>) -> Result<EnvWritten> {
     kind_of(cfg, id)?;
     let env = dir.join(".env");
-    if !env.is_file() {
-        bail!("There is no .env in {}", dir.display());
-    }
+    let created = !env.exists();
     let mut pairs: Vec<(String, String)> = env_lines(cfg, id)
         .lines()
         .filter_map(|l| l.split_once('='))
@@ -1820,9 +1824,35 @@ pub fn write_env(
             None => pairs.push(("DB_DATABASE".into(), db.into())),
         }
     }
-    let text = std::fs::read_to_string(&env)?;
+    let example = created
+        .then(|| std::fs::read_to_string(dir.join(".env.example")).ok())
+        .flatten();
+    let text = match &example {
+        Some(t) => t.clone(),
+        None if created => String::new(),
+        None => std::fs::read_to_string(&env)?,
+    };
     std::fs::write(&env, crate::create::set_env(&text, &pairs))?;
-    Ok(pairs.into_iter().map(|(k, _)| k).collect())
+    // exit 0: ignored, 1: not, 128: not a repository.
+    let git_ignores = created
+        .then(|| {
+            let status = crate::git::command(dir)
+                .args(["check-ignore", "-q", ".env"])
+                .status()
+                .ok()?;
+            match status.code()? {
+                0 => Some(true),
+                1 => Some(false),
+                _ => None,
+            }
+        })
+        .flatten();
+    Ok(EnvWritten {
+        keys: pairs.into_iter().map(|(k, _)| k).collect(),
+        created,
+        from: example.map(|_| ".env.example".into()),
+        git_ignores,
+    })
 }
 
 pub fn set_enabled(cfg: &mut Config, id: &str, enabled: bool) -> Result<()> {
@@ -2522,11 +2552,12 @@ mod tests {
             .port();
         let id = insert(&mut cfg, "postgres", Some("pg"), Some(port), None).unwrap();
         let dir = tempfile::tempdir().unwrap();
-        assert!(write_env(&cfg, &id, dir.path(), None).is_err());
         let env = dir.path().join(".env");
         fs::write(&env, "APP_KEY=x\nDB_CONNECTION=sqlite\n# DB_HOST=db\n").unwrap();
-        let keys = write_env(&cfg, &id, dir.path(), Some("shop")).unwrap();
-        assert!(keys.contains(&"DB_DATABASE".to_string()));
+        let done = write_env(&cfg, &id, dir.path(), Some("shop")).unwrap();
+        assert!(done.keys.contains(&"DB_DATABASE".to_string()));
+        // An existing file is no news: not created, nothing about git.
+        assert!(!done.created && done.from.is_none() && done.git_ignores.is_none());
         let text = fs::read_to_string(&env).unwrap();
         for line in [
             "APP_KEY=x".to_string(),
@@ -2539,6 +2570,67 @@ mod tests {
             assert!(text.lines().any(|l| l == line), "{line} in {text}");
         }
         assert!(!text.contains("sqlite") && !text.contains("DB_HOST=db"));
+    }
+
+    #[test]
+    fn write_env_creates_a_missing_env_from_the_example_or_alone() {
+        let mut cfg = Config::default();
+        let id = insert(&mut cfg, "postgres", Some("pg"), Some(15433), None).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let env = dir.path().join(".env");
+        // Neither file: only the keys. Not a repository: git has nothing to say.
+        let done = write_env(&cfg, &id, dir.path(), None).unwrap();
+        assert!(done.created && done.from.is_none() && done.git_ignores.is_none());
+        let text = fs::read_to_string(&env).unwrap();
+        let lines: Vec<_> = text.lines().map(|l| l.split('=').next().unwrap()).collect();
+        assert_eq!(lines, done.keys);
+        // The example's other lines stay, its DB lines are set.
+        fs::remove_file(&env).unwrap();
+        fs::write(
+            dir.path().join(".env.example"),
+            "APP_NAME=shop\nDB_CONNECTION=sqlite\n# DB_HOST=db\n",
+        )
+        .unwrap();
+        let done = write_env(&cfg, &id, dir.path(), None).unwrap();
+        assert_eq!(done.from.as_deref(), Some(".env.example"));
+        let text = fs::read_to_string(&env).unwrap();
+        assert!(
+            text.starts_with("APP_NAME=shop\nDB_CONNECTION=pgsql\nDB_HOST=127.0.0.1\n"),
+            "{text}"
+        );
+        assert!(!text.contains("sqlite"));
+    }
+
+    #[test]
+    fn write_env_says_when_git_does_not_ignore_the_new_file() {
+        if !crate::git_installed() {
+            return;
+        }
+        let mut cfg = Config::default();
+        let id = insert(&mut cfg, "postgres", Some("pg"), Some(15433), None).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let ok = crate::git::command(dir.path())
+                .args(args)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        // The developer's own global ignore file must not decide this.
+        git(&["config", "core.excludesFile", "/dev/null"]);
+        let env = dir.path().join(".env");
+        assert_eq!(
+            write_env(&cfg, &id, dir.path(), None).unwrap().git_ignores,
+            Some(false)
+        );
+        fs::remove_file(&env).unwrap();
+        fs::write(dir.path().join(".gitignore"), "/.env\n").unwrap();
+        assert_eq!(
+            write_env(&cfg, &id, dir.path(), None).unwrap().git_ignores,
+            Some(true)
+        );
     }
 
     #[test]

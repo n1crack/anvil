@@ -3488,9 +3488,13 @@ fn service_installing() -> Option<anvil::services::Installing> {
 }
 
 /// The service's Connect lines into `site`'s .env, asked for on the service's page.
-/// Returns the keys written.
+/// Returns what was written, and what became of a missing .env.
 #[tauri::command(async)]
-fn service_write_env(id: String, site: String, database: Option<String>) -> Res<Vec<String>> {
+fn service_write_env(
+    id: String,
+    site: String,
+    database: Option<String>,
+) -> Res<anvil::services::EnvWritten> {
     let cfg = anvil::load().map_err(err)?;
     let s = anvil::sites(&cfg)
         .into_iter()

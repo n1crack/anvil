@@ -1518,7 +1518,7 @@ const mockHandle = (cmd, a) => {
       return mockSnap;
     case "service_write_env":
       if (a.site === "blog") throw "There is no .env in ~/Sites/blog";
-      return ["DB_CONNECTION", "DB_HOST"];
+      return window.mockEnvWritten ?? { keys: ["DB_CONNECTION", "DB_HOST"], created: false, from: null, git_ignores: null };
     case "service_installing":
       return window.mockInstalling ?? null;
     case "resources":

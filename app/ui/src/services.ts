@@ -521,8 +521,11 @@ function drawWrite(svc, root) {
         "Write",
         async () => {
           try {
-            await invoke("service_write_env", { id: svc.id, site: a, database: chosenDb[svc.id] ?? null });
-            written.set(`${svc.id}/${a}`, "Written. Running processes get it when they restart.");
+            const done = await invoke("service_write_env", { id: svc.id, site: a, database: chosenDb[svc.id] ?? null });
+            const restart = "Running processes get it when they restart.";
+            const how = done.from ? `from ${done.from} and set the keys.` : "with these keys.";
+            const git = done.git_ignores === false ? " Git doesn't ignore .env yet; add it to .gitignore." : "";
+            written.set(`${svc.id}/${a}`, done.created ? `Created .env ${how} ${restart}${git}` : `Written. ${restart}`);
           } catch (e) {
             written.set(`${svc.id}/${a}`, `!${String(e)}`);
           }

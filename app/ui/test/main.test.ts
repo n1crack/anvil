@@ -1529,7 +1529,25 @@ describe("service page", () => {
       await wait();
       expect(calls("service_write_env").at(-1)![1]).toEqual({ id: "mysql", site: "shop", database: null });
       expect($(".svc-write .muted").textContent).toBe("Written. Running processes get it when they restart.");
+      // A missing .env is created: from the example or alone, and git's part when it doesn't ignore it.
+      const again = async (made) => {
+        w.mockEnvWritten = { keys: [], from: null, git_ignores: null, ...made };
+        $(".svc-write button").click();
+        await wait();
+        $$(".pop-confirm button")
+          .find((b) => b.textContent === "Write")!
+          .click();
+        await wait();
+        return $(".svc-write .muted").textContent;
+      };
+      expect(await again({ created: true, from: ".env.example", git_ignores: false })).toBe(
+        "Created .env from .env.example and set the keys. Running processes get it when they restart. Git doesn't ignore .env yet; add it to .gitignore.",
+      );
+      expect(await again({ created: true, git_ignores: true })).toBe(
+        "Created .env with these keys. Running processes get it when they restart.",
+      );
     } finally {
+      w.mockEnvWritten = undefined;
       w.mockSnap.sites.pop();
       await call("state");
     }

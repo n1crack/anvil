@@ -15,6 +15,7 @@ contain breaking changes.
 - Agents can read an app's dumps (MCP `dumps`), and `check` reports new ones.
 - Dev › Run has `cargo test` and `cargo check` for Rust apps, `go test` and `go vet` for Go apps, and Pest or PHPUnit for PHP apps without a Composer `test` script.
 - File and line in Dev output and raw logs (compiler errors, panics, PHP and Node traces) open in your editor with ⌘-click.
+- Connect's Write to .env creates a missing `.env` (from `.env.example` when there is one) and says if Git doesn't ignore it.
 - Laravel Rust and Laravel Go apps: recognized, served at their address with rebuild on save, and their queue worker and Vite as processes.
 
 ### Changed
