@@ -477,8 +477,11 @@ export async function create(kind: string, name: string, parent: string) {
  * creation starts. */
 async function follow(j: NonNullable<typeof job>, kind: string) {
   const wait = PROCESS_KINDS.has(kind);
+  const until = Date.now() + 10_000;
+  let seen = false;
   for (;;) {
     const state = snap.app_states[j.site!];
+    if (state) seen = true;
     if (!wait || state === "running") return setHead("ok", `${j.name} is ready`);
     if (state === "crashed" || (!state && snap.app_errors[j.site!])) {
       setHead("bad", `${j.name} failed to start`);
@@ -486,6 +489,8 @@ async function follow(j: NonNullable<typeof job>, kind: string) {
       $("#new-done").textContent = "Show";
       return;
     }
+    // No state once one was seen, or none for 10 s: its processes ended without crashing.
+    if (!state && (seen || Date.now() > until)) return setHead("ok", `Created ${j.name}`);
     setHead("busy", `Starting ${j.name}…`);
     await new Promise((r) => setTimeout(r, 1500));
     if (j !== job || !$("#new-app").open) return;

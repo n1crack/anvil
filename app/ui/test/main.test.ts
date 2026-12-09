@@ -2838,6 +2838,33 @@ describe("new application", () => {
     delete states.notes;
   });
 
+  test("a process app whose state never appears is created after 10 s, and one that vanishes at once", async () => {
+    const head = () => $("#new-progress-title").textContent;
+    const now = Date.now();
+    await openSheet();
+    await pick("go");
+    fill("notes");
+    delete w.mockSnap.app_states.notes;
+    submit();
+    await wait(450);
+    expect(head()).toBe("Starting notes…");
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 11_000);
+    await wait(1700);
+    clock.mockRestore();
+    expect(head()).toBe("Created notes");
+    expect($("#new-state").classList.contains("ok")).toBe(true);
+    $("#new-done").click();
+    await openSheet();
+    await pick("go");
+    fill("notes");
+    w.mockSnap.app_states.notes = "starting";
+    submit();
+    await wait(450);
+    delete w.mockSnap.app_states.notes;
+    await wait(1700);
+    expect(head()).toBe("Created notes");
+  });
+
   test("a static app's sheet says ready at once", async () => {
     await openSheet();
     await pick("static");
