@@ -152,6 +152,8 @@ window.mockSnap = {
   groups: {},
   ini: {},
   running: true,
+  starting: false,
+  downloading: false,
   error: null,
   app_states: {},
   app_errors: {},

@@ -581,7 +581,8 @@ button, select, input { font: inherit; color: inherit; }
  * of a core, measured on macOS). */
 .unfocused .run-badge.on::after,
 .unfocused .run-badge.warm,
-.unfocused .power[data-on="true"] .ingot { animation: none; }
+.unfocused .power[data-on="true"] .ingot,
+.unfocused .power[data-on="starting"] .ingot { animation: none; }
 
 /* Hovering a row: a short summary next to the list. */
 .hover-card {
@@ -688,6 +689,11 @@ button, select, input { font: inherit; color: inherit; }
   background: linear-gradient(180deg, color-mix(in srgb, var(--ok) 55%, white), var(--ok) 55%, color-mix(in srgb, var(--ok) 70%, black));
   box-shadow: 0 0 10px 1px color-mix(in srgb, var(--ok) 60%, transparent);
 }
+
+/* Starting: the amber of a starting app's dot, breathing as it does. */
+.power[data-on="starting"] { color: var(--amber-text); }
+
+.power[data-on="starting"] .ingot { background: var(--amber); animation: pulse 1.2s ease-in-out infinite; }
 
 .power:disabled { opacity: 0.6; }
 

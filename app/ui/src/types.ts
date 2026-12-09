@@ -62,6 +62,10 @@ export interface Snapshot {
   groups: Record<string, string[]>;
   ini: Record<string, string>;
   running: boolean;
+  /** The web server is (re)starting: not serving yet. */
+  starting: boolean;
+  /** Caddy is being downloaded for that start (the first launch). */
+  downloading: boolean;
   error: string | null;
   /** "starting" until the app's own server answers, "running" while anything of it runs
    * (server, dev process, container), "crashed" when one crashed and none runs. */

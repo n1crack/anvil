@@ -5276,6 +5276,29 @@ describe("motion", () => {
     expect(css).toMatch(/\.power\[data-on="true"\] \.ingot\s*{[^}]*breathe 2\.4s/);
   });
 
+  test("while the web server starts the pill says so in amber, and a click waits", async () => {
+    const app = await import("../src/app");
+    const css = readFileSync(resolve(import.meta.dirname, "../style.css"), "utf8");
+    expect(css).toMatch(/\.power\[data-on="starting"\] \.ingot\s*{[^}]*var\(--amber\)/);
+    const was = { running: w.mockSnap.running };
+    try {
+      Object.assign(w.mockSnap, { running: false, starting: true, downloading: true });
+      await app.call("state");
+      expect($("#power").dataset.on).toBe("starting");
+      expect($("#power-label").textContent).toBe("Starting…");
+      expect($("#power").title).toBe("Downloading the web server…");
+      const before = calls("set_running").length;
+      $("#power").click();
+      await wait();
+      expect(calls("set_running").length).toBe(before);
+    } finally {
+      Object.assign(w.mockSnap, { ...was, starting: false, downloading: false });
+      await app.call("state");
+    }
+    expect($("#power-label").textContent).toBe("Serving");
+    expect($("#power").title).toBe("Web server and local domains for all your applications");
+  });
+
   test("reduced motion stops animations but not spinners", () => {
     const css = readFileSync(resolve(import.meta.dirname, "../style.css"), "utf8");
     const reduce = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));

@@ -33,6 +33,9 @@ struct App {
     /// Held through a whole `start`/`stop` of the web server, so two can't interleave;
     /// taken before `server`, which is only locked to swap.
     restarting: Mutex<()>,
+    /// Set through a `start` of the web server, which counts as stopped meanwhile, and at
+    /// launch from before the first.
+    starting: AtomicBool,
     error: Mutex<Option<String>>,
     services: Mutex<anvil::services::Services>,
     apps: Mutex<anvil::apps::Apps>,
@@ -106,6 +109,10 @@ struct Snapshot {
     /// php.ini defaults for every site.
     ini: std::collections::BTreeMap<String, String>,
     running: bool,
+    /// The web server is (re)starting: not serving yet.
+    starting: bool,
+    /// Caddy is being downloaded for that start (the first launch).
+    downloading: bool,
     error: Option<String>,
     /// Apps with their own server: "starting" until the port answers, then "running".
     app_states: std::collections::BTreeMap<String, &'static str>,
@@ -587,6 +594,9 @@ fn snapshot(app: &App) -> Res<Snapshot> {
         groups: cfg.groups.clone(),
         ini: cfg.ini.clone(),
         running: running(app),
+        starting: app.starting.load(Ordering::SeqCst),
+        // ponytail: any download counts; one of PHP's at the same time would too.
+        downloading: app.starting.load(Ordering::SeqCst) && anvil::downloaded().is_some(),
         // The web server's own failure first; else a DNS server that can't answer.
         error: anvil::lock(&app.error)
             .clone()
@@ -599,9 +609,10 @@ fn snapshot(app: &App) -> Res<Snapshot> {
 
 /// (Re)start Caddy and PHP-FPM. `server` is only locked to swap: stopping the old
 /// server takes up to 3 s a child and the first Caddy download much longer, and
-/// `running` is asked on every poll. Meanwhile the server counts as stopped.
+/// `running` is asked on every poll. Meanwhile the server counts as stopped, and starting.
 fn start(app: &App, cfg: &Config) {
     let _one = anvil::lock(&app.restarting);
+    app.starting.store(true, Ordering::SeqCst);
     // The config as it is now: a restart that waited here (behind a PHP extension's build,
     // say) holds an older one, and would serve it over a newer restart's.
     let now = anvil::load();
@@ -618,6 +629,7 @@ fn start(app: &App, cfg: &Config) {
         }
         Err(e) => *anvil::lock(&app.error) = Some(err(e)),
     }
+    app.starting.store(false, Ordering::SeqCst);
 }
 
 fn stop(app: &App) {
@@ -6217,6 +6229,8 @@ fn main() {
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn_blocking(move || {
                     let state = handle.state::<App>();
+                    // The window's first look says the server is starting, not stopped.
+                    state.starting.store(true, Ordering::SeqCst);
                     // What a crashed Anvil left running stops first; then a fresh Anvil
                     // shows only this run's output, as a new terminal would.
                     anvil::services::migrate_files(&cfg);

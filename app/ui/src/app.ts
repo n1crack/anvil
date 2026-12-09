@@ -320,16 +320,19 @@ async function loadSetup() {
   else if (was !== addressesReady()) drawMeta();
 }
 
+const powerTitle = $("#power").title;
+
 /** `listSame`: nothing the rows show changed since they were drawn, so they stay as they are. */
 export function render(listSame = false) {
   showError(snap.error, "snapshot");
 
   const power = $("#power");
-  power.dataset.on = snap.running;
+  power.dataset.on = snap.starting ? "starting" : snap.running;
+  power.title = snap.downloading ? "Downloading the web server…" : powerTitle;
   // Serving, it opens a menu; stopped, a click just starts.
   if (snap.running) power.setAttribute("aria-haspopup", "menu");
   else power.removeAttribute("aria-haspopup");
-  $("#power-label").textContent = snap.running ? "Serving" : "Stopped";
+  $("#power-label").textContent = snap.starting ? "Starting…" : snap.running ? "Serving" : "Stopped";
 
   const was = selected;
   if (!snap.sites.some((s) => s.name === selected)) selected = snap.sites[0]?.name;
@@ -3379,8 +3382,15 @@ function servedCount() {
   return snap.sites.filter((s) => !s.linked || !parked.has(s.path)).length;
 }
 
+// While the web server starts (a first launch downloads it), the pill follows it.
+setInterval(() => {
+  if (snap?.starting && shown()) void call("state", undefined, { skipSame: true });
+}, 1500);
+
 // Stopped: one click starts. Serving: a menu with what is served, Restart and Stop.
+// Starting: nothing to do yet.
 $("#power").onclick = async (e) => {
+  if (snap.starting) return;
   const btn = e.currentTarget;
   const run = async (on) => {
     btn.disabled = true;
