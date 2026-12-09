@@ -3234,8 +3234,8 @@ function renderRunSettings(s, root) {
   // Plain Rust and Go apps: Laravel's rebuild under their own watcher.
   const rebuild = $(".rebuild-row", root);
   const hint = {
-    rust: "Rebuilds and restarts the app when you save a .rs file, Cargo.toml or .env.",
-    go: "Rebuilds and restarts the app when you save a .go file, go.mod or .env.",
+    rust: "Rebuilds and restarts the app when you save a .rs file, Cargo.toml or .env; its open pages reload.",
+    go: "Rebuilds and restarts the app when you save a .go file, go.mod or .env; its open pages reload.",
   }[s.kind];
   if (!hint) {
     rebuild.remove();

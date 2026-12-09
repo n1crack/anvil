@@ -3631,7 +3631,7 @@ describe("run settings", () => {
       $('.tabs [data-tab="settings"]').click();
       expect(row().querySelector("label")!.textContent).toBe("Rebuild on save");
       expect(row().querySelector(".rebuild-hint")!.textContent).toBe(
-        "Rebuilds and restarts the app when you save a .rs file, Cargo.toml or .env.",
+        "Rebuilds and restarts the app when you save a .rs file, Cargo.toml or .env; its open pages reload.",
       );
       expect(box().checked).toBe(true);
       box().checked = false;
@@ -3641,7 +3641,7 @@ describe("run settings", () => {
       expect(box().checked).toBe(false);
       await select("svc");
       expect(row().querySelector(".rebuild-hint")!.textContent).toBe(
-        "Rebuilds and restarts the app when you save a .go file, go.mod or .env.",
+        "Rebuilds and restarts the app when you save a .go file, go.mod or .env; its open pages reload.",
       );
       // Laravel Rust and Go rebuild under their own watcher; Node apps under theirs.
       await select("ferris");
