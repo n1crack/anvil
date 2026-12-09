@@ -2838,6 +2838,98 @@ describe("new application", () => {
     delete states.notes;
   });
 
+  test("the new app's sidebar dot follows its start, whichever check reads it first", async () => {
+    const states = w.mockSnap.app_states;
+    const head = () => $("#new-progress-title").textContent;
+    const badge = () => $('#list [data-name="notes"] .run-badge')?.className;
+    const { checkStarting } = await import("../src/app");
+    const create = async (kind: string) => {
+      await openSheet();
+      await pick(kind);
+      fill("notes");
+      states.notes = "starting";
+      submit();
+      await wait(450);
+      expect(head()).toBe("Starting notes…");
+      expect(badge()).toBe("run-badge warm");
+    };
+    // A window that can't be seen: the list's own check skips its turns, so the sheet's reads it.
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    try {
+      await create("go");
+      states.notes = "running";
+      await wait(1700);
+      expect(head()).toBe("notes is ready");
+      expect(badge()).toBe("run-badge on");
+      $("#new-done").click();
+      await create("rust");
+      states.notes = "crashed";
+      await wait(1700);
+      expect(head()).toBe("notes failed to start");
+      expect(badge()).toBe("run-badge bad");
+      $("#new-done").click();
+    } finally {
+      hidden.mockRestore();
+    }
+    // The list's check reads it first: the sheet's then finds it as drawn.
+    await create("go");
+    states.notes = "running";
+    await checkStarting();
+    expect(badge()).toBe("run-badge on");
+    await wait(1700);
+    expect(head()).toBe("notes is ready");
+    expect(badge()).toBe("run-badge on");
+    $("#new-done").click();
+    delete states.notes;
+  }, 15_000);
+
+  test("back on the form for the next app, the sheet stops following the last one", async () => {
+    const states = w.mockSnap.app_states;
+    const head = () => $("#new-progress-title").textContent;
+    await openSheet();
+    await pick("go");
+    fill("notes");
+    states.notes = "starting";
+    submit();
+    await wait(450);
+    expect(head()).toBe("Starting notes…");
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true); // the list's check off
+    try {
+      ($("#new-app") as HTMLDialogElement).close();
+      await openSheet();
+      expect($("#new-progress").hidden).toBe(true);
+      const asked = calls("run_states").length;
+      states.notes = "running";
+      await wait(1700);
+      expect(calls("run_states").length).toBe(asked);
+      expect(head()).toBe("Starting notes…");
+    } finally {
+      hidden.mockRestore();
+    }
+    $("#new-cancel").click();
+    delete states.notes;
+  });
+
+  test("a Node.js app's page says it isn't running until it is: Show while it starts, then Open in Browser", async () => {
+    const states = w.mockSnap.app_states;
+    await openSheet();
+    await pick("node");
+    fill("notes");
+    states.notes = "starting";
+    submit();
+    await wait(450);
+    expect($("#new-progress-title").textContent).toBe("Starting notes…");
+    expect($("#new-done").textContent).toBe("Show");
+    states.notes = "running";
+    await wait(1700);
+    expect($("#new-progress-title").textContent).toBe("notes is ready");
+    expect($("#new-done").textContent).toBe("Open in Browser");
+    $("#new-done").click();
+    await wait();
+    expect(calls("open").at(-1)![1]).toEqual({ site: "notes", target: "browser" });
+    delete states.notes;
+  });
+
   test("a process app whose state never appears is created after 10 s, and one that vanishes at once", async () => {
     const head = () => $("#new-progress-title").textContent;
     const now = Date.now();
@@ -3005,6 +3097,40 @@ describe("new application", () => {
     await wait(80);
     expect(calls("create_app").length).toBe(created + 1);
     $("#new-done").click();
+  });
+
+  test("the installer's check answering after another template's error leaves that error", async () => {
+    await wait(300);
+    await openSheet();
+    await pick("rust");
+    fill("api");
+    w.mockNeed = { id: "clt", name: "Apple's command line tools", version: "" };
+    submit();
+    await wait(80);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      ($("#new-error .inline-action") as HTMLElement).click();
+      await vi.advanceTimersByTimeAsync(10);
+      w.mockDelay = { create_needs: 1000 };
+      await vi.advanceTimersByTimeAsync(5000); // the check asks, and waits for its answer
+      // Meanwhile Go, which isn't installed either.
+      kinds()
+        .find((k) => k.dataset.kind === "go")!
+        .click();
+      w.mockDelay = {};
+      w.mockNeed = { id: "go", name: "Go", version: "1.25.5" };
+      submit();
+      await vi.advanceTimersByTimeAsync(10);
+      expect($("#new-error").textContent).toBe("Go isn't installed. Install Go 1.25.5");
+      await vi.advanceTimersByTimeAsync(1000); // the check's answer
+      expect($("#new-error").hidden).toBe(false);
+      expect($("#new-error").textContent).toBe("Go isn't installed. Install Go 1.25.5");
+    } finally {
+      vi.useRealTimers();
+      w.mockDelay = {};
+      w.mockNeed = null;
+    }
+    $("#new-cancel").click();
   });
 });
 

@@ -89,6 +89,7 @@ contain breaking changes.
 - The header says "Starting…" while the web server starts or restarts, not "Stopped".
 - People opening a Share link no longer get Anvil's reload and browser-bridge scripts, and their requests' dumps aren't copied to Anvil.
 - With Tunnel on, another program on Share's port no longer keeps every app from loading; Share says which port is taken.
+- New Application offers Show, not Open in Browser, until a Node.js, Python or .NET app it made is running.
 
 ## [0.4.4] - 2026-11-12
 

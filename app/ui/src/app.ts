@@ -3297,26 +3297,32 @@ function renderRunSettings(s, root) {
   box.onchange = () => call("set_app", { site: s.name, rebuild: box.checked });
 }
 
-// While an app is starting, check back until its port answers: the dots and run errors
-// alone (`run_states`, no scan). Only the dots that changed and the run box are
-// redrawn, so nothing the user is typing or hovering is.
+// While an app is starting, check back until its port answers.
 let starting = false; // that check on its way
 export async function checkStarting() {
   if (starting || !shown() || mode !== "apps" || !snap || !Object.values(snap.app_states).includes("starting")) return;
   starting = true;
-  const asked = snapAsked;
-  let next;
   try {
-    next = await invoke("run_states");
+    await readRunStates();
   } catch {
-    return;
+    // Asked again next round.
   } finally {
     starting = false;
   }
-  // A whole snapshot asked for since is newer.
-  if (mode !== "apps" || snapShown > asked) return;
+}
+setInterval(checkStarting, 1500);
+
+/** The dots and run errors alone (`run_states`, no scan), into `snap` unless a whole
+ * snapshot asked for since is newer. Every reader goes through here, so a change one of
+ * them reads is drawn: only the dots that changed and the run box, so nothing the user is
+ * typing or hovering is. */
+export async function readRunStates() {
+  const asked = snapAsked;
+  const next = await invoke("run_states");
+  if (snapShown > asked) return;
   const before = snap.app_states;
   Object.assign(snap, next);
+  if (mode !== "apps") return;
   const changed = new Set([...Object.keys(before), ...Object.keys(snap.app_states)].filter((k) => before[k] !== snap.app_states[k]));
   // "Running only" may take a row out or put one in.
   if (changed.size && filterOf("apps").running) renderList();
@@ -3331,7 +3337,6 @@ export async function checkStarting() {
   const root = $("#site");
   if (s && PROCESS_KINDS.has(s.kind) && $(".run-box", root)) renderRunState(s, root);
 }
-setInterval(checkStarting, 1500);
 
 /** Focus a sidebar row, scrolling only when it is out of view. */
 export function focusRow(row: HTMLElement | null) {

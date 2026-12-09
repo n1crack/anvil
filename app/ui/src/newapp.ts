@@ -1,4 +1,20 @@
-import { $, addAppFolder, call, el, filterOf, filters, invoke, mode, open, PROCESS_KINDS, select, setMode, snap, tilde } from "./app";
+import {
+  $,
+  addAppFolder,
+  call,
+  el,
+  filterOf,
+  filters,
+  invoke,
+  mode,
+  open,
+  PROCESS_KINDS,
+  readRunStates,
+  select,
+  setMode,
+  snap,
+  tilde,
+} from "./app";
 import { termOut } from "./console";
 import { late } from "./late";
 import { picker } from "./picker";
@@ -247,6 +263,7 @@ function showNeed(need: { id: string; name: string; version: string }) {
   const what = `${need.name} ${need.version}`;
   const template = TEMPLATES.find((t) => t[0] === newKind)?.[1] ?? newKind;
   clearTimeout(needPoll);
+  needPoll = undefined;
   if (need.id === "clt") {
     // Apple's installer runs on its own: the form asks again every 5 s until the tools are
     // in, while it is open and says so.
@@ -264,9 +281,10 @@ function showNeed(need: { id: string; name: string; version: string }) {
       error.replaceChildren("Apple's installer is open. Once it has installed the tools, Create works.");
       const check = async () => {
         if (!$("#new-app").hasAttribute("open") || error.hidden) return;
-        const now = await invoke("create_needs", { kind: newKind, parent: $("#new-parent").value, options: { ...chosen } }).catch(
-          () => need,
-        );
+        const [kind, poll] = [newKind, needPoll];
+        const now = await invoke("create_needs", { kind, parent: $("#new-parent").value, options: { ...chosen } }).catch(() => need);
+        // Another template picked, or its own need said, meanwhile: the error isn't this one's.
+        if (kind !== newKind || poll !== needPoll) return;
         if (now?.id === "clt") needPoll = setTimeout(check, 5000);
         else error.hidden = true;
       };
@@ -461,8 +479,7 @@ export async function create(kind: string, name: string, parent: string) {
     await call("state");
     // Open goes to the browser, as it says; the app is selected here either way. With the
     // web server stopped there's no page to open: Show only selects it.
-    browse = snap.running;
-    $("#new-done").textContent = browse ? "Open in Browser" : "Show";
+    doneOpens(snap.running);
     $("#new-done").disabled = false;
     $("#new-done").focus({ focusVisible: false } as FocusOptions);
     await follow(j, kind);
@@ -477,25 +494,32 @@ export async function create(kind: string, name: string, parent: string) {
  * creation starts. */
 async function follow(j: NonNullable<typeof job>, kind: string) {
   const wait = PROCESS_KINDS.has(kind);
+  // Only a Go or Rust app's address has a page meanwhile (Building…); the others' says
+  // the app isn't running, so until it runs the button only shows it here.
+  const building = /(^|-)(go|rust)$/.test(kind);
   const until = Date.now() + 10_000;
   let seen = false;
   for (;;) {
     const state = snap.app_states[j.site!];
     if (state) seen = true;
-    if (!wait || state === "running") return setHead("ok", `${j.name} is ready`);
+    if (!wait || state === "running") {
+      doneOpens(snap.running);
+      return setHead("ok", `${j.name} is ready`);
+    }
     if (state === "crashed" || (!state && snap.app_errors[j.site!])) {
       setHead("bad", `${j.name} failed to start`);
-      browse = false;
-      $("#new-done").textContent = "Show";
+      doneOpens(false);
       return;
     }
     // No state once one was seen, or none for 10 s: its processes ended without crashing.
     if (!state && (seen || Date.now() > until)) return setHead("ok", `Created ${j.name}`);
     setHead("busy", `Starting ${j.name}…`);
+    if (!building) doneOpens(false);
     await new Promise((r) => setTimeout(r, 1500));
-    if (j !== job || !$("#new-app").open) return;
+    // Closed, or back on the form for the next one.
+    if (j !== job || !$("#new-app").open || $("#new-progress").hidden) return;
     try {
-      Object.assign(snap, await invoke("run_states"));
+      await readRunStates();
     } catch {
       // Asked again next round.
     }
@@ -520,6 +544,11 @@ export function reveal(site: string) {
 }
 
 let browse = false; // the done button opens the new app in the browser too
+/** The done button opens the new app in the browser too, or only shows it here. */
+function doneOpens(on: boolean) {
+  browse = on;
+  $("#new-done").textContent = on ? "Open in Browser" : "Show";
+}
 $("#new-done").onclick = () => {
   const site = job?.end === "ok" ? job.site : null;
   $("#new-app").close();
