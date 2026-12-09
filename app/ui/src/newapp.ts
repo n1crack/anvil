@@ -243,9 +243,9 @@ $("#new-existing").onclick = async () => {
 $("#new-cancel").onclick = () => $("#new-app").close();
 $("#new-form").onsubmit = async (e) => {
   e.preventDefault();
-  const name = $("#new-name").value.trim();
+  // Nothing typed: the my-app its address already says.
+  const name = $("#new-name").value.trim() || $("#new-name").placeholder;
   const parent = $("#new-parent").value;
-  if (!name) return $("#new-name").focus();
   if (!parent || parent === "choose") return $("#new-parent").focus();
   if (list().querySelector(".kind-none:not([hidden])")) return; // nothing matches the search
   // A missing PHP or runtime is said here with its Install, before anything is made.

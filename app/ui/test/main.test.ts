@@ -2718,6 +2718,23 @@ describe("new application", () => {
     $("#new-cancel").click();
   });
 
+  test("no name typed: Create makes the my-app its address already shows", async () => {
+    await openSheet();
+    await pick("laravel");
+    fill("");
+    expect($("#new-url").textContent).toBe("Its address: my-app.test");
+    // Refused, so the sheet stays on the form: only the name sent is looked at.
+    w.mockCreateFail = "A folder named my-app is already in /Users/x/Sites";
+    try {
+      ($("#new-form") as HTMLFormElement).requestSubmit();
+      await wait(80);
+    } finally {
+      w.mockCreateFail = null;
+    }
+    expect(calls("create_app").at(-1)![1]).toMatchObject({ kind: "laravel", name: "my-app" });
+    $("#new-cancel").click();
+  });
+
   test("the address follows the typed name and the configured TLD", async () => {
     await openSheet();
     expect($("#new-url").textContent).toBe("Its address: my-app.test");
