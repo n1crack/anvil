@@ -2168,6 +2168,13 @@ pub fn set_site_ini(cfg: &mut Config, site: &str, key: &str, value: Option<&str>
 }
 
 pub fn caddyfile(cfg: &Config, sites: &[Site]) -> String {
+    caddyfile_for(cfg, sites, true)
+}
+
+/// `caddyfile`, with `proxy` false when Anvil's proxy couldn't listen: no page load goes
+/// there (`browser::doc_route`), so pages are the app's own, without Anvil's scripts. PHP's
+/// own pages keep the bridge, which needs no proxy.
+fn caddyfile_for(cfg: &Config, sites: &[Site], proxy: bool) -> String {
     let mut s = format!(
         // trusted_proxies: what comes from this computer keeps its X-Forwarded-*, so an app
         // shared through a tunnel (`tunnel`) learns the public host it is reached at.
@@ -2261,7 +2268,7 @@ pub fn caddyfile(cfg: &Config, sites: &[Site]) -> String {
             // Page loads through Anvil's proxy, for the browser bridge's script (with its
             // collector) and, with `reload` (the app's own address), reload's.
             let scripts = |port: u16, reload: bool| {
-                let on = browser::on(site);
+                let on = proxy && browser::on(site);
                 let mut s = String::new();
                 if on {
                     s += &browser::site_lines(&site.name);
@@ -2300,7 +2307,7 @@ pub fn caddyfile(cfg: &Config, sites: &[Site]) -> String {
             s += &format!(
                 "\n{}{}{up}\treverse_proxy 127.0.0.1:{port}\n\thandle_errors {{\n{errors}\t}}\n}}\n",
                 open(site, &names),
-                scripts(port, browser::reloads(site)),
+                scripts(port, proxy && browser::reloads(site)),
             );
             if site.secure {
                 s += &redirect(site, &names);
@@ -2416,7 +2423,7 @@ pub fn caddyfile(cfg: &Config, sites: &[Site]) -> String {
         if let Some(port) = processes::octane_row(cfg, site).and_then(|p| p.port) {
             // The browser bridge: Octane's pages through Anvil's proxy, which leaves a
             // stopped Octane's unanswered, so PHP-FPM and its prepend take them.
-            s += &browser::doc_route(port, browser::on(site), false);
+            s += &browser::doc_route(port, proxy && browser::on(site), false);
             s += &format!("\treverse_proxy 127.0.0.1:{port}\n\thandle_errors 502 {{\n");
             if let Some(fpm) = &fpm {
                 s += &format!("\t\t{fpm}");
@@ -3649,8 +3656,8 @@ impl Server {
             home().join("run").join("php-masters"),
             php_masters(cfg, &sites),
         )?;
-        // Listening before Caddy takes the first page load. Without it those apps' pages
-        // get Caddy's 502 handling; the rest of the web server runs.
+        // Listening before Caddy takes the first page load. Without it those apps' page
+        // loads go straight to them (`caddyfile_for`); the rest of the web server runs.
         if browser::proxied(cfg, &sites) {
             match browser::proxy::Proxy::start() {
                 Ok(p) => server.browser = Some(p),
@@ -3662,7 +3669,7 @@ impl Server {
             apps::ensure_page(&s.name);
         }
         let file = home().join("run").join("Caddyfile");
-        fs::write(&file, caddyfile(cfg, &sites))?;
+        fs::write(&file, caddyfile_for(cfg, &sites, server.browser.is_some()))?;
         let log = fs::File::create(caddy_log())?;
         server.labels.push("Caddy".into());
         server.children.push(
@@ -6071,25 +6078,53 @@ mod tests {
         assert!(fallback.contains("env ANVIL_INJECT \"1\""), "{fallback}");
         assert!(out.contains("\tlog anvil_browser_vuefinder {\n"));
         assert!(!out.contains("anvil_browser_plain"));
+
+        // The proxy couldn't listen: no page load goes to it, a reloading Rust app's
+        // included; the apps answer their own. PHP's pages keep the bridge, Octane's
+        // stopped fallback too.
+        let mut rust = site("tracker", "/s/tracker", None);
+        (rust.kind, rust.port, rust.rebuild) = ("rust".into(), Some(41005), true);
+        let mut php = site("blog", "/s/blog", Some("8.4"));
+        (php.kind, php.browser) = ("laravel".into(), true);
+        let all = [&sites[..], &[rust, php]].concat();
+        assert!(super::caddyfile(&cfg, &all).contains("/__anvil/started"));
+        let down = super::caddyfile_for(&cfg, &all, false);
+        for gone in ["anvil_doc", "X-Anvil", "/__anvil/started", "r.js"] {
+            assert!(!down.contains(gone), "{gone}: {down}");
+        }
+        for port in [41002, row, octane, 41005] {
+            assert!(
+                down.contains(&format!("\treverse_proxy 127.0.0.1:{port}\n")),
+                "{down}"
+            );
+        }
+        let at = down.find("\nblog.test").unwrap();
+        let blog = &down[at..at + down[at..].find("\n}\n").unwrap()];
+        assert!(
+            blog.contains("/__anvil/e") && blog.contains("ANVIL_INJECT"),
+            "{blog}"
+        );
+        let at = down.find("\nshop.test").unwrap();
+        let shop = &down[at..at + down[at..].find("\n}\n").unwrap()];
+        let fallback = &shop[shop.find("handle_errors 502").unwrap()..];
+        assert!(fallback.contains("env ANVIL_INJECT \"1\""), "{fallback}");
         fs::remove_dir_all(dir).unwrap();
 
-        // Caddy takes it, when this machine has Anvil's Caddy (CI has none).
+        // Caddy takes both, when this machine has Anvil's Caddy (CI has none).
         let bin = PathBuf::from(std::env::var("HOME").unwrap()).join(".anvil/bin/caddy");
         if bin.exists() {
-            fs::write(
-                home.path().join("Caddyfile"),
-                super::caddyfile(&cfg, &sites),
-            )
-            .unwrap();
-            let adapt = crate::platform::command(&bin)
-                .args(["adapt", "--adapter", "caddyfile", "--config"])
-                .arg(home.path().join("Caddyfile"))
-                .env("XDG_DATA_HOME", home.path())
-                .env("XDG_CONFIG_HOME", home.path())
-                .output()
-                .unwrap();
-            let err = String::from_utf8_lossy(&adapt.stderr);
-            assert!(adapt.status.success(), "{err}");
+            for file in [super::caddyfile(&cfg, &sites), down] {
+                fs::write(home.path().join("Caddyfile"), file).unwrap();
+                let adapt = crate::platform::command(&bin)
+                    .args(["adapt", "--adapter", "caddyfile", "--config"])
+                    .arg(home.path().join("Caddyfile"))
+                    .env("XDG_DATA_HOME", home.path())
+                    .env("XDG_CONFIG_HOME", home.path())
+                    .output()
+                    .unwrap();
+                let err = String::from_utf8_lossy(&adapt.stderr);
+                assert!(adapt.status.success(), "{err}");
+            }
         }
     }
 
