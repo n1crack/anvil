@@ -2836,20 +2836,39 @@ pub fn git_installed() -> bool {
 }
 
 /// Whether Apple's command line tools are here, which Rust builds link with and Apple's
-/// `/usr/bin/git` runs from: `xcode-select -p` names a folder that exists (it asks nothing
-/// when they're missing). Kept once true; true off macOS.
+/// `/usr/bin/git` runs from: `xcode-select -p` names a folder with git in it (it asks
+/// nothing when they're missing). True off macOS.
 pub fn clt_installed() -> bool {
-    static FOUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    use std::sync::atomic::Ordering::Relaxed;
-    !cfg!(target_os = "macos") || FOUND.load(Relaxed) || {
-        let ok = platform::command("xcode-select")
-            .arg("-p")
-            .output()
-            .is_ok_and(|o| {
-                o.status.success() && Path::new(String::from_utf8_lossy(&o.stdout).trim()).is_dir()
-            });
-        FOUND.store(ok, Relaxed);
-        ok
+    static SAID: std::sync::Mutex<Option<(bool, std::time::Instant)>> = std::sync::Mutex::new(None);
+    !cfg!(target_os = "macos")
+        || kept(&SAID, || {
+            platform::command("xcode-select")
+                .arg("-p")
+                .output()
+                .is_ok_and(|o| o.status.success() && clt_in(&String::from_utf8_lossy(&o.stdout)))
+        })
+}
+
+/// Whether the folder `xcode-select -p` printed holds the tools: a folder left behind by
+/// a macOS upgrade without them would have `/usr/bin/git` bring back macOS's dialog.
+fn clt_in(dir: &str) -> bool {
+    Path::new(dir.trim()).join("usr/bin/git").is_file()
+}
+
+/// `ask`'s answer, a yes kept for good and a no for 5 s: on a Mac without the tools, each
+/// git, window refresh and build page would otherwise run `xcode-select` again.
+fn kept(
+    said: &std::sync::Mutex<Option<(bool, std::time::Instant)>>,
+    ask: impl FnOnce() -> bool,
+) -> bool {
+    let mut said = lock(said);
+    match *said {
+        Some((yes, at)) if yes || at.elapsed() < std::time::Duration::from_secs(5) => yes,
+        _ => {
+            let yes = ask();
+            *said = Some((yes, std::time::Instant::now()));
+            yes
+        }
     }
 }
 
@@ -2880,10 +2899,8 @@ fn clt_install_said(ok: bool, stderr: &str) -> Result<()> {
 }
 
 /// Whether an app here is a Rust app, which builds with Apple's command line tools.
-fn has_rust_app(cfg: &Config) -> bool {
-    sites(cfg)
-        .iter()
-        .any(|s| apps::runtime(&s.kind) == Some("rust"))
+fn has_rust_app(sites: &[Site]) -> bool {
+    sites.iter().any(|s| apps::runtime(&s.kind) == Some("rust"))
 }
 
 /// Windows: Git for Windows, through winget (Windows asks once when its installer goes
@@ -3058,7 +3075,11 @@ pub fn site_url(cfg: &Config, site: &Site) -> String {
     }
 }
 
-pub fn setup_status(cfg: &Config) -> Setup {
+/// `known`: the apps from a scan already made (the window's), else they're scanned once
+/// if a check needs them.
+pub fn setup_status(cfg: &Config, known: Option<&[Site]>) -> Setup {
+    let scanned = std::cell::OnceCell::new();
+    let all = || known.unwrap_or_else(|| scanned.get_or_init(|| sites(cfg)).as_slice());
     let (file, want) = resolver_file(cfg);
     let root = root_cert();
     // ponytail: Linux can't forward 80/443 or trust the authority yet; offering those
@@ -3085,10 +3106,10 @@ pub fn setup_status(cfg: &Config) -> Setup {
         shims: shims::ready(),
         git: !cfg!(windows) || git_installed(),
         node: !runtimes::installed("node").is_empty()
-            || !sites(cfg).iter().any(|s| {
+            || !all().iter().any(|s| {
                 apps::runtime(&s.kind) == Some("node") || s.path.join("package.json").is_file()
             }),
-        clt: clt_installed() || !has_rust_app(cfg),
+        clt: clt_installed() || !has_rust_app(all()),
     }
 }
 
@@ -5152,11 +5173,42 @@ mod tests {
         fs::write(root.join("site/index.html"), "").unwrap();
         let mut cfg = Config::default();
         cfg.paths.push(root.clone());
-        assert!(!has_rust_app(&cfg));
+        assert!(!has_rust_app(&sites(&cfg)));
         fs::create_dir_all(root.join("api")).unwrap();
         fs::write(root.join("api/Cargo.toml"), "[package]\nname = \"api\"\n").unwrap();
-        assert!(has_rust_app(&cfg));
+        assert!(has_rust_app(&sites(&cfg)));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_command_line_tools_are_a_folder_with_git_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = format!("{}\n", dir.path().display());
+        // What a macOS upgrade can leave: the folder, without the tools in it.
+        assert!(!clt_in(&at));
+        fs::create_dir_all(dir.path().join("usr/bin")).unwrap();
+        fs::write(dir.path().join("usr/bin/git"), "").unwrap();
+        assert!(clt_in(&at));
+    }
+
+    #[test]
+    fn a_yes_about_the_tools_is_kept_and_a_no_for_5_s() {
+        let said = std::sync::Mutex::new(None);
+        let asked = std::cell::Cell::new(0);
+        let ask = |yes| {
+            asked.set(asked.get() + 1);
+            yes
+        };
+        assert!(!kept(&said, || ask(false)));
+        assert!(!kept(&said, || ask(true)));
+        assert_eq!(asked.get(), 1, "a no is kept a moment");
+        let long_ago = std::time::Instant::now() - std::time::Duration::from_secs(6);
+        *lock(&said) = Some((false, long_ago));
+        assert!(kept(&said, || ask(true)));
+        assert_eq!(asked.get(), 2, "then asked again");
+        *lock(&said) = Some((true, long_ago));
+        assert!(kept(&said, || ask(false)));
+        assert_eq!(asked.get(), 2, "a yes is kept for good");
     }
 
     #[test]

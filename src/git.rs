@@ -69,10 +69,13 @@ pub(crate) fn git() -> std::io::Result<Command> {
     Ok(crate::platform::command("git"))
 }
 
-/// Whether the `git` found on PATH is Apple's stand-in without the tools behind it. None
-/// found counts as `/usr/bin/git`, which a lookup without PATH runs. `clt` is asked only then.
+/// Whether the `git` found on PATH is Apple's stand-in without the tools behind it, a link
+/// to it included. None found counts as `/usr/bin/git`, which a lookup without PATH runs.
+/// `clt` is asked only then.
 fn apple_stub(found: Option<&Path>, clt: impl FnOnce() -> bool) -> bool {
-    found.is_none_or(|p| p == Path::new("/usr/bin/git")) && !clt()
+    found.is_none_or(|p| {
+        fs::canonicalize(p).unwrap_or_else(|_| p.into()) == Path::new("/usr/bin/git")
+    }) && !clt()
 }
 
 /// git in `dir`, hardened: a repo's own config could otherwise run a program
@@ -234,6 +237,14 @@ mod tests {
         // A git of the developer's own runs, and the tools aren't even asked about.
         let own = Some(Path::new("/opt/homebrew/bin/git"));
         assert!(!apple_stub(own, || unreachable!()));
+        // A link to the stand-in is the stand-in.
+        #[cfg(unix)]
+        if Path::new("/usr/bin/git").exists() {
+            let dir = tempfile::tempdir().unwrap();
+            let link = dir.path().join("git");
+            std::os::unix::fs::symlink("/usr/bin/git", &link).unwrap();
+            assert!(apple_stub(Some(&link), || false));
+        }
     }
 
     #[test]

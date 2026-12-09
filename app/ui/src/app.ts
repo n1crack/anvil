@@ -241,13 +241,18 @@ let setupAsked = 0;
  * is read every 5 s until the tools are in. */
 let cltOpened = false;
 let cltPoll: ReturnType<typeof setTimeout> | undefined;
+/** The installer's poll: a window that can't be seen skips its turn. */
+function cltTick() {
+  if (shown()) loadSetup();
+  else cltPoll = setTimeout(cltTick, 5000);
+}
 
 /** One titlebar button for every step still missing; it opens the setup bubble. Only the
  * newest call draws, so an older status never covers a newer one. */
 async function loadSetup() {
   const ask = ++setupAsked;
   clearTimeout(cltPoll);
-  if (cltOpened) cltPoll = setTimeout(loadSetup, 5000);
+  if (cltOpened) cltPoll = setTimeout(cltTick, 5000);
   let st;
   try {
     st = await invoke("setup_status");

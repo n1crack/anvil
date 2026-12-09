@@ -1124,13 +1124,16 @@ fn sites_of(cfg: &Config) -> std::sync::Arc<Vec<Site>> {
 
 /// The last scan of this config however old, else a new one.
 fn last_sites(cfg: &Config) -> std::sync::Arc<Vec<Site>> {
+    cached_sites(cfg).unwrap_or_else(|| scan_sites(cfg))
+}
+
+/// The last scan of this config however old, if there is one.
+fn cached_sites(cfg: &Config) -> Option<std::sync::Arc<Vec<Site>>> {
     let key = serde_json::to_string(cfg).unwrap_or_default();
-    if let Some((_, k, all)) = &*anvil::lock(&SITES)
-        && *k == key
-    {
-        return all.clone();
+    match &*anvil::lock(&SITES) {
+        Some((_, k, all)) if *k == key => Some(all.clone()),
+        _ => None,
     }
-    scan_sites(cfg)
 }
 
 /// `anvil::sites(cfg)` scanned now, kept for `sites_of`.
@@ -3472,7 +3475,11 @@ fn remove_site(handle: AppHandle, app: State<App>, site: String) -> Res<Snapshot
 /// What still needs doing before `.test` addresses work: resolver, certificate, PHP.
 #[tauri::command(async)]
 fn setup_status() -> Res<anvil::Setup> {
-    Ok(anvil::setup_status(&anvil::load().map_err(err)?))
+    let cfg = anvil::load().map_err(err)?;
+    Ok(anvil::setup_status(
+        &cfg,
+        cached_sites(&cfg).as_deref().map(Vec::as_slice),
+    ))
 }
 
 /// Every system step still missing, behind one password prompt: resolver file,
@@ -3492,7 +3499,7 @@ fn setup_all(app: &App, cfg: &Config) -> Res<()> {
         }
     }
     // After Caddy: `trusted` counts a missing authority as trusted.
-    let status = anvil::setup_status(cfg);
+    let status = anvil::setup_status(cfg, None);
     let ports = if status.ports {
         None
     } else {
@@ -5315,7 +5322,7 @@ async fn app_ext(handle: AppHandle, site: String, name: String, on: bool) -> Res
 /// Opens Apple's installer for the Xcode Command Line Tools, which OPcache builds with.
 #[tauri::command(async)]
 fn xcode_tools_install() -> Res<()> {
-    anvil::run_said(anvil::platform::command("xcode-select").arg("--install")).map_err(err)
+    anvil::install_clt().map_err(err)
 }
 
 #[tauri::command(async)]

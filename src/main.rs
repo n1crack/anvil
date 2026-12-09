@@ -1115,7 +1115,7 @@ fn print_hooks(h: &worktrees::Resolved) {
 }
 
 fn print_setup(cfg: &Config) -> Result<()> {
-    let status = setup_status(cfg);
+    let status = setup_status(cfg, None);
     for c in &status.conflicts {
         eprintln!("{}", style::warn(c));
     }
@@ -2922,7 +2922,7 @@ fn run() -> Result<()> {
                     "Applications now answer at {}",
                     cyan(format!("{scheme}://<name>.{}{port}", cfg.tld))
                 );
-                if !setup_status(&cfg).resolver {
+                if !setup_status(&cfg, None).resolver {
                     print_resolver_step(&cfg);
                 }
                 // The app restarts its server on the change; `anvil start` reads it once.

@@ -189,12 +189,22 @@ describe("setup", () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(calls("setup_status")).toHaveLength(asked + 1);
     expect($("#setup button").textContent).toBe("Open Installer");
+    // A window that can't be seen skips its turns, and asks again once it can be.
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    try {
+      await vi.advanceTimersByTimeAsync(20000);
+      expect(calls("setup_status")).toHaveLength(asked + 1);
+    } finally {
+      hidden.mockRestore();
+    }
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(calls("setup_status")).toHaveLength(asked + 2);
     w.mockSetup.clt = true;
     await vi.advanceTimersByTimeAsync(5000);
     expect($("#setup").hidden).toBe(true);
     // No row, no timer.
     await vi.advanceTimersByTimeAsync(20000);
-    expect(calls("setup_status")).toHaveLength(asked + 2);
+    expect(calls("setup_status")).toHaveLength(asked + 3);
     vi.useRealTimers();
   });
 });
