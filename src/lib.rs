@@ -2671,6 +2671,9 @@ pub struct Setup {
     /// A Node.js is installed, or no app needs one: none is a Node.js app or has a
     /// package.json (a Laravel app's Vite).
     pub node: bool,
+    /// Apple's command line tools are installed, or no app needs them: none is a Rust app,
+    /// whose build links with them. True off macOS.
+    pub clt: bool,
     /// Another program already holding what setup takes over (`.<tld>` or ports 80/443),
     /// one line each. Setup still runs; these say what to quit.
     pub conflicts: Vec<String>,
@@ -2682,13 +2685,63 @@ pub fn git_installed() -> bool {
     static FOUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     use std::sync::atomic::Ordering::Relaxed;
     FOUND.load(Relaxed) || {
-        let ok = platform::command("git")
-            .arg("--version")
-            .output()
+        let ok = git::git()
+            .and_then(|mut c| c.arg("--version").output())
             .is_ok_and(|o| o.status.success());
         FOUND.store(ok, Relaxed);
         ok
     }
+}
+
+/// Whether Apple's command line tools are here, which Rust builds link with and Apple's
+/// `/usr/bin/git` runs from: `xcode-select -p` names a folder that exists (it asks nothing
+/// when they're missing). Kept once true; true off macOS.
+pub fn clt_installed() -> bool {
+    static FOUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering::Relaxed;
+    !cfg!(target_os = "macos") || FOUND.load(Relaxed) || {
+        let ok = platform::command("xcode-select")
+            .arg("-p")
+            .output()
+            .is_ok_and(|o| {
+                o.status.success() && Path::new(String::from_utf8_lossy(&o.stdout).trim()).is_dir()
+            });
+        FOUND.store(ok, Relaxed);
+        ok
+    }
+}
+
+/// macOS: opens Apple's installer for its command line tools and returns; the user
+/// accepts Apple's license there. Already installed counts as done.
+pub fn install_clt() -> Result<()> {
+    let out = platform::command("xcode-select")
+        .arg("--install")
+        .output()
+        .context("Couldn't open Apple's installer")?;
+    clt_install_said(out.status.success(), &String::from_utf8_lossy(&out.stderr))
+}
+
+/// What `xcode-select --install` said, as `install_clt`'s answer: its own words, without
+/// its `xcode-select: error:` prefix.
+fn clt_install_said(ok: bool, stderr: &str) -> Result<()> {
+    if ok || stderr.to_ascii_lowercase().contains("already installed") {
+        return Ok(());
+    }
+    let said = stderr
+        .trim()
+        .trim_start_matches("xcode-select: error:")
+        .trim();
+    if said.is_empty() {
+        bail!("Apple's installer didn't open");
+    }
+    bail!("Apple's installer didn't open: {said}")
+}
+
+/// Whether an app here is a Rust app, which builds with Apple's command line tools.
+fn has_rust_app(cfg: &Config) -> bool {
+    sites(cfg)
+        .iter()
+        .any(|s| apps::runtime(&s.kind) == Some("rust"))
 }
 
 /// Windows: Git for Windows, through winget (Windows asks once when its installer goes
@@ -2893,6 +2946,7 @@ pub fn setup_status(cfg: &Config) -> Setup {
             || !sites(cfg).iter().any(|s| {
                 apps::runtime(&s.kind) == Some("node") || s.path.join("package.json").is_file()
             }),
+        clt: clt_installed() || !has_rust_app(cfg),
     }
 }
 
@@ -4808,6 +4862,42 @@ mod tests {
         fs::remove_dir_all(&gone).unwrap();
         assert!(sites(&cfg).iter().all(|s| s.name != "shop--gone"));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_a_rust_app_asks_for_apples_command_line_tools() {
+        let root = crate::worktrees::tests::tmp("clt");
+        fs::create_dir_all(root.join("site")).unwrap();
+        fs::write(root.join("site/index.html"), "").unwrap();
+        let mut cfg = Config::default();
+        cfg.paths.push(root.clone());
+        assert!(!has_rust_app(&cfg));
+        fs::create_dir_all(root.join("api")).unwrap();
+        fs::write(root.join("api/Cargo.toml"), "[package]\nname = \"api\"\n").unwrap();
+        assert!(has_rust_app(&cfg));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn xcode_selects_own_words_say_why_its_installer_didnt_open() {
+        assert!(
+            clt_install_said(
+                true,
+                "xcode-select: note: install requested for command line developer tools"
+            )
+            .is_ok()
+        );
+        let already = "xcode-select: error: command line tools are already installed, use \"Software Update\" in System Settings to install updates";
+        assert!(clt_install_said(false, already).is_ok());
+        let err = clt_install_said(false, "xcode-select: error: no network connection\n");
+        assert_eq!(
+            err.unwrap_err().to_string(),
+            "Apple's installer didn't open: no network connection"
+        );
+        assert_eq!(
+            clt_install_said(false, "").unwrap_err().to_string(),
+            "Apple's installer didn't open"
+        );
     }
 
     #[test]

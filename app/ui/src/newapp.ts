@@ -238,11 +238,44 @@ $("#new-form").onsubmit = async (e) => {
   create(newKind, name, parent);
 };
 
+/** While Apple's installer is open from the form: the next check of what the template lacks. */
+let needPoll: ReturnType<typeof setTimeout> | undefined;
+
 /** The form error for a template's missing PHP or runtime, with a button that installs
  * it; once installed the error goes and Create works. */
 function showNeed(need: { id: string; name: string; version: string }) {
   const what = `${need.name} ${need.version}`;
   const template = TEMPLATES.find((t) => t[0] === newKind)?.[1] ?? newKind;
+  clearTimeout(needPoll);
+  if (need.id === "clt") {
+    // Apple's installer runs on its own: the form asks again every 5 s until the tools are
+    // in, while it is open and says so.
+    const error = $("#new-error");
+    const open = el("button", "inline-action", "Install Command Line Tools");
+    open.type = "button";
+    open.onclick = async () => {
+      open.disabled = true;
+      try {
+        await invoke("setup_fix", { step: "clt" });
+      } catch (e) {
+        open.disabled = false;
+        return error.replaceChildren(`${String(e)} `, open);
+      }
+      error.replaceChildren("Apple's installer is open. Once it has installed the tools, Create works.");
+      const check = async () => {
+        if (!$("#new-app").hasAttribute("open") || error.hidden) return;
+        const now = await invoke("create_needs", { kind: newKind, parent: $("#new-parent").value, options: { ...chosen } }).catch(
+          () => need,
+        );
+        if (now?.id === "clt") needPoll = setTimeout(check, 5000);
+        else error.hidden = true;
+      };
+      needPoll = setTimeout(check, 5000);
+    };
+    error.replaceChildren("Rust apps build with Apple's command line tools, which aren't installed. ", open);
+    error.hidden = false;
+    return;
+  }
   if (need.id === "mysql") {
     // A service comes with a license to accept: the Add service sheet asks, then this
     // sheet offers it as the Database.
@@ -274,7 +307,9 @@ function showNeed(need: { id: string; name: string; version: string }) {
       $("#new-error").replaceChildren(`${String(e)} `, install);
     }
   };
-  $("#new-error").replaceChildren(`${template} needs ${need.name}, which isn't installed. `, install);
+  // "Go isn't installed.", not "Go needs Go".
+  const lacks = template === need.name ? `${need.name} isn't installed. ` : `${template} needs ${need.name}, which isn't installed. `;
+  $("#new-error").replaceChildren(lacks, install);
   $("#new-error").hidden = false;
 }
 

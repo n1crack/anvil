@@ -200,6 +200,7 @@ async function runSetup(step: string, version?: string) {
   loadSetup();
   try {
     const after = await invoke("setup_fix", { step, version });
+    if (step === "clt") cltOpened = true;
     // macOS may refuse to trust the certificate system-wide (macOS 27 always does);
     // the login keychain then takes it, with its own prompt.
     if (step === "all" && after && !after.trusted) await invoke("setup_fix", { step: "trust" });
@@ -236,11 +237,17 @@ function setupPop(b: HTMLElement) {
 export const addressesReady = () => !setup || (setup.st.resolver && setup.st.ports);
 
 let setupAsked = 0;
+/** Apple's installer for its command line tools was opened: its row says so, and the status
+ * is read every 5 s until the tools are in. */
+let cltOpened = false;
+let cltPoll: ReturnType<typeof setTimeout> | undefined;
 
 /** One titlebar button for every step still missing; it opens the setup bubble. Only the
  * newest call draws, so an older status never covers a newer one. */
 async function loadSetup() {
   const ask = ++setupAsked;
+  clearTimeout(cltPoll);
+  if (cltOpened) cltPoll = setTimeout(loadSetup, 5000);
   let st;
   try {
     st = await invoke("setup_status");
@@ -268,6 +275,27 @@ async function loadSetup() {
       "Installing Node.js…",
       "The newest long-term support Node.js, for your apps' npm, Vite and Node.js servers. No password needed.",
     ]);
+  // Only on a Mac without them, with a Rust app. Apple's installer runs on its own.
+  if (st.clt === false)
+    steps.push(
+      cltOpened
+        ? [
+            "clt",
+            "Open Installer",
+            "Opening the installer…",
+            "Apple's installer is open. Once it has installed the tools, Rust apps build.",
+          ]
+        : [
+            "clt",
+            "Install Command Line Tools",
+            "Opening the installer…",
+            "Apple's command line tools, which Rust apps build with. Apple's installer asks.",
+          ],
+    );
+  else {
+    cltOpened = false;
+    clearTimeout(cltPoll);
+  }
   // `git` is false only where Anvil can install it (Windows).
   if (st.git === false)
     steps.push([

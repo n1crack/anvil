@@ -777,7 +777,9 @@ fn html(s: &str) -> String {
 
 /// The page (mockup 11): Building asks every second, Failed every 2 s (a save rebuilds,
 /// Rebuild on save); a different answer there (the app, or the next page) loads.
-fn page_html(name: &str, page: &Page) -> String {
+/// `no_clt`: a Rust app on a Mac without Apple's command line tools, which its build links
+/// with; Failed says where to get them instead of where the output is.
+fn page_html(name: &str, page: &Page, no_clt: bool) -> String {
     let name = html(name);
     let (title, body, every) = match page {
         Page::NotRunning => return crate::not_running_page(&name),
@@ -797,9 +799,14 @@ fn page_html(name: &str, page: &Page) -> String {
             let at = at
                 .as_deref()
                 .map_or(String::new(), |a| format!("\n --&gt; {}", html(a)));
+            let then = if no_clt {
+                "Rust apps build with Apple's command line tools: Anvil › Finish setup.".into()
+            } else {
+                format!("The full output is in Anvil › {name} › Dev.")
+            };
             (
                 format!("{name} failed to build"),
-                format!("<pre>{error}{at}</pre><p>The full output is in Anvil › {name} › Dev.</p>"),
+                format!("<pre>{error}{at}</pre><p>{then}</p>"),
                 2000,
             )
         }
@@ -819,7 +826,7 @@ fn write_page(home: &Path, name: &str, page: &Page, keep: bool) {
     if keep && file.exists() {
         return;
     }
-    put(&file, &page_html(name, page), keep);
+    put(&file, &page_html(name, page, false), keep);
 }
 
 /// When the app started, new at each start of a plain Rust or Go app: its open pages
@@ -1146,7 +1153,12 @@ impl Apps {
                     None => Page::NotRunning,
                 };
                 if page != b.page {
-                    write_page(&self.home, name, &page, false);
+                    let no_clt = b.rust && !crate::clt_installed();
+                    put(
+                        &page_in(&self.home, name),
+                        &page_html(name, &page, no_clt),
+                        false,
+                    );
                     b.page = page;
                     b.since = unix_now();
                 }
@@ -1743,7 +1755,7 @@ mod tests {
 
     #[test]
     fn the_build_page_says_what_it_is_escaped_and_polls() {
-        let building = page_html("a<b>", &Page::Building);
+        let building = page_html("a<b>", &Page::Building, false);
         assert!(building.contains("<title>a&lt;b&gt; is building</title>"));
         assert!(building.contains("<p>This page loads by itself when the build is done.</p>"));
         assert!(
@@ -1757,6 +1769,7 @@ mod tests {
                 "error[E0308]: expected `Vec<u8>`, found `&str` </pre><script>".into(),
                 Some("src/main.rs:4:5".into()),
             ),
+            false,
         );
         assert!(failed.contains("<h2>tracker failed to build</h2><pre><b>error[E0308]</b>: expected `Vec&lt;u8&gt;`, found `&amp;str` &lt;/pre&gt;&lt;script&gt;\n --&gt; src/main.rs:4:5</pre><p>The full output is in Anvil › tracker › Dev.</p>"));
         assert!(failed.ends_with(",2000)</script>"));
@@ -1765,20 +1778,34 @@ mod tests {
         let go = page_html(
             "api",
             &Page::Failed("./main.go:7:2: undefined: y".into(), None),
+            false,
         );
         assert!(go.contains("<pre>./main.go:7:2: undefined: y</pre>"));
+        // A Rust app on a Mac without Apple's command line tools: where to get them instead.
+        let link = Page::Failed(
+            "error: linking with `cc` failed: exit status: 1".into(),
+            None,
+        );
+        let no_clt = page_html("rustapp", &link, true);
+        assert!(no_clt.contains(
+            "</pre><p>Rust apps build with Apple's command line tools: Anvil › Finish setup.</p>"
+        ));
+        assert!(!no_clt.contains("The full output"));
         // Dark as the mockups are.
         assert!(failed.contains("@media (prefers-color-scheme:dark){body{background:#1c1b1a"));
         // Each page knows itself by its text: another one there reloads it.
         let id = |p: &str| p.split(".includes(\"").nth(1).unwrap()[..8].to_string();
         assert_ne!(
             id(&building),
-            id(&page_html("a<b>", &Page::Failed("x".into(), None)))
+            id(&page_html("a<b>", &Page::Failed("x".into(), None), false))
         );
-        assert_eq!(id(&building), id(&page_html("a<b>", &Page::Building)));
+        assert_eq!(
+            id(&building),
+            id(&page_html("a<b>", &Page::Building, false))
+        );
         // Not running is the page every other app gets.
         assert_eq!(
-            page_html("api", &Page::NotRunning),
+            page_html("api", &Page::NotRunning, false),
             crate::not_running_page("api")
         );
     }

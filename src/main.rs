@@ -1173,6 +1173,12 @@ fn print_setup(cfg: &Config) -> Result<()> {
             )
         );
     }
+    if !status.clt {
+        println!(
+            "Rust apps build with Apple's command line tools: {}",
+            cyan("xcode-select --install")
+        );
+    }
     Ok(())
 }
 

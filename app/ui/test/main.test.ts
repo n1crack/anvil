@@ -38,6 +38,7 @@ beforeAll(async () => {
 describe("setup", () => {
   // The titlebar button only opens the bubble; each step runs from its own button there.
   const step = (name: string) => $$(".setup-pop button").find((b) => b.textContent === name)!;
+  afterEach(() => vi.useRealTimers());
 
   test("one button opens the steps; the password is said before Set up Anvil runs", async () => {
     w.mockSetup.php = false;
@@ -163,6 +164,38 @@ describe("setup", () => {
     w.mockDelay = {};
     expect(calls("setup_fix").at(-1)![1]).toEqual({ step: "node" });
     expect($("#setup").hidden).toBe(true);
+  });
+
+  test("Install Command Line Tools opens Apple's installer; the row asks every 5 s until they're in, then goes", async () => {
+    w.mockSetup.clt = false;
+    (w as any).refresh();
+    await wait(80);
+    expect($$("#setup button").map((b) => b.textContent)).toEqual(["Install Command Line Tools"]);
+    $("#setup button").click();
+    await wait();
+    expect($(".setup-pop p").textContent).toBe("Apple's command line tools, which Rust apps build with. Apple's installer asks.");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    step("Install Command Line Tools").click();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(calls("setup_fix").at(-1)![1]).toEqual({ step: "clt" });
+    expect($("#setup button").textContent).toBe("Open Installer");
+    $("#setup button").click();
+    await vi.advanceTimersByTimeAsync(10);
+    expect($(".setup-pop p").textContent).toBe("Apple's installer is open. Once it has installed the tools, Rust apps build.");
+    step("Open Installer").click(); // Apple's installer again, behind other windows
+    await vi.advanceTimersByTimeAsync(10);
+    expect(calls("setup_fix").at(-1)![1]).toEqual({ step: "clt" });
+    const asked = calls("setup_status").length;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(calls("setup_status")).toHaveLength(asked + 1);
+    expect($("#setup button").textContent).toBe("Open Installer");
+    w.mockSetup.clt = true;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect($("#setup").hidden).toBe(true);
+    // No row, no timer.
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(calls("setup_status")).toHaveLength(asked + 2);
+    vi.useRealTimers();
   });
 });
 
@@ -2550,6 +2583,7 @@ describe("packages", () => {
 });
 
 describe("new application", () => {
+  afterEach(() => vi.useRealTimers());
   const openSheet = async () => {
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "n", metaKey: true, bubbles: true }));
     await wait(60);
@@ -2855,6 +2889,54 @@ describe("new application", () => {
     expect($("#new-service").hasAttribute("open")).toBe(true);
     expect(($("#svc-version") as HTMLSelectElement).value).toBe("8.4.11");
     $("#svc-cancel").click();
+  });
+
+  test("a runtime named as its template says only that it isn't installed", async () => {
+    await wait(300); // ⌘N within 300 ms of the last one is the same press
+    await openSheet();
+    await pick("go");
+    fill("svc");
+    w.mockNeed = { id: "go", name: "Go", version: "1.25.5" };
+    submit();
+    await wait(80);
+    w.mockNeed = null;
+    expect($("#new-error").textContent).toBe("Go isn't installed. Install Go 1.25.5");
+    $("#new-cancel").click();
+  });
+
+  test("Rust without Apple's command line tools: Install opens Apple's installer, the form asks every 5 s until they're in", async () => {
+    await wait(300);
+    await openSheet();
+    await pick("rust");
+    fill("api");
+    const created = calls("create_app").length;
+    w.mockNeed = { id: "clt", name: "Apple's command line tools", version: "" };
+    submit();
+    await wait(80);
+    expect(calls("create_app").length).toBe(created);
+    expect($("#new-error").textContent).toBe(
+      "Rust apps build with Apple's command line tools, which aren't installed. Install Command Line Tools",
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    ($("#new-error .inline-action") as HTMLElement).click();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(calls("setup_fix").at(-1)![1]).toEqual({ step: "clt" });
+    expect($("#new-error").textContent).toBe("Apple's installer is open. Once it has installed the tools, Create works.");
+    const asked = calls("create_needs").length;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(calls("create_needs")).toHaveLength(asked + 1);
+    expect(calls("create_needs").at(-1)![1].kind).toBe("rust");
+    expect($("#new-error").hidden).toBe(false);
+    w.mockNeed = null;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect($("#new-error").hidden).toBe(true);
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(calls("create_needs")).toHaveLength(asked + 2);
+    vi.useRealTimers();
+    submit();
+    await wait(80);
+    expect(calls("create_app").length).toBe(created + 1);
+    $("#new-done").click();
   });
 });
 

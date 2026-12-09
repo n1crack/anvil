@@ -3072,6 +3072,8 @@ fn create_needs(
             anvil::services::default_version("mysql").to_string(),
         ),
         "node" => ("Node.js", anvil::runtimes::node_lts().map_err(err)?),
+        // Apple's installer, which has no version to name.
+        "clt" => ("Apple's command line tools", String::new()),
         rt => (
             anvil::runtimes::name(rt),
             anvil::runtimes::available(rt)
@@ -3531,6 +3533,8 @@ fn setup_fix(
         "php" => anvil::php_install(&mut cfg, version.as_deref().unwrap_or(anvil::PHP_FIRST))
             .map_err(err)?,
         "git" => anvil::install_git().map_err(err)?,
+        // Opens Apple's installer and returns: the window asks again until they're in.
+        "clt" => anvil::install_clt().map_err(err)?,
         "node" => anvil::runtimes::node_lts()
             .and_then(|v| anvil::runtimes::install("node", &v))
             .map_err(err)?,

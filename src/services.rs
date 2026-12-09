@@ -2036,6 +2036,7 @@ pub fn write_env(cfg: &Config, id: &str, dir: &Path, database: Option<&str>) -> 
     let git_ignores = created
         .then(|| {
             let status = crate::git::command(dir)
+                .ok()?
                 .args(["check-ignore", "-q", ".env"])
                 .status()
                 .ok()?;
@@ -3041,6 +3042,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
             let ok = crate::git::command(dir.path())
+                .unwrap()
                 .args(args)
                 .status()
                 .unwrap()

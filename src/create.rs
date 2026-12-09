@@ -187,7 +187,21 @@ pub fn needs(kind: &str) -> Option<&'static str> {
 /// `create` refuses on before it starts, so the New sheet can offer installing it.
 /// `mysql` for WordPress without a MySQL service of Anvil's to make its database in.
 pub fn missing(kind: &str, parent: &Path, opts: &Options) -> Option<&'static str> {
+    missing_in(kind, parent, opts, crate::clt_installed)
+}
+
+/// `missing`, with whether Apple's command line tools are installed (`clt`, asked only
+/// for Rust): `clt` without them, before Rust itself, as it doesn't depend on it.
+fn missing_in(
+    kind: &str,
+    parent: &Path,
+    opts: &Options,
+    clt: impl FnOnce() -> bool,
+) -> Option<&'static str> {
     let need = needs(kind)?;
+    if need == "rust" && !clt() {
+        return Some("clt");
+    }
     let has = match need {
         "php" => opts.contains_key("php"),
         "node" => opts.contains_key("node") || apps::runtime_version("node", parent).is_some(),
@@ -297,7 +311,8 @@ pub fn git_note(name: &str, dir: &Path, opts: &Options) -> Option<String> {
         return Some("Git isn't installed, so the app has no repository.".into());
     }
     let git = |args: &[&str]| {
-        crate::platform::command("git")
+        crate::git::git()
+            .ok()?
             .args(args)
             .current_dir(dir)
             .stdin(Stdio::null())
@@ -603,6 +618,9 @@ pub fn create(
     match missing(kind, parent, opts) {
         Some("php") => bail!("Install a PHP version first"),
         Some("mysql") => bail!("Add a MySQL service first, in Services"),
+        Some("clt") => {
+            bail!("Rust apps build with Apple's command line tools: xcode-select --install")
+        }
         Some(rt) => bail!("Install {0} in Settings › {0} first", runtimes::name(rt)),
         None => {}
     }
@@ -891,10 +909,10 @@ fn build(
     } else if on(opts, "git") {
         // A repository with everything in a first commit; a missing git name or
         // email only skips the commit.
-        sh(crate::platform::command("git").args(["init", "-q"]), dir)?;
-        sh(crate::platform::command("git").args(["add", "-A"]), dir)?;
+        sh(crate::git::git()?.args(["init", "-q"]), dir)?;
+        sh(crate::git::git()?.args(["add", "-A"]), dir)?;
         if sh(
-            crate::platform::command("git").args(["commit", "-q", "-m", "Initial commit"]),
+            crate::git::git()?.args(["commit", "-q", "-m", "Initial commit"]),
             dir,
         )
         .is_err()
@@ -986,6 +1004,22 @@ mod tests {
         // Python: only Anvil installs it, where a Go of the developer's own would count.
         assert_eq!(missing("flask", &parent, &none), Some("python"));
         assert_eq!(missing("static", &parent, &none), None);
+        // A Mac without Apple's command line tools: Rust apps can't link, other kinds are as they were.
+        let no_clt = || false;
+        assert_eq!(missing_in("rust", &parent, &none, no_clt), Some("clt"));
+        assert_eq!(
+            missing_in("laravel-rust", &parent, &none, no_clt),
+            Some("clt")
+        );
+        assert_eq!(
+            missing_in("go", &parent, &none, no_clt),
+            missing("go", &parent, &none)
+        );
+        assert_eq!(
+            missing_in("static", &parent, &none, || unreachable!()),
+            None
+        );
+        assert_ne!(missing_in("rust", &parent, &none, || true), Some("clt"));
         let err = create("flask", "svc", &parent, &none, LOG_SIZE).unwrap_err();
         assert_eq!(err.to_string(), "Install Python in Settings › Python first");
         assert!(!log_file("svc").exists());

@@ -157,12 +157,13 @@ fn repair_worktrees(old: &Path, new: &Path) {
         })
         .filter(|p| p.is_dir())
         .collect();
-    let _ = crate::platform::command("git")
-        .arg("worktree")
-        .arg("repair")
-        .args(&inside)
-        .current_dir(new)
-        .output();
+    let _ = crate::git::git().and_then(|mut git| {
+        git.arg("worktree")
+            .arg("repair")
+            .args(&inside)
+            .current_dir(new)
+            .output()
+    });
 }
 
 /// `follow`'s moves applied to `cfg` again (the config as it is under the lock).

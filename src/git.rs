@@ -53,20 +53,42 @@ pub fn info(dir: &Path) -> Option<GitInfo> {
     Some(info)
 }
 
+/// `git`, which every git Anvil runs goes through. Not Apple's `/usr/bin/git` on a Mac
+/// without its command line tools: run, even for `--version`, that one only fails and has
+/// macOS offer to install them in a dialog. Another git on PATH runs.
+pub(crate) fn git() -> std::io::Result<Command> {
+    if cfg!(target_os = "macos") {
+        let found = crate::runtimes::which("git", &std::env::var("PATH").unwrap_or_default());
+        if apple_stub(found.as_deref(), crate::clt_installed) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "Git needs Apple's command line tools, which aren't installed",
+            ));
+        }
+    }
+    Ok(crate::platform::command("git"))
+}
+
+/// Whether the `git` found on PATH is Apple's stand-in without the tools behind it. None
+/// found counts as `/usr/bin/git`, which a lookup without PATH runs. `clt` is asked only then.
+fn apple_stub(found: Option<&Path>, clt: impl FnOnce() -> bool) -> bool {
+    found.is_none_or(|p| p == Path::new("/usr/bin/git")) && !clt()
+}
+
 /// git in `dir`, hardened: a repo's own config could otherwise run a program
 /// (fsmonitor), and it never waits on a prompt.
-pub(crate) fn command(dir: &Path) -> Command {
-    let mut c = crate::platform::command("git");
+pub(crate) fn command(dir: &Path) -> std::io::Result<Command> {
+    let mut c = git()?;
     c.args(["-c", "core.fsmonitor=false"])
         .arg("-C")
         .arg(dir)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(Stdio::null());
-    c
+    Ok(c)
 }
 
 fn spawn(dir: &Path, args: &[&str]) -> std::io::Result<std::process::Child> {
-    command(dir)
+    command(dir)?
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -75,7 +97,7 @@ fn spawn(dir: &Path, args: &[&str]) -> std::io::Result<std::process::Child> {
 
 /// One git command: its stdout, or what it printed on stderr as the error.
 pub(crate) fn run<S: AsRef<std::ffi::OsStr>>(dir: &Path, args: &[S]) -> anyhow::Result<String> {
-    let out = command(dir).args(args).output()?;
+    let out = command(dir)?.args(args).output()?;
     if !out.status.success() {
         anyhow::bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
     }
@@ -202,6 +224,17 @@ fn web_url(remote: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apples_git_stub_is_not_run_without_the_command_line_tools() {
+        let stub = Some(Path::new("/usr/bin/git"));
+        assert!(apple_stub(stub, || false));
+        assert!(apple_stub(None, || false));
+        assert!(!apple_stub(stub, || true));
+        // A git of the developer's own runs, and the tools aren't even asked about.
+        let own = Some(Path::new("/opt/homebrew/bin/git"));
+        assert!(!apple_stub(own, || unreachable!()));
+    }
 
     #[test]
     fn status_on_a_branch() {

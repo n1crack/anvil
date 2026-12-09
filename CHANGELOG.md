@@ -23,6 +23,7 @@ contain breaking changes.
 - Laravel Rust and Laravel Go apps: recognized, served at their address with rebuild on save, and their queue worker and Vite as processes.
 - Rust and Go apps rebuild and restart when you save a source file, Cargo.toml, go.mod or .env; off per app in Settings.
 - A Rust or Go app's open pages reload by themselves after a save rebuilds it.
+- On a Mac without Apple's command line tools, Finish setup and New Application offer to install them for Rust apps, and a Rust app's failed build page says they're missing.
 
 ### Changed
 
@@ -75,6 +76,8 @@ contain breaking changes.
 - A Caddy download cut off mid-way no longer leaves a broken server that counts as installed.
 - The sidebar's search field fits the narrowest window.
 - Applications/Services, the Processes window's tabs and Settings › Storage switch with the arrow keys, as an app's tabs do.
+- Anvil no longer makes macOS offer the command line tools on its own when they aren't installed.
+- New Application says "Go isn't installed." instead of "Go needs Go".
 - A service's linked application can be opened from the keyboard.
 - Settings › About shows a library's full name and licence when they are cut off.
 - `php`, `composer`, `laravel` and `anvil` start sooner in a terminal (about 16 ms for the PHP ones).
