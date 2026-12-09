@@ -3573,7 +3573,22 @@ fn setup_fix(
         "node" => anvil::runtimes::node_lts()
             .and_then(|v| anvil::runtimes::install("node", &v))
             .map_err(err)?,
-        other => return Err(format!("Unknown setup step {other}")),
+        // The welcome's other languages: the newest version this machine can run.
+        other => {
+            let Some(&id) = anvil::runtimes::RUNTIMES.iter().find(|r| **r == other) else {
+                return Err(format!("Unknown setup step {other}"));
+            };
+            let info = anvil::runtimes::info(id, true);
+            let version = info
+                .available
+                .iter()
+                .find(|v| !info.unsupported.contains_key(*v))
+                .ok_or(format!(
+                    "No {} version found. Check the internet connection.",
+                    info.name
+                ))?;
+            anvil::runtimes::install(id, version).map_err(err)?
+        }
     }
     changed(&handle);
     setup_status()
@@ -4121,25 +4136,6 @@ fn open_url(url: String) -> Res<()> {
 /// One the source doesn't have (8.6 before its first RC) isn't offered.
 fn offered(releases: Option<&anvil::PhpReleases>, v: &str) -> bool {
     releases.map_or(!anvil::PHP_PREVIEWS.contains(&v), |r| r.contains_key(v))
-}
-
-/// The PHP versions the welcome's Install PHP offers, newest first: (minor, full release,
-/// preview). Asks the source when no check has yet; offline, the minors alone.
-#[tauri::command(async)]
-fn php_offered() -> Vec<(&'static str, Option<String>, bool)> {
-    let mut releases = anvil::lock(&PHP_RELEASES).clone();
-    if releases.is_none() {
-        releases = anvil::php_releases().ok();
-        *anvil::lock(&PHP_RELEASES) = releases.clone();
-    }
-    anvil::PHP_VERSIONS
-        .iter()
-        .filter(|v| offered(releases.as_ref(), v))
-        .map(|v| match releases.as_ref().and_then(|r| r.get(*v)) {
-            Some((full, preview, _)) => (*v, Some(full.clone()), *preview),
-            None => (*v, None, anvil::PHP_PREVIEWS.contains(v)),
-        })
-        .collect()
 }
 
 #[derive(Serialize)]
@@ -6080,7 +6076,6 @@ fn main() {
             leftover_keep,
             setup_status,
             setup_fix,
-            php_offered,
             set_group,
             set_site_ini,
             set_secure,

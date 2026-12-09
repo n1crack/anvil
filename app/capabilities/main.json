@@ -110,7 +110,6 @@
     "allow-settings",
     "allow-setup-env",
     "allow-setup-fix",
-    "allow-php-offered",
     "allow-setup-status",
     "allow-share-start",
     "allow-share-stop",

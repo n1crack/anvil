@@ -7,7 +7,7 @@ import { NAMES, editor, summary } from "./hooksform";
 import { bubbleKeys, confirmInRow } from "./confirm";
 import { icon, kindGlyph } from "./icons";
 import { knob } from "./knob";
-import { fileManager, keys, mac, mod } from "./platform";
+import { fileManager, keys, mac, mod, windows } from "./platform";
 
 export const { invoke } = window.__TAURI__.core;
 
@@ -199,6 +199,11 @@ let setupRunning: string | undefined;
 async function runSetup(step: string, version?: string) {
   setupFailed = null; // one error at a time, the newest
   setupRunning = step;
+  // The welcome says Installing… on the click, not once the status (slow on Windows) is back.
+  if (setup && snap && !snap.sites.length) {
+    setup.busy = step;
+    welcome($("#site"));
+  }
   loadSetup();
   try {
     const after = await invoke("setup_fix", { step, version });
@@ -736,11 +741,27 @@ export function filterNote(m, label) {
 
 /** The PHP a first install gets, as `anvil::PHP_FIRST`. */
 const PHP_FIRST = "8.5";
-let phpOffered: [string, string | null, boolean][] | null = null; // (minor, full release, preview), newest first
-let phpPick = PHP_FIRST;
+/** The welcome's languages: id (a setup step), name, what for. None is picked for you. */
+const LANGUAGES: [string, string, string][] = [
+  ["php", "PHP", "Laravel and PHP apps"],
+  ["node", "Node.js", "npm, Vite and Node.js servers"],
+  ["go", "Go", "Go apps"],
+  ["rust", "Rust", "Rust apps"],
+  ["dotnet", ".NET", ".NET apps"],
+  // Not on Windows yet.
+  ...(<[string, string, string][]>(windows ? [] : [["python", "Python", "Django, FastAPI and Flask apps"]])),
+];
+
+/** What of a language is there to use: the newest Anvil installed, else your own Go or Rust. */
+function langInstalled(id: string): string | undefined {
+  if (id === "php") return snap.php_installed?.at(-1); // oldest first
+  const own = snap.own_runtimes?.[id];
+  return snap.runtimes?.[id]?.[0] ?? (own ? (own.version ?? "Installed") : undefined);
+}
 
 /** First run: the steps in order, each with its own button and a tick once done, instead
- * of an empty pane: set up Anvil (one password), install a PHP, add the projects folder. */
+ * of an empty pane: set up Anvil (one password), the languages you work in, each on its
+ * own Install, and the projects folder. */
 export function welcome(root) {
   const box = el("div", "welcome");
   const logo = el("img");
@@ -760,6 +781,7 @@ export function welcome(root) {
     li.append(mark, text);
     if (act && !done) li.append(act);
     steps.append(li);
+    return li;
   };
   const running = (name: string) => {
     const b = el("button", "primary", setup?.steps.find(([s]) => s === busy)?.[2] ?? name);
@@ -789,28 +811,32 @@ export function welcome(root) {
   };
   failed("all", "trust");
 
-  let php: HTMLElement;
-  if (busy === "php") php = running("Installing PHP…");
-  else {
-    php = el("span", "step-act");
-    const pick = document.createElement("select");
-    pick.setAttribute("aria-label", "PHP version");
-    for (const [v, full, preview] of phpOffered ?? [[phpPick, null, false]])
-      pick.append(
-        Object.assign(document.createElement("option"), {
-          value: v,
-          textContent: `PHP ${full ?? v}${preview ? " (preview)" : ""}`,
-        }),
-      );
-    pick.value = phpPick;
-    pick.onchange = () => (phpPick = pick.value);
-    const install = el("button", "primary", "Install");
-    install.disabled = !!busy;
-    install.onclick = () => runSetup("php", phpPick);
-    php.append(pick, install);
+  // A row each: Install, Installing… or the installed version; a failure under its row.
+  const langs = el("div", "welcome-langs");
+  for (const [id, name, what] of LANGUAGES) {
+    const v = langInstalled(id);
+    let act: HTMLElement;
+    if (v) {
+      act = el("span", "lang-ok", v);
+      act.prepend(icon("check"));
+    } else if (busy === id) act = running(`Installing ${name}…`);
+    else {
+      act = el("button", "primary", "Install");
+      act.setAttribute("aria-label", `Install ${name}`);
+      (act as HTMLButtonElement).disabled = !!busy;
+      act.onclick = () => runSetup(id);
+    }
+    langs.append(el("strong", null, name), el("small", null, what), act);
+    if (setupFailed?.step === id) langs.append(el("p", "step-error", setupFailed.msg));
   }
-  step(2, !!st?.php, "Install PHP", "For PHP applications; others can be added later in Settings › PHP. No password needed.", php);
-  failed("php");
+  step(
+    2,
+    LANGUAGES.some(([id]) => langInstalled(id)),
+    "Install your languages",
+    "The newest of each; other versions in Settings. No password needed.",
+  )
+    .querySelector(".step-text")!
+    .append(langs);
 
   const add = el("button", "primary", "Add Folder…");
   add.onclick = addAppsFolder;
@@ -822,13 +848,6 @@ export function welcome(root) {
   const note = parkedNoteEl();
   if (note) box.append(note);
   root.replaceChildren(box);
-  if (!phpOffered && !st?.php)
-    invoke("php_offered")
-      .then((list) => {
-        phpOffered = list;
-        if (!snap.sites.length) welcome($("#site"));
-      })
-      .catch(() => {});
 }
 
 // What the last Add Folder of Applications… added nothing for: a folder that is one

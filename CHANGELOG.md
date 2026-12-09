@@ -28,6 +28,7 @@ contain breaking changes.
 
 ### Changed
 
+- The welcome lists PHP, Node.js, Go, Rust, .NET and Python, each with its own Install, instead of offering PHP alone; Set up asks for PHP only when an app needs it.
 - Holding an arrow key through many apps loads only the app you stop on.
 - Switching apps is faster with many apps.
 - Right-click menus on apps open at once.

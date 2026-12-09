@@ -2802,6 +2802,7 @@ pub struct Setup {
     pub resolver: bool,
     /// The local certificate authority is trusted (true until Caddy has made one).
     pub trusted: bool,
+    /// A PHP is installed, or no app needs one: none is a PHP app.
     pub php: bool,
     /// Ports 80 and 443 reach Caddy, so addresses need no `:8443`.
     pub ports: bool,
@@ -3101,7 +3102,7 @@ pub fn setup_status(cfg: &Config, known: Option<&[Site]>) -> Setup {
         },
         resolver,
         trusted: linux || !root.exists() || cert_trusted(&root),
-        php: !installed_php().is_empty(),
+        php: !installed_php().is_empty() || !all().iter().any(|s| apps::is_php(&s.kind)),
         ports,
         shims: shims::ready(),
         git: !cfg!(windows) || git_installed(),

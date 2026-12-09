@@ -5222,30 +5222,56 @@ describe("welcome", () => {
     const app = await import("../src/app");
     const sites = w.mockSnap.sites;
     const setupWas = w.mockSetup;
+    const had = [w.mockSnap.runtimes, w.mockSnap.php_installed, w.mockSnap.own_runtimes];
     try {
-      w.mockSetup = { resolver: true, ports: true, trusted: true, php: false, shims: true };
+      w.mockSetup = { resolver: true, ports: true, trusted: true, php: true, shims: true };
       w.mockSnap.sites = [];
+      w.mockSnap.runtimes = {};
+      w.mockSnap.php_installed = [];
+      w.mockSnap.own_runtimes = {};
       w.refresh(); // the setup steps
       await app.call("state");
       await wait(80);
-      const titles = () => $$(".welcome-steps li strong").map((s) => s.textContent);
-      expect(titles()).toEqual(["Set up Anvil", "Install PHP", "Add your projects folder"]);
-      expect($$(".welcome-steps li.done strong").map((s) => s.textContent)).toEqual(["Set up Anvil"]);
-      const install = () => $$(".welcome-steps button").find((b) => b.textContent === "Install") as HTMLButtonElement;
-      w.mockFail = { setup_fix: "Couldn't download PHP 8.5.1: timed out" };
-      install().click();
+      const titles = () => $$(".welcome-steps .step-text > strong").map((s) => s.textContent);
+      expect(titles()).toEqual(["Set up Anvil", "Install your languages", "Add your projects folder"]);
+      expect($$(".welcome-steps li.done .step-text > strong").map((s) => s.textContent)).toEqual(["Set up Anvil"]);
+      // Every language on offer, none picked for you: each has its own Install.
+      expect($$(".welcome-langs strong").map((s) => s.textContent)).toEqual(["PHP", "Node.js", "Go", "Rust", ".NET", "Python"]);
+      expect($$(".welcome-langs button").map((b) => b.getAttribute("aria-label"))).toEqual([
+        "Install PHP",
+        "Install Node.js",
+        "Install Go",
+        "Install Rust",
+        "Install .NET",
+        "Install Python",
+      ]);
+      const install = (name: string) => $(`.welcome-langs button[aria-label="Install ${name}"]`) as HTMLButtonElement;
+      w.mockFail = { setup_fix: "Couldn't download go1.27.5.darwin-arm64.tar.gz from go.dev: timed out" };
+      install("Go").click();
       await wait(150);
-      // Under Install PHP, not in the banner over the window.
-      const err = $(".welcome-steps .step-error");
-      expect(err.textContent).toBe("Couldn't download PHP 8.5.1: timed out");
-      expect(err.previousElementSibling!.querySelector("strong")!.textContent).toBe("Install PHP");
+      expect(calls("setup_fix").at(-1)![1].step).toBe("go");
+      // Under Go's row, not in the banner over the window.
+      const err = $(".welcome-langs .step-error");
+      expect(err.textContent).toBe("Couldn't download go1.27.5.darwin-arm64.tar.gz from go.dev: timed out");
+      expect(err.previousElementSibling!.getAttribute("aria-label")).toBe("Install Go");
       expect($("#error").hidden).toBe(true);
-      // Tried again and done: the error goes, the step is ticked.
+      // Tried again and done: the error goes, the row says the version, the step is ticked.
       w.mockFail = null;
-      install().click();
+      install("Go").click();
+      // Said on the click, the other languages waiting for it.
+      expect($$(".welcome-langs button").map((b) => b.textContent)).toContain("Installing Go…");
+      expect(install("Rust").disabled).toBe(true);
       await wait(150);
+      await app.call("state");
+      await wait(80);
       expect($(".welcome-steps .step-error")).toBeNull();
-      expect($$(".welcome-steps li.done strong").map((s) => s.textContent)).toEqual(["Set up Anvil", "Install PHP"]);
+      expect(install("Go")).toBeNull();
+      expect($(".welcome-langs .lang-ok").textContent).toBe("1.27.5");
+      expect($$(".welcome-steps li.done .step-text > strong").map((s) => s.textContent)).toEqual([
+        "Set up Anvil",
+        "Install your languages",
+      ]);
+      expect(install("Rust").disabled).toBe(false);
       // Add Folder: its error under it too.
       const pick = w.__TAURI__.dialog.open;
       w.__TAURI__.dialog.open = async () => "/Users/x/Sites";
@@ -5255,12 +5281,13 @@ describe("welcome", () => {
       w.__TAURI__.dialog.open = pick;
       const folderErr = $(".welcome-steps .step-error");
       expect(folderErr.textContent).toBe("/Users/x/Sites is already one of the application folders");
-      expect(folderErr.previousElementSibling!.querySelector("strong")!.textContent).toBe("Add your projects folder");
+      expect(folderErr.previousElementSibling!.querySelector(".step-text > strong")!.textContent).toBe("Add your projects folder");
       expect($("#error").hidden).toBe(true);
     } finally {
       w.mockFail = null;
       w.mockSetup = setupWas;
       w.mockSnap.sites = sites;
+      [w.mockSnap.runtimes, w.mockSnap.php_installed, w.mockSnap.own_runtimes] = had;
       w.refresh(); // the setup steps
       await app.call("state");
       await wait(80);
