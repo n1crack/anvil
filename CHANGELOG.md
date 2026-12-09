@@ -88,6 +88,7 @@ contain breaking changes.
 - Errors from a canceled password prompt or a failed download say what happened, not a command line.
 - The header says "Starting…" while the web server starts, not "Stopped".
 - People opening a Share link no longer get Anvil's reload and browser-bridge scripts.
+- With Tunnel on, another program on Share's port no longer keeps every app from loading; Share says which port is taken.
 
 ## [0.4.4] - 2026-11-12
 

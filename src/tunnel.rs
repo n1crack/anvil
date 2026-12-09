@@ -139,10 +139,39 @@ fn args(cfg: &Config, site: &Site, config: &Path) -> Vec<String> {
 /// connections straight to those can hang half-open (seen: every one to 127.0.0.1:8443
 /// timing out, while 443 answered at once).
 pub fn port(cfg: &Config, site: &Site) -> u16 {
-    // ponytail: another program on that port keeps Caddy from starting while Tunnel is on
-    // (Caddy's error names the port); a free one picked at start if that's ever seen.
-    let base = crate::cgi_ports(&format!("tunnel {}", cfg.https_port)).start;
-    if site.secure { base } else { base + 1 }
+    base(cfg) + u16::from(!site.secure)
+}
+
+/// The TLS tunnels' port; the plain ones' is the next.
+// ponytail: another program on one of them leaves Share off until it's gone and the web
+// server restarts (`held`); a free pair picked at start if that's ever seen.
+fn base(cfg: &Config) -> u16 {
+    crate::cgi_ports(&format!("tunnel {}", cfg.https_port)).start
+}
+
+/// Why Share can't listen: another program holds a port its tunnels arrive at, and Caddy
+/// listening there too wouldn't start at all, so the web server serves the apps without
+/// them. None with Tunnel off.
+pub fn held(cfg: &Config) -> Option<String> {
+    if !cfg.tunnel {
+        return None;
+    }
+    let port = [base(cfg), base(cfg) + 1]
+        .into_iter()
+        .find(|p| crate::port_held(*p))?;
+    Some(match platform::port_owner(port) {
+        Some(owner) => format!(
+            "Share can't listen on port {port}: it's in use by {owner}. Quit it, then restart the web server."
+        ),
+        None => format!(
+            "Share can't listen on port {port}: another program is using it. Quit that program, then restart the web server."
+        ),
+    })
+}
+
+/// `held`'s answer, kept by the web server it was found for, until it stops.
+pub fn held_file(home: &Path) -> PathBuf {
+    home.join("run").join("tunnel-held")
 }
 
 /// The public address cloudflared printed.
@@ -307,6 +336,10 @@ impl Shares {
         }
         if let Some(old) = self.take(&site.name) {
             old.wait(crate::apps::GRACE);
+        }
+        // What answers at the port then is another program, not Anvil.
+        if let Ok(why) = fs::read_to_string(held_file(&self.home)) {
+            bail!(why);
         }
         if !crate::port_answers(port(cfg, site)) {
             bail!("Anvil's web server isn't running");
@@ -641,6 +674,31 @@ mod tests {
                 .contains(&format!("https://127.0.0.1:{}", port(&cfg, &s)))
         );
         shares.take("hello").unwrap().wait(Duration::from_secs(5));
+    }
+
+    /// Another program on a tunnels' port: the web server ran without them, and Share
+    /// says why, though something answers there.
+    #[cfg(unix)]
+    #[test]
+    fn a_port_another_program_holds_is_said() {
+        let (dir, _env) = fake("exec sleep 30");
+        let s = site(dir.path(), "php", false);
+        let (mut cfg, other) = listening(&s);
+        assert_eq!(held(&cfg), None, "Tunnel off");
+        cfg.tunnel = true;
+        let why = held(&cfg).unwrap();
+        let secure = Site {
+            secure: true,
+            ..s.clone()
+        };
+        let said = format!("Share can't listen on port {}: ", port(&cfg, &secure));
+        assert!(why.starts_with(&said), "{why}");
+        fs::create_dir_all(dir.path().join("run")).unwrap();
+        fs::write(held_file(dir.path()), &why).unwrap();
+        let err = Shares::default().start(&cfg, &s, || {}).unwrap_err();
+        assert_eq!(err.to_string(), why);
+        drop(other);
+        assert_eq!(held(&cfg), None);
     }
 
     #[cfg(unix)]

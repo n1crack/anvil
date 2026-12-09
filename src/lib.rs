@@ -2264,13 +2264,14 @@ pub fn set_site_ini(cfg: &mut Config, site: &str, key: &str, value: Option<&str>
 }
 
 pub fn caddyfile(cfg: &Config, sites: &[Site]) -> String {
-    caddyfile_for(cfg, sites, true)
+    caddyfile_for(cfg, sites, true, cfg.tunnel)
 }
 
 /// `caddyfile`, with `proxy` false when Anvil's proxy couldn't listen: no page load goes
 /// there (`browser::doc_route`), so pages are the app's own, without Anvil's scripts. PHP's
-/// own pages keep the bridge, which needs no proxy.
-fn caddyfile_for(cfg: &Config, sites: &[Site], proxy: bool) -> String {
+/// own pages keep the bridge, which needs no proxy. With `tunnels` false the apps don't
+/// listen where Share's tunnels arrive (`tunnel::held`).
+fn caddyfile_for(cfg: &Config, sites: &[Site], proxy: bool, tunnels: bool) -> String {
     let mut s = format!(
         // trusted_proxies: what comes from this computer keeps its X-Forwarded-*, so an app
         // shared through a tunnel (`tunnel`) learns the public host it is reached at.
@@ -2300,7 +2301,7 @@ fn caddyfile_for(cfg: &Config, sites: &[Site], proxy: bool) -> String {
     };
     // With Tunnel on, an app's own block also listens where Share's tunnels arrive.
     let tunnel = |site: &Site, names: &[String]| {
-        (cfg.tunnel && names.contains(&site.host)).then(|| tunnel::port(cfg, site))
+        (tunnels && names.contains(&site.host)).then(|| tunnel::port(cfg, site))
     };
     // A site without HTTPS only answers http://, so Caddy makes no certificate for it.
     let addresses = |site: &Site, names: &[String]| {
@@ -2721,7 +2722,11 @@ pub fn needs_restart(cfg: &Config) -> bool {
     let sites = sites(cfg);
     let run = home().join("run");
     let differs = |file: &str, now: String| fs::read_to_string(run.join(file)).ok() != Some(now);
-    differs("Caddyfile", caddyfile(cfg, &sites)) || differs("php-masters", php_masters(cfg, &sites))
+    // Served without Share's ports for another program's sake (`tunnel::held`): a restart
+    // only on the user's word, once it's gone.
+    let tunnels = cfg.tunnel && !tunnel::held_file(&home()).exists();
+    differs("Caddyfile", caddyfile_for(cfg, &sites, true, tunnels))
+        || differs("php-masters", php_masters(cfg, &sites))
 }
 
 /// What each PHP master starts with (`phpext::php_args_with`), a line each: the
@@ -3564,7 +3569,7 @@ pub fn port_answers(port: u16) -> bool {
 /// answers. Binding stays inside this Mac, so it can't hang the way a connection straight
 /// to Caddy's own port behind pf's 80/443 forwarding can (`port_answers` then reads
 /// "free" while Caddy listens).
-fn port_held(port: u16) -> bool {
+pub(crate) fn port_held(port: u16) -> bool {
     // The probe's own listener is closed before asking, or it would answer itself.
     let in_use = std::net::TcpListener::bind(("127.0.0.1", port))
         .is_err_and(|e| e.kind() == std::io::ErrorKind::AddrInUse);
@@ -3859,8 +3864,22 @@ impl Server {
         for s in sites.iter().filter(|s| apps::builds(&s.kind)) {
             apps::ensure_page(&s.name);
         }
+        // Another program on a port Share's tunnels arrive at would keep Caddy from starting
+        // at all: the apps are served without those ports, and Share says why.
+        let held = tunnel::held(cfg);
+        let why = tunnel::held_file(&home());
+        match &held {
+            Some(said) => fs::write(&why, said)?,
+            None => {
+                let _ = fs::remove_file(&why);
+            }
+        }
         let file = home().join("run").join("Caddyfile");
-        fs::write(&file, caddyfile_for(cfg, &sites, server.browser.is_some()))?;
+        let tunnels = cfg.tunnel && held.is_none();
+        fs::write(
+            &file,
+            caddyfile_for(cfg, &sites, server.browser.is_some(), tunnels),
+        )?;
         let log = fs::File::create(caddy_log())?;
         server.labels.push("Caddy".into());
         server.children.push(
@@ -4128,6 +4147,8 @@ impl Server {
         self.cgi.clear();
         self.mail = None;
         self.browser = None;
+        // Why Share couldn't listen was this server's.
+        let _ = fs::remove_file(tunnel::held_file(&home()));
         let mut files = vec![pid_file()];
         self.children
             .drain(..)
@@ -4905,6 +4926,36 @@ mod tests {
         served(&cfg);
         cfg.sites.get_mut("shop").unwrap().ext = Some(vec!["apcu".into(), "pcov".into()]);
         assert!(needs_restart(&cfg));
+    }
+
+    /// Served without Share's ports while another program held one: no restart for that
+    /// (a Reload or a CLI change would otherwise restart every app each time).
+    #[test]
+    fn a_server_left_without_shares_ports_needs_no_restart_for_them() {
+        let _env = lock(&ENV_LOCK);
+        let dir = tempfile::tempdir().unwrap();
+        // SAFETY: every test that sets ANVIL_HOME holds ENV_LOCK.
+        unsafe { std::env::set_var("ANVIL_HOME", dir.path()) };
+        let app = dir.path().join("shop");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join("index.html"), "").unwrap();
+        let mut cfg = Config {
+            tunnel: true,
+            ..Default::default()
+        };
+        cfg.links.insert("shop".into(), app);
+        state_dirs().unwrap();
+        let run = home().join("run");
+        let all = sites(&cfg);
+        fs::write(
+            run.join("Caddyfile"),
+            caddyfile_for(&cfg, &all, true, false),
+        )
+        .unwrap();
+        fs::write(run.join("php-masters"), php_masters(&cfg, &all)).unwrap();
+        assert!(needs_restart(&cfg));
+        fs::write(tunnel::held_file(&home()), "Share can't listen").unwrap();
+        assert!(!needs_restart(&cfg));
     }
 
     #[test]
@@ -6413,7 +6464,7 @@ mod tests {
         (php.kind, php.browser) = ("laravel".into(), true);
         let all = [&sites[..], &[rust, php]].concat();
         assert!(super::caddyfile(&cfg, &all).contains("/__anvil/started"));
-        let down = super::caddyfile_for(&cfg, &all, false);
+        let down = super::caddyfile_for(&cfg, &all, false, false);
         for gone in ["anvil_doc", "X-Anvil", "/__anvil/started", "r.js"] {
             assert!(!down.contains(gone), "{gone}: {down}");
         }
@@ -6541,6 +6592,12 @@ mod tests {
         assert!(!block(&plain).contains("route"));
         // An HTTPS app's redirect and an app's other names stay this computer's.
         assert!(!out.contains("http://shop.test:") && !out.contains("tracker.localhost:"));
+        // Another program on a tunnels' port (`tunnel::held`): the apps are served as with
+        // Tunnel off, without the ports and the gates for them.
+        assert_eq!(
+            caddyfile_for(&cfg, &sites, true, false),
+            super::caddyfile(&Config::default(), &sites)
+        );
         // SAFETY: as above.
         unsafe { std::env::remove_var("ANVIL_HOME") };
     }
