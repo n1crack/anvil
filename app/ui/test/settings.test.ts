@@ -989,7 +989,7 @@ describe("worktrees", () => {
 });
 
 describe("Esc", () => {
-  test("closes Settings, but not while typing in a field or from a bubble", async () => {
+  test("closes Settings, also from a switch, but not while typing in a field or from a bubble", async () => {
     let closed = 0;
     w.__TAURI__.window = { ...w.__TAURI__.window, getCurrentWindow: () => ({ close: () => closed++ }) };
     const esc = (target: EventTarget) => target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -1004,8 +1004,15 @@ describe("Esc", () => {
     esc(pop);
     expect(closed).toBe(0);
     pop.remove();
-    esc(document.body);
+    // A switch just clicked (focused on Windows) has nothing typed to lose.
+    const sw = document.createElement("input");
+    sw.type = "checkbox";
+    document.body.append(sw);
+    esc(sw);
     expect(closed).toBe(1);
+    sw.remove();
+    esc(document.body);
+    expect(closed).toBe(2);
   });
 });
 

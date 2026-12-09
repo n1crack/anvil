@@ -1714,9 +1714,10 @@ document.addEventListener("contextmenu", (e) => {
 window.refresh();
 
 // Esc closes Settings, as its red button does: after a bubble's own Esc (which stops
-// there), and not while a field is being typed in, so an edit isn't lost.
+// there), and not while a field is being typed in, so an edit isn't lost. A switch just
+// clicked has the focus on Windows (WebView2), and nothing typed in it.
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.defaultPrevented) return;
-  if ((e.target as HTMLElement).closest?.("input, textarea, select, [contenteditable]")) return;
+  if ((e.target as HTMLElement).closest?.("input:not([type=checkbox], [type=radio]), textarea, select, [contenteditable]")) return;
   window.__TAURI__.window.getCurrentWindow().close();
 });

@@ -43,6 +43,7 @@ contain breaking changes.
 - On a Windows without Microsoft's Visual C++ runtime, `anvil` and its `php`, `composer`, `laravel` and `node` commands start instead of failing at once.
 - On a Windows without Microsoft's Visual C++ runtime, PHP, MySQL and PostgreSQL start: Anvil brings the runtime they need.
 - A PHP install that fails says PHP's own reason.
+- On Windows, Esc closes Settings after a switch was clicked too.
 - Typing into the search of New Application and Add Service works.
 - Set Up on macOS 27 no longer stops at the HTTPS certificate; macOS asks for your password once more to trust it.
 - A Mac without Xcode's command line tools no longer offers to install Git for Windows.
