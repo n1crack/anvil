@@ -970,12 +970,20 @@ pub(crate) fn platform() -> Result<(&'static str, &'static str)> {
     })
 }
 
+/// Runs `cmd` to the end, its output going where Anvil's goes. An error names the program
+/// only: its arguments (a temp script, a URL, a dozen flags) are noise to the reader.
 pub fn run(cmd: &mut Command) -> Result<()> {
+    let prog = Path::new(cmd.get_program());
+    let name = prog
+        .file_name()
+        .unwrap_or(prog.as_os_str())
+        .to_string_lossy();
+    let name = name.into_owned();
     let status = cmd
         .status()
-        .with_context(|| format!("failed to run {cmd:?}"))?;
+        .with_context(|| format!("couldn't run {name}"))?;
     if !status.success() {
-        bail!("{cmd:?} exited with {status}");
+        bail!("{name} failed ({status})");
     }
     Ok(())
 }
@@ -1068,10 +1076,42 @@ fn run_sh_file(script: &str, prompt: &str, applescript: &str) -> Result<()> {
         .suffix(".sh")
         .tempfile()?;
     std::io::Write::write_all(&mut file, script.as_bytes())?;
-    run(crate::platform::command("osascript")
+    let out = crate::platform::command("osascript")
         .args(["-e", "on run argv", "-e", applescript, "-e", "end run"])
         .arg(file.path())
-        .arg(prompt))
+        .arg(prompt)
+        .stdout(std::process::Stdio::inherit())
+        .output()
+        .context("couldn't run osascript")?;
+    if !out.status.success() {
+        let why = admin_error(&String::from_utf8_lossy(&out.stderr));
+        if why.is_empty() {
+            bail!("the administrator step failed ({})", out.status);
+        }
+        bail!("{why}");
+    }
+    Ok(())
+}
+
+/// What went wrong in an administrator step, from osascript's stderr:
+/// `0:123: execution error: <text> (<code>)`, where `<text>` is the script's own stderr
+/// (its lines joined by `\r`) or macOS's words for its exit. -128 is the password prompt
+/// canceled, in words of the Mac's language, so the code decides.
+#[cfg(any(target_os = "macos", test))]
+fn admin_error(stderr: &str) -> String {
+    let s = stderr.trim();
+    if s.ends_with("(-128)") || s.contains("User canceled") {
+        return "The password prompt was canceled.".into();
+    }
+    let s = s.split_once("execution error: ").map_or(s, |(_, t)| t);
+    s.rsplit_once(" (")
+        .filter(|(_, code)| {
+            code.strip_suffix(')')
+                .is_some_and(|c| c.parse::<i32>().is_ok())
+        })
+        .map_or(s, |(t, _)| t)
+        .trim()
+        .replace('\r', "\n")
 }
 
 /// `curl <args> <url>`'s body; an error, with curl's reason, when it fails (`-f` makes an
@@ -1195,6 +1235,20 @@ pub fn downloaded() -> Option<u64> {
     Some(fs::metadata(path).map_or(0, |m| m.len()))
 }
 
+/// curl's exit `code` in words.
+fn curl_reason(code: Option<i32>) -> String {
+    match code {
+        Some(6) => "couldn't find the server (no internet?)".into(),
+        Some(7) => "couldn't connect".into(),
+        Some(22) => "the server answered with an error".into(),
+        Some(28) => "timed out".into(),
+        Some(35 | 60) => "secure connection failed".into(),
+        Some(56) => "the connection broke".into(),
+        Some(n) => format!("curl exit {n}"),
+        None => "curl was stopped".into(),
+    }
+}
+
 /// Download `url` into ~/.anvil/build and check it against `sum` when the
 /// publisher provides one. Returns the downloaded file.
 pub(crate) fn download(url: &str, sum: Option<&str>) -> Result<PathBuf> {
@@ -1204,13 +1258,26 @@ pub(crate) fn download(url: &str, sum: Option<&str>) -> Result<PathBuf> {
     // Keep the published name: rustup-init decides what it is from it.
     let tmp = build.join(name);
     *lock(&DOWNLOADING) = Some(tmp.clone());
-    let fetched = run(crate::platform::command("curl")
+    // curl's progress bar stays on Anvil's stderr: the CLI shows it.
+    let status = crate::platform::command("curl")
         // Slow is fine (a big PHP or MySQL on a weak line); stalled for a minute is given up.
         .args(["-fL#", "--connect-timeout", "30", "--speed-limit", "1024"])
         .args(["--speed-time", "60", "-o"])
         .arg(&tmp)
-        .arg(url));
+        .arg(url)
+        .status();
     *lock(&DOWNLOADING) = None;
+    let fetched = status.context("couldn't run curl").and_then(|s| {
+        if s.success() {
+            return Ok(());
+        }
+        let host = url.split_once("://").map_or(url, |(_, r)| r);
+        let host = host.split('/').next().unwrap_or(host);
+        bail!(
+            "Couldn't download {name} from {host}: {}",
+            curl_reason(s.code())
+        )
+    });
     let ok = fetched.and_then(|_| sum.map_or(Ok(()), |s| verify(&tmp, s, name)));
     if let Err(e) = ok {
         let _ = fs::remove_file(&tmp);
@@ -4301,6 +4368,67 @@ mod tests {
         );
     }
 
+    #[test]
+    #[cfg(unix)] // `false`, /bin/sh
+    fn a_failed_command_names_its_program_not_its_arguments() {
+        let e = run(&mut Command::new("false")).unwrap_err();
+        assert_eq!(format!("{e:#}"), "false failed (exit status: 1)");
+        let e = run(Command::new("/bin/sh").args(["-c", "exit 3"])).unwrap_err();
+        assert_eq!(format!("{e:#}"), "sh failed (exit status: 3)");
+        let e = run(Command::new("/no/such-tool").arg("--flag")).unwrap_err();
+        let e = format!("{e:#}");
+        assert!(
+            e.starts_with("couldn't run such-tool: ") && !e.contains("flag"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn a_failed_download_says_why_in_words() {
+        assert_eq!(
+            curl_reason(Some(6)),
+            "couldn't find the server (no internet?)"
+        );
+        assert_eq!(curl_reason(Some(22)), "the server answered with an error");
+        assert_eq!(curl_reason(Some(35)), curl_reason(Some(60)));
+        assert_eq!(curl_reason(Some(56)), "the connection broke");
+        assert_eq!(curl_reason(Some(3)), "curl exit 3");
+        let dir = tempfile::tempdir().unwrap();
+        let _env = lock(&ENV_LOCK);
+        // SAFETY: every test that sets ANVIL_HOME holds ENV_LOCK.
+        unsafe { std::env::set_var("ANVIL_HOME", dir.path()) };
+        let e = download("http://127.0.0.1:1/caddy.tar.gz", None).unwrap_err();
+        // SAFETY: as above.
+        unsafe { std::env::remove_var("ANVIL_HOME") };
+        assert_eq!(
+            format!("{e:#}"),
+            "Couldn't download caddy.tar.gz from 127.0.0.1:1: couldn't connect"
+        );
+    }
+
+    #[test]
+    fn an_admin_steps_error_is_the_scripts_own_words() {
+        let canceled = "The password prompt was canceled.";
+        assert_eq!(
+            admin_error("0:17: execution error: User canceled. (-128)\n"),
+            canceled
+        );
+        // macOS words it in the Mac's language.
+        assert_eq!(
+            admin_error("0:17: execution error: Kullanıcı vazgeçti. (-128)"),
+            canceled
+        );
+        assert_eq!(
+            admin_error("7:73: execution error: launchctl: Bootstrap failed: 5 (5)\n"),
+            "launchctl: Bootstrap failed: 5"
+        );
+        assert_eq!(
+            admin_error("7:73: execution error: two\rlines (1)"),
+            "two\nlines"
+        );
+        assert_eq!(admin_error(""), "");
+    }
+
     /// The admin path without the password dialog: quotes, `$`, backslashes and
     /// newlines in the script and the prompt arrive untouched.
     #[test]
@@ -4317,7 +4445,8 @@ mod tests {
         let plain = plain.replace(" with prompt (item 2 of argv)", "");
         run_sh_file(&script, "Anvil \"sets\" up", &plain).unwrap();
         assert_eq!(fs::read_to_string(&out).unwrap(), "a\\b \"$X\"\nline2\n");
-        assert!(run_sh_file("exit 3", "x", &plain).is_err());
+        let e = run_sh_file("echo 'no luck' >&2; exit 3", "x", &plain).unwrap_err();
+        assert_eq!(e.to_string(), "no luck");
     }
 
     #[test]

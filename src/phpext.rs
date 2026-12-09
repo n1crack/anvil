@@ -1627,10 +1627,7 @@ pub(crate) mod tests {
     fn build_errors_are_clear() {
         let e = build("8.4", "nope").unwrap_err();
         assert_eq!(e.to_string(), "nope is not in Anvil's catalog");
-        let e = tools_error(
-            "xdebug",
-            anyhow::anyhow!("\"make\" exited with exit status: 2"),
-        );
+        let e = tools_error("xdebug", anyhow::anyhow!("make failed (exit status: 2)"));
         assert!(format!("{e:#}").contains("xcode-select --install"), "{e:#}");
         assert!(
             format!("{e:#}").starts_with("Building xdebug failed"),

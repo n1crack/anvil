@@ -616,10 +616,7 @@ mod tests {
 
     #[test]
     fn missing_tools_is_a_clear_error() {
-        let e = tools_error(
-            "OPcache",
-            anyhow::anyhow!("\"make\" exited with exit status: 1"),
-        );
+        let e = tools_error("OPcache", anyhow::anyhow!("make failed (exit status: 1)"));
         assert!(e.to_string().contains("xcode-select --install"), "{e}");
     }
 }
