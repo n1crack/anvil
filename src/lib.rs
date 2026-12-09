@@ -6361,6 +6361,8 @@ mod tests {
             "{b}"
         );
         assert!(b.contains(&route("r")), "{b}");
+        // Page loads only: a POST goes straight to the app, and its answer never reloads.
+        assert!(b.contains("\t@anvil_doc {\n\t\tmethod GET\n"), "{b}");
         // Before the app's own proxy, which takes the rest; no bridge without its switch.
         assert!(b.find("@anvil_doc").unwrap() < b.find("\treverse_proxy 127.0.0.1:41000").unwrap());
         assert!(!b.contains("/__anvil/e") && !b.contains("a.js"), "{b}");
@@ -6387,6 +6389,8 @@ mod tests {
         let b = block(&both, "tracker");
         assert_eq!(b.matches("\t@anvil_doc {").count(), 1, "{b}");
         assert!(b.contains(&route("a r")), "{b}");
+        // The bridge's form answers too, as before.
+        assert!(b.contains("\t@anvil_doc {\n\t\tmethod GET POST\n"), "{b}");
         assert!(
             b.contains("/__anvil/started") && b.contains("/__anvil/e"),
             "{b}"

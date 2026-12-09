@@ -115,23 +115,26 @@ pub fn tags(named: &str) -> String {
     t
 }
 
-/// A site block's lines that send its page loads (a GET or POST asking for HTML first;
-/// not a websocket or a `fetch`) to Anvil's proxy, which asks the app at `port` and puts
-/// in the bridge's script (`bridge`), reload's (`reload`), or both. They go before the
-/// block's own `reverse_proxy` to that port, which takes the rest. Neither: none.
+/// A site block's lines that send its page loads (asking for HTML first; not a websocket
+/// or a `fetch`) to Anvil's proxy, which asks the app at `port` and puts in the bridge's
+/// script (`bridge`), reload's (`reload`), or both. They go before the block's own
+/// `reverse_proxy` to that port, which takes the rest. Neither: none. A GET or POST with
+/// the bridge, whose errors a form's answer has too; reload alone, a GET: a POST's answer
+/// never reloads (the browser would ask to send the form again), and an upload the app
+/// turns down early keeps its answer (the proxy sends the whole body before reading one).
 pub fn doc_route(port: u16, bridge: bool, reload: bool) -> String {
     let addr = proxy::address();
-    let scripts = match (bridge, reload) {
-        (true, true) => "a r",
-        (true, false) => "a",
-        (false, true) => "r",
+    let (scripts, methods) = match (bridge, reload) {
+        (true, true) => ("a r", "GET POST"),
+        (true, false) => ("a", "GET POST"),
+        (false, true) => ("r", "GET"),
         (false, false) => return String::new(),
     };
     if addr.contains(['"', '\\', '\n', '\r']) {
         return String::new();
     }
     format!(
-        "\t@anvil_doc {{\n\t\tmethod GET POST\n\t\theader_regexp Accept ^text/html\n\t\tnot header Upgrade *\n\t\tnot header Sec-Fetch-Dest empty\n\t}}\n\treverse_proxy @anvil_doc \"{addr}\" {{\n\t\theader_up {} 127.0.0.1:{port}\n\t\theader_up {} \"{scripts}\"\n\t}}\n",
+        "\t@anvil_doc {{\n\t\tmethod {methods}\n\t\theader_regexp Accept ^text/html\n\t\tnot header Upgrade *\n\t\tnot header Sec-Fetch-Dest empty\n\t}}\n\treverse_proxy @anvil_doc \"{addr}\" {{\n\t\theader_up {} 127.0.0.1:{port}\n\t\theader_up {} \"{scripts}\"\n\t}}\n",
         proxy::UPSTREAM,
         proxy::SCRIPTS
     )
