@@ -36,6 +36,10 @@ contain breaking changes.
 
 ### Fixed
 
+- Typing into the search of New Application and Add Service works.
+- Set Up on macOS 27 no longer stops at the HTTPS certificate; macOS asks for your password once more to trust it.
+- A Mac without Xcode's command line tools no longer offers to install Git for Windows.
+- A setup step that fails at once no longer stays "Installing…".
 - A command run once from Anvil no longer loses its output in Dev when the Mac is busy.
 - Stopping an app while it restarts keeps it stopped, and nothing starts again after Quit.
 - A Go app whose go.mod needs a newer Go than Anvil's builds: Go downloads that version, as it does outside Anvil.

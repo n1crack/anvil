@@ -190,13 +190,17 @@ let setup: { st: any; steps: SetupStep[]; busy?: string } | null = null;
 /** The last welcome step that failed (a setup step, or "folder"), and why: the welcome
  * says it under that step. */
 let setupFailed: { step: string; msg: string } | null = null;
+/** The step running, until `runSetup` ends: every redraw meanwhile (a window refresh too)
+ * keeps it said and its buttons off. */
+let setupRunning: string | undefined;
 
 async function runSetup(step: string, version?: string) {
   setupFailed = null; // one error at a time, the newest
-  loadSetup(step);
+  setupRunning = step;
+  loadSetup();
   try {
     const after = await invoke("setup_fix", { step, version });
-    // macOS may refuse to trust the certificate system-wide without asking;
+    // macOS may refuse to trust the certificate system-wide (macOS 27 always does);
     // the login keychain then takes it, with its own prompt.
     if (step === "all" && after && !after.trusted) await invoke("setup_fix", { step: "trust" });
   } catch (e) {
@@ -204,6 +208,7 @@ async function runSetup(step: string, version?: string) {
     // Without the welcome (the title bar's bubble, over an app): the banner.
     if (!$("#site .welcome")) showError(String(e));
   }
+  setupRunning = undefined;
   loadSetup();
 }
 
@@ -230,14 +235,20 @@ function setupPop(b: HTMLElement) {
 /** Whether .test addresses answer yet: the lookups and ports 80/443 are set up. */
 export const addressesReady = () => !setup || (setup.st.resolver && setup.st.ports);
 
-/** One titlebar button for every step still missing; it opens the setup bubble. */
-async function loadSetup(busy?: string) {
+let setupAsked = 0;
+
+/** One titlebar button for every step still missing; it opens the setup bubble. Only the
+ * newest call draws, so an older status never covers a newer one. */
+async function loadSetup() {
+  const ask = ++setupAsked;
   let st;
   try {
     st = await invoke("setup_status");
   } catch {
     return;
   }
+  if (ask !== setupAsked) return;
+  const busy = setupRunning;
   const bar = $("#setup");
   const machine = SETUP_FIELDS.some((f) => !st[f]);
   const steps: SetupStep[] = [];
@@ -246,7 +257,7 @@ async function loadSetup(busy?: string) {
       "all",
       "Set up Anvil",
       "Setting up…",
-      "Local .test domains, ports 80 and 443, the HTTPS certificate, and php, composer, laravel and node in your terminal. Asks for your administrator password once.",
+      "Local .test domains, ports 80 and 443, the HTTPS certificate, and php, composer, laravel and node in your terminal. Asks for your administrator password.",
     ]);
   if (!st.php) steps.push(["php", "Install PHP", "Installing PHP…", `PHP ${PHP_FIRST}, for PHP applications. No password needed.`]);
   // Only when an app needs it: a Node.js app, or a package.json (a Laravel app's Vite).
@@ -723,7 +734,7 @@ export function welcome(root) {
     1,
     !machine,
     "Set up Anvil",
-    `.${snap.tld} addresses, ports 80 and 443, HTTPS, and php, composer and node in your terminal. Asks for your password once.`,
+    `.${snap.tld} addresses, ports 80 and 443, HTTPS, and php, composer and node in your terminal. Asks for your password.`,
     go,
   );
   for (const c of (machine && st?.conflicts) || []) steps.append(el("p", "setup-conflict", c));

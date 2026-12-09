@@ -86,15 +86,15 @@ export function picker(o: {
     if (shown.length && !shown.some((it) => it.dataset.kind === chosen)) pick(shown[0].dataset.kind!);
   }
 
-  // One column: down and right go to the next, up and left to the previous.
+  // One column: down and right go to the next, up and left to the previous. Returns
+  // nothing: as `onkeydown`, a `false` would cancel every key typed into the search.
   const move = (e: KeyboardEvent) => {
     const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
-    if (!step || (e.target === o.search && (e.key === "ArrowLeft" || e.key === "ArrowRight"))) return false;
+    if (!step || (e.target === o.search && (e.key === "ArrowLeft" || e.key === "ArrowRight"))) return;
     e.preventDefault();
     const all = items();
     const next = all[all.findIndex((it) => it.dataset.kind === chosen) + step];
     if (next) pick(next.dataset.kind!);
-    return true;
   };
   o.search.oninput = filter;
   o.search.onkeydown = move;

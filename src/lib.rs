@@ -2665,7 +2665,8 @@ pub struct Setup {
     pub ports: bool,
     /// The terminal shims are written and on PATH in the user's shell rc file.
     pub shims: bool,
-    /// `git` runs. macOS brings it with the Xcode tools; Windows doesn't (`install_git`).
+    /// No Install Git step: `git` runs, or this isn't Windows, the one place Anvil
+    /// installs it (`install_git`). macOS brings git with the Xcode tools.
     pub git: bool,
     /// A Node.js is installed, or no app needs one: none is a Node.js app or has a
     /// package.json (a Laravel app's Vite).
@@ -2675,8 +2676,8 @@ pub struct Setup {
     pub conflicts: Vec<String>,
 }
 
-/// Whether `git` runs here. Once it has, it is not asked again: every window refresh
-/// asks (`setup_status`). Until then it is, so an install shows at once.
+/// Whether `git` runs here. Kept once true; on Windows every window refresh asks
+/// (`setup_status`), so an install shows at once.
 pub fn git_installed() -> bool {
     static FOUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     use std::sync::atomic::Ordering::Relaxed;
@@ -2887,7 +2888,7 @@ pub fn setup_status(cfg: &Config) -> Setup {
         php: !installed_php().is_empty(),
         ports,
         shims: shims::ready(),
-        git: git_installed(),
+        git: !cfg!(windows) || git_installed(),
         node: !runtimes::installed("node").is_empty()
             || !sites(cfg).iter().any(|s| {
                 apps::runtime(&s.kind) == Some("node") || s.path.join("package.json").is_file()
@@ -3140,8 +3141,11 @@ pub fn setup_script(
         ));
     }
     if let Some(cert) = cert {
+        // Last, and allowed to fail: macOS 27 refuses trust settings from a root script
+        // (authd -60007), which stopped the whole setup. The app then trusts it in the
+        // login keychain (`trust`), where macOS asks for the password itself.
         steps.push(format!(
-            "security add-trusted-cert -d -r trustRoot -k {SYSTEM_KEYCHAIN} {}",
+            "{{ security add-trusted-cert -d -r trustRoot -k {SYSTEM_KEYCHAIN} {}; true; }}",
             q(cert)
         ));
     }
@@ -5774,7 +5778,7 @@ mod tests {
              '/Library/LaunchDaemons/dev.anvil.ports.plist' && chown root:wheel '/Library/LaunchDaemons/dev.anvil.ports.plist' \
              && chmod 644 '/Library/LaunchDaemons/dev.anvil.ports.plist' && launchctl bootstrap system \
              '/Library/LaunchDaemons/dev.anvil.ports.plist' \
-             && security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain '/h/root.crt'"
+             && { security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain '/h/root.crt'; true; }"
         );
         // Only what is asked for; .localhost needs no resolver file.
         let local = Config {

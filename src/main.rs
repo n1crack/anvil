@@ -1157,6 +1157,14 @@ fn print_setup(cfg: &Config) -> Result<()> {
             cyan(format!("sudo sh -c {}", shims::sh_quote(&script)))
         );
     }
+    // macOS 27 refuses the system-wide trust from the app's root script (not checked
+    // under sudo); `anvil trust` puts it in the login keychain instead.
+    if cert.is_some() {
+        println!(
+            "{}\n",
+            commands("If HTTPS still isn't trusted after that, run `anvil trust`.")
+        );
+    }
     if !root.exists() {
         println!(
             "{}",

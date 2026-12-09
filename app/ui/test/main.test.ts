@@ -101,6 +101,53 @@ describe("setup", () => {
     expect($("#setup").hidden).toBe(true);
   });
 
+  test("a step refused at once gets its button back, though the status read before it answers last", async () => {
+    w.mockSetup.git = false;
+    (w as any).refresh();
+    await wait(80);
+    // The read taken as the step starts answers after the one taken once it failed.
+    w.mockDelay = { setup_status: 60 };
+    w.mockFail = { setup_fix: "Install Git with the Xcode command line tools: xcode-select --install" };
+    $("#setup button").click();
+    step("Install Git").click();
+    w.mockDelay = {};
+    await wait(120);
+    delete w.mockFail;
+    expect($$("#setup button").map((b) => b.textContent)).toEqual(["Install Git"]);
+    expect($("#error-text").textContent).toContain("xcode-select --install");
+    $("#error-close").click();
+    w.mockSetup.git = true;
+    (w as any).refresh();
+    await wait(80);
+  });
+
+  test("a window refresh while Set up Anvil runs, the certificate's own prompt too, keeps it running", async () => {
+    Object.assign(w.mockSetup, { resolver: false, trusted: false });
+    (w as any).refresh();
+    await wait(80);
+    w.mockDelay = { setup_fix: 60 };
+    $("#setup button").click();
+    step("Set up Anvil").click();
+    const said = async () => {
+      (w as any).refresh();
+      await wait(15);
+      const b = $("#setup button") as HTMLButtonElement;
+      return [b.textContent, b.disabled];
+    };
+    await wait(10);
+    expect(await said()).toEqual(["Setting up…", true]); // the administrator password
+    await wait(60);
+    expect(
+      calls("setup_fix")
+        .map(([, a]) => a.step)
+        .slice(-2),
+    ).toEqual(["all", "trust"]);
+    expect(await said()).toEqual(["Setting up…", true]); // the login keychain's
+    await wait(80);
+    w.mockDelay = {};
+    expect($("#setup").hidden).toBe(true);
+  });
+
   test("Install Node.js when an app needs it and none is installed", async () => {
     w.mockSetup.node = false;
     (w as any).refresh();
@@ -2573,6 +2620,13 @@ describe("new application", () => {
     await openSheet();
     const search = $("#new-search") as HTMLInputElement;
     expect(document.activeElement).toBe(search);
+    // A browser cancels a key whose `onkeydown` returns false, so nothing could be typed;
+    // happy-dom ignores the return value, so it is asked of the handler itself.
+    for (const key of ["a", " ", "Backspace"]) {
+      const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      expect(search.onkeydown!.call(search, e)).not.toBe(false);
+      expect(e.defaultPrevented).toBe(false);
+    }
     const type = (q: string) => {
       search.value = q;
       search.dispatchEvent(new Event("input"));
