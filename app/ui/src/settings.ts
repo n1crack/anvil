@@ -1446,6 +1446,13 @@ const SOFTWARE: Software[] = (<Software[]>[
   ["Bun", "JavaScript packages; links JavaScriptCore, which is LGPL-2.0", "MIT", "https://bun.sh", "Downloaded when used"],
   ["Go", "Go applications", "BSD-3-Clause", "https://go.dev", "Downloaded when used"],
   ["Rust (rustup)", "Rust applications", "MIT OR Apache-2.0", "https://rustup.rs", "Downloaded when used"],
+  [
+    "llvm-mingw",
+    "Clang, LLD and mingw-w64: the C compiler and linker Rust applications build with on Windows",
+    "Apache-2.0 WITH LLVM-exception, ISC",
+    "https://github.com/mstorsjo/llvm-mingw",
+    "Downloaded when used",
+  ],
   [".NET SDK", ".NET applications", "MIT", "https://dotnet.microsoft.com", "Downloaded when used"],
   [
     "Python",
@@ -1521,8 +1528,8 @@ const SOFTWARE: Software[] = (<Software[]>[
     "https://tauri.app",
     "Bundled",
   ],
-  // Python, Rust, memcached and Imagick aren't on Windows yet.
-]).filter(([name]) => !windows || !["Rust (rustup)", "Python", "uv", "php-memcached", "libmemcached", "Imagick"].includes(name));
+  // Python, memcached and Imagick aren't on Windows yet; llvm-mingw is only there.
+]).filter(([name]) => (windows ? !["Python", "uv", "php-memcached", "libmemcached", "Imagick"].includes(name) : name !== "llvm-mingw"));
 
 const node = (tag: string, cls: string, ...kids: (Node | string)[]) => {
   const n = document.createElement(tag);

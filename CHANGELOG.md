@@ -9,6 +9,7 @@ contain breaking changes.
 
 ### Added
 
+- Rust on Windows: Anvil installs it with its own compiler and linker, so no Visual Studio is needed.
 - A freshly cloned Laravel app offers Set up on its Overview: composer install, a .env from .env.example and an app key.
 - Set up also creates a Laravel app's SQLite database and runs its migrations.
 - A Rust or Go app without Rust or Go offers Install Rust or Install Go on its Overview.
@@ -37,6 +38,7 @@ contain breaking changes.
 
 ### Fixed
 
+- On a Windows without Microsoft's Visual C++ runtime, `anvil` and its `php`, `composer`, `laravel` and `node` commands start instead of failing at once.
 - Typing into the search of New Application and Add Service works.
 - Set Up on macOS 27 no longer stops at the HTTPS certificate; macOS asks for your password once more to trust it.
 - A Mac without Xcode's command line tools no longer offers to install Git for Windows.

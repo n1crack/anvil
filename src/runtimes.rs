@@ -39,6 +39,34 @@ const UV_SHA256: [(&str, &str); 4] = [
     ),
 ];
 
+/// llvm-mingw, the C compiler and linker Anvil's Rust builds with on Windows (its
+/// `*-pc-windows-gnullvm` toolchain), so nothing from Visual Studio is needed. Pinned with
+/// the SHA-256 GitHub lists for each release file.
+const LLVM_MINGW: &str = "20261202";
+const LLVM_MINGW_SHA256: [(&str, &str); 2] = [
+    (
+        "x86_64",
+        "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158",
+    ),
+    (
+        "aarch64",
+        "cd0f47fbc4ce22b9b584fc57e0b9a0107fca4230c462c26302415834fa880d0a",
+    ),
+];
+
+/// llvm-mingw's Windows build for `arch` and its pinned checksum.
+fn llvm_mingw_zip(arch: &str) -> Option<(String, &'static str)> {
+    let (_, sum) = LLVM_MINGW_SHA256.iter().find(|(a, _)| *a == arch)?;
+    let url = format!(
+        "https://github.com/mstorsjo/llvm-mingw/releases/download/{LLVM_MINGW}/llvm-mingw-{LLVM_MINGW}-ucrt-{arch}.zip"
+    );
+    Some((url, sum))
+}
+
+fn llvm_mingw() -> PathBuf {
+    root("rust").join("llvm-mingw")
+}
+
 #[derive(Serialize)]
 pub struct RuntimeInfo {
     pub id: &'static str,
@@ -112,7 +140,7 @@ fn subdirs(dir: &PathBuf) -> Vec<String> {
 pub fn installed(id: &str) -> Vec<String> {
     let anvils = match id {
         // rustup manages toolchains itself; one Anvil install serves every project.
-        "rust" if cargo_bin().join("cargo").exists() => vec!["stable".into()],
+        "rust" if cargo_bin().join(platform::exe("cargo")).exists() => vec!["stable".into()],
         "rust" => vec![],
         // All .NET SDKs share one folder and `dotnet` picks per project (global.json).
         "dotnet" => subdirs(&root("dotnet").join("sdk"))
@@ -403,8 +431,8 @@ pub fn install(id: &str, version: &str) -> Result<()> {
     let mac = caddy_plat.starts_with("mac");
     let arm = caddy_plat.ends_with("arm64");
     let windows = cfg!(windows);
-    // ponytail: Rust needs Visual Studio's build tools and uv a pinned Windows checksum.
-    if windows && matches!(id, "rust" | "python") {
+    // ponytail: uv needs a pinned Windows checksum.
+    if windows && id == "python" {
         bail!("{} isn't available on Windows yet", name(id));
     }
     // Windows downloads are zips, which Windows' tar unpacks too (`fetch_tgz`).
@@ -474,6 +502,26 @@ pub fn install(id: &str, version: &str) -> Result<()> {
             run(crate::platform::command(uv())
                 .args(["python", "install", version])
                 .envs(env("python", version)))
+        }
+        // rustup's own installer for Windows, with the gnullvm toolchain as the host: it links
+        // with llvm-mingw, installed first beside it, where the msvc one needs Visual Studio.
+        "rust" if windows => {
+            let arch = if arm { "aarch64" } else { "x86_64" };
+            let (zip, sum) = llvm_mingw_zip(arch)
+                .with_context(|| format!("No pinned checksum for llvm-mingw on {arch}"))?;
+            replace_dir(&llvm_mingw(), |d| fetch_tgz(&zip, d, true, Some(sum)))?;
+            let url = format!(
+                "https://static.rust-lang.org/rustup/dist/{arch}-pc-windows-msvc/rustup-init.exe"
+            );
+            let sum = published_sum(&format!("{url}.sha256"), "rustup-init.exe")?;
+            let init = download(&url, Some(&sum))?;
+            let host = format!("{arch}-pc-windows-gnullvm");
+            let ran = run(crate::platform::command(&init)
+                .args(["-y", "--no-modify-path", "--profile", "minimal"])
+                .args(["--default-toolchain", version, "--default-host", &host])
+                .envs(env("rust", version)));
+            let _ = fs::remove_file(init);
+            ran
         }
         "rust" => {
             let target = match (mac, arm) {
@@ -706,8 +754,13 @@ pub fn env(id: &str, version: &str) -> Vec<(String, String)> {
             root("dotnet")
         }
     };
-    // Node apps also find the package managers installed from Settings.
-    let path = if id == "node" { with_pms(&path) } else { path };
+    // Node apps also find the package managers installed from Settings; Rust on Windows
+    // finds llvm-mingw's clang, which links and builds C for crates like ring.
+    let path = match id {
+        "node" => with_pms(&path),
+        "rust" if cfg!(windows) => crate::prepend_path(&llvm_mingw().join("bin"), &path),
+        _ => path,
+    };
     e.push(("PATH".into(), crate::prepend_path(&bin, &path)));
     e
 }
@@ -1393,6 +1446,12 @@ mod tests {
         assert_eq!(newest_lts(&index).as_deref(), Some("24"));
         assert_eq!(bun_asset("mac_arm64"), "bun-darwin-aarch64");
         assert_eq!(bun_asset("windows_amd64"), "bun-windows-x64");
+        let (zip, sum) = llvm_mingw_zip("x86_64").unwrap();
+        assert!(zip.ends_with(&format!(
+            "/{LLVM_MINGW}/llvm-mingw-{LLVM_MINGW}-ucrt-x86_64.zip"
+        )));
+        assert_eq!(sum.len(), 64);
+        assert!(llvm_mingw_zip("aarch64").is_some() && llvm_mingw_zip("i686").is_none());
         let unzip = unzip_bun(
             Path::new("/b/x.zip"),
             "bun-darwin-aarch64",
