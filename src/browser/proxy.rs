@@ -2,9 +2,10 @@
 //! Octane): Caddy sends their page loads here (`browser::doc_route`), and only those;
 //! assets, HMR websockets and API calls go straight to the app. This asks the app on the
 //! loopback port Caddy names in `X-Anvil-Upstream`, without compression, and puts the
-//! same script tag PHP's `inject.php` does before `</head>`, streaming. When the app
-//! doesn't answer, the connection closes unanswered, so Caddy's 502 handling (the "not
-//! running" page, Octane's PHP-FPM fallback) runs as without the bridge.
+//! same script tag PHP's `inject.php` does before `</head>`, streaming; or the ones Caddy
+//! names in `X-Anvil-Scripts` (`browser::tags`: reload's too). When the app doesn't
+//! answer, the connection closes unanswered, so Caddy's 502 handling (the "not running"
+//! page, Octane's PHP-FPM fallback) runs as without the bridge.
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -14,6 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The header Caddy names the app's port in; never passed on.
 pub const UPSTREAM: &str = "X-Anvil-Upstream";
+/// The header Caddy names the scripts to put in (`browser::tags`); never passed on.
+pub const SCRIPTS: &str = "X-Anvil-Scripts";
 /// The longest head of a request or an answer.
 const MAX_HEAD: u64 = 64 * 1024;
 /// An open tag at the end of what arrived is held back at most this long (a `<` in an
@@ -42,7 +45,7 @@ pub fn address() -> String {
 }
 
 /// The proxy, listening until dropped. It lives in the process that runs Caddy, while an
-/// app it serves has its bridge on (`browser::proxied`).
+/// app it serves has its bridge on or reloads (`browser::proxied`).
 pub struct Proxy {
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -190,6 +193,7 @@ fn serve<S: Read + Write + Copy>(conn: S) -> io::Result<()> {
         let hop = matches!(
             n.as_str(),
             "x-anvil-upstream"
+                | "x-anvil-scripts"
                 | "accept-encoding"
                 | "connection"
                 | "keep-alive"
@@ -291,7 +295,8 @@ fn serve<S: Read + Write + Copy>(conn: S) -> io::Result<()> {
         io::copy(&mut body, &mut w)?;
         return Ok(());
     }
-    let mut inject = Inject::new(crate::browser::tag(), https, &host);
+    let named: Vec<String> = values(&req, "x-anvil-scripts").collect();
+    let mut inject = Inject::new(crate::browser::tags(&named.join(" ")), https, &host);
     let mut buf = vec![0u8; 16384];
     // The head goes with the page's first bytes, so a `<meta>` policy there still says so.
     let mut head = Some(h);
@@ -775,6 +780,36 @@ mod tests {
             format!("<html><head>{TAG}</head><body>hi</body></html>")
                 .replace("v=1", &format!("v={}", crate::browser::version()))
         );
+    }
+
+    /// Caddy names the scripts (`doc_route`): reload's alone, both (reload's first), or,
+    /// named none, the bridge's as before. The app never sees which.
+    #[test]
+    fn it_puts_in_the_scripts_caddy_names_and_never_passes_that_on() {
+        let (a, r) = (crate::browser::tag(), crate::browser::tags("r"));
+        assert!(r.starts_with(r#"<script src="/__anvil/r.js?v="#), "{r}");
+        assert!(!r.contains("a.js"), "{r}");
+        for (named, want) in [
+            ("r", r.clone()),
+            ("a r", format!("{r}{a}")),
+            ("", a.clone()),
+        ] {
+            let (port, seen) = app(
+                &[b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 13\r\n\r\n<head></head>"],
+                Duration::ZERO,
+            );
+            let extra = match named {
+                "" => String::new(),
+                n => format!("{SCRIPTS}: {n}\r\n"),
+            };
+            let out = text(&ask(get(port, &extra)));
+            assert!(
+                out.ends_with(&format!("\r\n\r\n<head>{want}</head>")),
+                "{named}: {out}"
+            );
+            let got = seen.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(!got.to_ascii_lowercase().contains("x-anvil"), "{got}");
+        }
     }
 
     #[test]

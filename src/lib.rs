@@ -2258,10 +2258,20 @@ pub fn caddyfile(cfg: &Config, sites: &[Site]) -> String {
             continue;
         }
         if let (true, Some(port)) = (apps::runs_process(&site.kind), site.port) {
-            // The browser bridge: its collector and script, and page loads through Anvil.
-            let bridge = |port: u16| match browser::on(site) {
-                true => browser::site_lines(&site.name) + &browser::doc_route(port),
-                false => String::new(),
+            // The browser bridge: its collector and script, and page loads through Anvil;
+            // with `reload` (the app's own address), reload's lines and script too.
+            let bridge = |port: u16, reload: bool| {
+                let on = browser::on(site);
+                let lines = |yes: bool, f: fn(&str) -> String| match yes {
+                    true => f(&site.name),
+                    false => String::new(),
+                };
+                let (a, r) = (
+                    lines(on, browser::site_lines),
+                    lines(reload, browser::reload_lines),
+                );
+                let doc = browser::doc_route(port, on, !r.is_empty());
+                format!("{a}{r}{doc}")
             };
             // A Rust or Go app's page says whether it builds, failed to or doesn't run
             // (`apps::Page`); it asks at `apps::UP`, which stays out of the requests log.
@@ -2290,7 +2300,7 @@ pub fn caddyfile(cfg: &Config, sites: &[Site]) -> String {
             s += &format!(
                 "\n{}{}{up}\treverse_proxy 127.0.0.1:{port}\n\thandle_errors {{\n{errors}\t}}\n}}\n",
                 open(site, &names),
-                bridge(port),
+                bridge(port, browser::reloads(site)),
             );
             if site.secure {
                 s += &redirect(site, &names);
@@ -2310,7 +2320,7 @@ pub fn caddyfile(cfg: &Config, sites: &[Site]) -> String {
                 s += &format!(
                     "\n{}{}\treverse_proxy 127.0.0.1:{}\n\thandle_errors {{\n\t\theader Content-Type \"text/html; charset=utf-8\"\n\t\trespond `{}` 502\n\t}}\n}}\n",
                     open(site, &names),
-                    bridge(row.port),
+                    bridge(row.port, false),
                     row.port,
                     not_running_page(&names[0]),
                 );
@@ -2406,9 +2416,7 @@ pub fn caddyfile(cfg: &Config, sites: &[Site]) -> String {
         if let Some(port) = processes::octane_row(cfg, site).and_then(|p| p.port) {
             // The browser bridge: Octane's pages through Anvil's proxy, which leaves a
             // stopped Octane's unanswered, so PHP-FPM and its prepend take them.
-            if browser::on(site) {
-                s += &browser::doc_route(port);
-            }
+            s += &browser::doc_route(port, browser::on(site), false);
             s += &format!("\treverse_proxy 127.0.0.1:{port}\n\thandle_errors 502 {{\n");
             if let Some(fpm) = &fpm {
                 s += &format!("\t\t{fpm}");
@@ -3584,7 +3592,8 @@ impl Server {
         }
         state_dirs()?;
         prune_run(&sites, &versions);
-        // PHP and Caddy read them from the start; only while an app's bridge is on.
+        // PHP and Caddy read them from the start; only while an app's bridge is on, or an
+        // app reloads.
         if browser::any(&sites) || dumps::any(&sites) {
             browser::write_files()?;
         }
@@ -6036,7 +6045,7 @@ mod tests {
         let addr = browser::proxy::address();
         let route = |port: u16| {
             format!(
-                "\t@anvil_doc {{\n\t\tmethod GET POST\n\t\theader_regexp Accept ^text/html\n\t\tnot header Upgrade *\n\t\tnot header Sec-Fetch-Dest empty\n\t}}\n\treverse_proxy @anvil_doc \"{addr}\" {{\n\t\theader_up X-Anvil-Upstream 127.0.0.1:{port}\n\t}}\n\treverse_proxy 127.0.0.1:{port}\n"
+                "\t@anvil_doc {{\n\t\tmethod GET POST\n\t\theader_regexp Accept ^text/html\n\t\tnot header Upgrade *\n\t\tnot header Sec-Fetch-Dest empty\n\t}}\n\treverse_proxy @anvil_doc \"{addr}\" {{\n\t\theader_up X-Anvil-Upstream 127.0.0.1:{port}\n\t\theader_up X-Anvil-Scripts \"a\"\n\t}}\n\treverse_proxy 127.0.0.1:{port}\n"
             )
         };
         let block = |host: &str| {
@@ -6306,6 +6315,104 @@ mod tests {
             "\treverse_proxy 127.0.0.1:41001\n\thandle_errors {{\n\t\theader Content-Type \"text/html; charset=utf-8\"\n\t\trespond `{}` 502\n\t}}",
             not_running_page("web")
         )));
+    }
+
+    /// A Rust or Go app with Rebuild on save: its address says when it last started and
+    /// serves `r.js`, and its page loads go through Anvil's proxy, told to put in reload's
+    /// script (and the bridge's, when that's on too). Off, or another kind: nothing.
+    #[test]
+    fn a_rust_app_with_rebuild_on_save_reloads_its_open_pages() {
+        // caddyfile, apps::pages and the proxy's socket read ANVIL_HOME.
+        let _env = crate::lock(&ENV_LOCK);
+        let home = tempfile::tempdir().unwrap();
+        // SAFETY: every test that sets ANVIL_HOME holds ENV_LOCK.
+        unsafe { std::env::set_var("ANVIL_HOME", home.path()) };
+        let cfg = Config::default();
+        let mut rust = site("tracker", "/s/tracker", None);
+        rust.kind = "rust".into();
+        rust.port = Some(41000);
+        rust.rebuild = true;
+        let mut lr = site("ferris", "/s/ferris", None);
+        lr.kind = "laravel-rust".into();
+        lr.port = Some(41001);
+        lr.rebuild = true;
+        let mut node = site("web", "/s/web", None);
+        node.kind = "node".into();
+        node.port = Some(41002);
+        node.rebuild = true;
+        let block = |out: &str, name: &str| {
+            let at = out.find(&format!("\n{name}.test, ")).unwrap();
+            out[at..at + out[at..].find("\n}\n").unwrap()].to_string()
+        };
+        let route = |scripts: &str| {
+            format!(
+                "\treverse_proxy @anvil_doc \"{}\" {{\n\t\theader_up X-Anvil-Upstream 127.0.0.1:41000\n\t\theader_up X-Anvil-Scripts \"{scripts}\"\n\t}}\n",
+                browser::proxy::address()
+            )
+        };
+        let (pages, inject) = (caddy_path(&apps::pages()), caddy_path(&browser::dir()));
+        let sites = [rust.clone(), lr.clone(), node.clone()];
+        let out = caddyfile(&cfg, &sites);
+        let b = block(&out, "tracker");
+        assert!(
+            b.contains(&format!(
+                "\thandle /__anvil/started {{\n\t\tlog_skip\n\t\troot * \"{pages}\"\n\t\trewrite * /tracker.started\n\t\theader Cache-Control no-store\n\t\tfile_server\n\t}}\n\thandle /__anvil/r.js {{\n\t\tlog_skip\n\t\troot * \"{inject}\"\n\t\trewrite * /r.js\n\t\theader Cache-Control \"public, max-age=31536000, immutable\"\n\t\tfile_server\n\t}}\n"
+            )),
+            "{b}"
+        );
+        assert!(b.contains(&route("r")), "{b}");
+        // Before the app's own proxy, which takes the rest; no bridge without its switch.
+        assert!(b.find("@anvil_doc").unwrap() < b.find("\treverse_proxy 127.0.0.1:41000").unwrap());
+        assert!(!b.contains("/__anvil/e") && !b.contains("a.js"), "{b}");
+        assert!(browser::proxied(&cfg, &sites) && browser::any(&sites));
+        // Laravel Rust and Node apps: as without it.
+        rust.rebuild = false;
+        let off = caddyfile(&cfg, &[rust.clone(), lr.clone(), node.clone()]);
+        for name in ["tracker", "ferris", "web"] {
+            let b = block(&off, name);
+            assert!(
+                !b.contains("/__anvil/started") && !b.contains("r.js"),
+                "{b}"
+            );
+            assert!(!b.contains("anvil_doc"), "{b}");
+        }
+        assert_eq!(block(&out, "ferris"), block(&off, "ferris"));
+        assert_eq!(block(&out, "web"), block(&off, "web"));
+        assert!(!browser::proxied(&cfg, &[rust.clone(), lr, node]));
+        assert!(!browser::any(std::slice::from_ref(&rust)));
+        // With the browser bridge on too: one route, for both scripts.
+        rust.rebuild = true;
+        rust.browser = true;
+        let both = caddyfile(&cfg, std::slice::from_ref(&rust));
+        let b = block(&both, "tracker");
+        assert_eq!(b.matches("\t@anvil_doc {").count(), 1, "{b}");
+        assert!(b.contains(&route("a r")), "{b}");
+        assert!(
+            b.contains("/__anvil/started") && b.contains("/__anvil/e"),
+            "{b}"
+        );
+        // Bridge alone: as before.
+        rust.rebuild = false;
+        let b = block(&caddyfile(&cfg, std::slice::from_ref(&rust)), "tracker");
+        assert!(
+            b.contains(&route("a")) && !b.contains("/__anvil/started"),
+            "{b}"
+        );
+
+        // Caddy takes it, when this machine has Anvil's Caddy (CI has none).
+        let bin = PathBuf::from(std::env::var("HOME").unwrap()).join(".anvil/bin/caddy");
+        if bin.exists() {
+            fs::write(home.path().join("Caddyfile"), &both).unwrap();
+            let adapt = crate::platform::command(&bin)
+                .args(["adapt", "--adapter", "caddyfile", "--config"])
+                .arg(home.path().join("Caddyfile"))
+                .env("XDG_DATA_HOME", home.path())
+                .env("XDG_CONFIG_HOME", home.path())
+                .output()
+                .unwrap();
+            let err = String::from_utf8_lossy(&adapt.stderr);
+            assert!(adapt.status.success(), "{err}");
+        }
     }
 
     #[test]

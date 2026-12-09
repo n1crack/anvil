@@ -11,6 +11,9 @@
 //! on the page's own origin; Caddy answers 204 and writes the request line, without
 //! headers or addresses, to `log/browser/<app>.log` (rolled at 1 MiB, one older copy,
 //! 24 h). This module reads those lines back as grouped errors and page loads.
+//! A plain Rust or Go app with Rebuild on save (`reloads`) goes through the proxy too, for
+//! `r.js`: its open pages reload when Anvil starts it again (`apps::Apps::start` writes
+//! `<app>.started`).
 
 use crate::{Site, apps, requests};
 use anyhow::Result;
@@ -21,6 +24,7 @@ use std::path::{Path, PathBuf};
 pub mod proxy;
 
 const A_JS: &str = include_str!("browser/a.js");
+const R_JS: &str = include_str!("browser/r.js");
 const PREPEND: &str = include_str!("browser/prepend.php");
 const INJECT: &str = include_str!("browser/inject.php");
 /// Stack frames kept per group.
@@ -60,20 +64,28 @@ fn php(site: &Site) -> bool {
     apps::is_php(&site.kind) && site.php.is_some()
 }
 
-/// Any app's bridge is on: Anvil writes the script for Caddy to serve. Off for all,
-/// nothing changes.
-pub fn any(sites: &[Site]) -> bool {
-    sites.iter().any(on)
+/// A plain Rust or Go app with Rebuild on save, behind Caddy: its open pages reload when
+/// Anvil starts it again (`r.js`). Laravel's restart inside their own watcher, unseen.
+pub fn reloads(site: &Site) -> bool {
+    site.rebuild && matches!(site.kind.as_str(), "rust" | "go") && site.port.is_some()
 }
 
-/// An app with its bridge on is passed on to a server of its own (`doc_route`): the
-/// proxy then runs, with the web server.
+/// Any app's bridge is on, or any app reloads: Anvil writes the scripts for Caddy to
+/// serve. Neither for all, nothing changes.
+pub fn any(sites: &[Site]) -> bool {
+    sites.iter().any(|s| on(s) || reloads(s))
+}
+
+/// An app with its bridge on is passed on to a server of its own, or an app reloads
+/// (`doc_route`): the proxy then runs, with the web server.
 pub fn proxied(cfg: &crate::Config, sites: &[Site]) -> bool {
-    sites.iter().filter(|s| on(s)).any(|s| {
-        apps::runs_process(&s.kind)
-            || crate::processes::octane_row(cfg, s)
-                .and_then(|p| p.port)
-                .is_some()
+    sites.iter().any(|s| {
+        reloads(s)
+            || on(s)
+                && (apps::runs_process(&s.kind)
+                    || crate::processes::octane_row(cfg, s)
+                        .and_then(|p| p.port)
+                        .is_some())
     })
 }
 
@@ -82,17 +94,46 @@ pub fn tag() -> String {
     format!("<script src=\"/__anvil/a.js?v={}\"></script>", version())
 }
 
+/// The tags the proxy puts in a page for the scripts `doc_route` named (`a`: the bridge's,
+/// `r`: reload's); none named, the bridge's. `r.js` goes first, so it keeps the page's own
+/// `fetch`, not the bridge's.
+pub fn tags(named: &str) -> String {
+    if named.trim().is_empty() {
+        return tag();
+    }
+    let has = |s: &str| named.split_whitespace().any(|w| w == s);
+    let mut t = String::new();
+    if has("r") {
+        t += &format!(
+            "<script src=\"/__anvil/r.js?v={}\"></script>",
+            crate::short_hash(R_JS)
+        );
+    }
+    if has("a") {
+        t += &tag();
+    }
+    t
+}
+
 /// A site block's lines that send its page loads (a GET or POST asking for HTML first;
-/// not a websocket or a `fetch`) to Anvil's proxy, which asks the app at `port`. They
-/// go before the block's own `reverse_proxy` to that port, which takes the rest.
-pub fn doc_route(port: u16) -> String {
+/// not a websocket or a `fetch`) to Anvil's proxy, which asks the app at `port` and puts
+/// in the bridge's script (`bridge`), reload's (`reload`), or both. They go before the
+/// block's own `reverse_proxy` to that port, which takes the rest. Neither: none.
+pub fn doc_route(port: u16, bridge: bool, reload: bool) -> String {
     let addr = proxy::address();
+    let scripts = match (bridge, reload) {
+        (true, true) => "a r",
+        (true, false) => "a",
+        (false, true) => "r",
+        (false, false) => return String::new(),
+    };
     if addr.contains(['"', '\\', '\n', '\r']) {
         return String::new();
     }
     format!(
-        "\t@anvil_doc {{\n\t\tmethod GET POST\n\t\theader_regexp Accept ^text/html\n\t\tnot header Upgrade *\n\t\tnot header Sec-Fetch-Dest empty\n\t}}\n\treverse_proxy @anvil_doc \"{addr}\" {{\n\t\theader_up {} 127.0.0.1:{port}\n\t}}\n",
-        proxy::UPSTREAM
+        "\t@anvil_doc {{\n\t\tmethod GET POST\n\t\theader_regexp Accept ^text/html\n\t\tnot header Upgrade *\n\t\tnot header Sec-Fetch-Dest empty\n\t}}\n\treverse_proxy @anvil_doc \"{addr}\" {{\n\t\theader_up {} 127.0.0.1:{port}\n\t\theader_up {} \"{scripts}\"\n\t}}\n",
+        proxy::UPSTREAM,
+        proxy::SCRIPTS
     )
 }
 
@@ -113,7 +154,7 @@ pub fn set(cfg: &mut crate::Config, site: &str, on: bool) -> Result<()> {
     Ok(())
 }
 
-/// Write `a.js`, `prepend.php` and `inject.php` as this Anvil has them, when they differ.
+/// Write `a.js`, `r.js`, `prepend.php` and `inject.php` as this Anvil has them, when they differ.
 pub fn write_files() -> Result<()> {
     let d = dir();
     std::fs::create_dir_all(&d)?;
@@ -127,6 +168,7 @@ pub fn write_files() -> Result<()> {
     let inject = INJECT.replace("__VERSION__", &version());
     for (name, body) in [
         ("a.js", A_JS),
+        ("r.js", R_JS),
         ("prepend.php", PREPEND),
         ("inject.php", &inject),
     ] {
@@ -188,6 +230,23 @@ pub fn site_lines(site: &str) -> String {
     format!(
         "\thandle /__anvil/e {{\n\t\tlog_name {}\n\t\trespond 204\n\t}}\n\thandle /__anvil/a.js {{\n\t\tlog_skip\n\t\troot * \"{dir}\"\n\t\trewrite * /a.js\n\t\theader Cache-Control \"public, max-age=31536000, immutable\"\n\t\tfile_server\n\t}}\n",
         logger_name(site)
+    )
+}
+
+/// A reloading app's block lines (`reloads`), before its own `reverse_proxy`: when the app
+/// last started (`apps::pages`' `<app>.started`), and `r.js`, which asks it. Neither is in
+/// the requests log. Empty when a folder can't be put in a Caddyfile.
+pub fn reload_lines(site: &str) -> String {
+    let pages = crate::caddy_path(&apps::pages());
+    let dir = crate::caddy_path(&dir());
+    if [&pages, &dir]
+        .iter()
+        .any(|p| p.contains(['"', '\\', '\n', '\r']))
+    {
+        return String::new();
+    }
+    format!(
+        "\thandle /__anvil/started {{\n\t\tlog_skip\n\t\troot * \"{pages}\"\n\t\trewrite * /{site}.started\n\t\theader Cache-Control no-store\n\t\tfile_server\n\t}}\n\thandle /__anvil/r.js {{\n\t\tlog_skip\n\t\troot * \"{dir}\"\n\t\trewrite * /r.js\n\t\theader Cache-Control \"public, max-age=31536000, immutable\"\n\t\tfile_server\n\t}}\n"
     )
 }
 
@@ -708,6 +767,7 @@ mod tests {
         assert!(php.contains(&tag()), "{php}");
         assert!(!php.contains("__VERSION__"));
         assert_eq!(std::fs::read_to_string(dir().join("a.js")).unwrap(), A_JS);
+        assert_eq!(std::fs::read_to_string(dir().join("r.js")).unwrap(), R_JS);
         assert!(home.path().join("log/browser").is_dir());
     }
 }
