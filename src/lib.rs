@@ -2412,7 +2412,8 @@ fn caddyfile_for(cfg: &Config, sites: &[Site], proxy: bool) -> String {
                 "\n{}{}\treverse_proxy 127.0.0.1:{port}\n\thandle_errors {{\n{errors}\t}}\n}}\n",
                 open(site, &names),
                 browser::local_only(
-                    &(scripts(port, proxy && browser::reloads(site)) + &up),
+                    &scripts(port, proxy && browser::reloads(site)),
+                    &up,
                     tunnel(site, &names)
                 ),
             );
@@ -2515,7 +2516,7 @@ fn caddyfile_for(cfg: &Config, sites: &[Site], proxy: bool) -> String {
         if let Some(port) = octane {
             own += &browser::doc_route(port, proxy && browser::on(site), false);
         }
-        s += &browser::local_only(&own, tunnel(site, &names));
+        s += &browser::local_only(&own, "", tunnel(site, &names));
         if dumps::on(site) {
             let p = caddy_path(&dumps::file(&site.name));
             if !p.contains(['"', '\\', '\n', '\r']) {
@@ -6500,7 +6501,10 @@ mod tests {
             let address = format!("{scheme}://{}:{port}", s.host);
             assert!(b.lines().nth(1).unwrap().contains(&address), "{b}");
             assert_eq!(out.matches(&address).count(), 1, "{out}");
-            assert!(b.contains(&format!("\t@anvil_tunnel {{\n\t\tvars {{http.request.local.port}} {port}\n\t\tpath /__anvil/*\n\t}}\n\thandle @anvil_tunnel {{\n\t\trespond 404\n\t}}\n")), "{b}");
+            // What a building app's page asks to know when to reload stays open to visitors.
+            let up = s.name == "tracker";
+            let open = if up { "\t\tnot path /__anvil/up\n" } else { "" };
+            assert!(b.contains(&format!("\t@anvil_tunnel {{\n\t\tvars {{http.request.local.port}} {port}\n\t\tpath /__anvil/*\n{open}\t}}\n\thandle @anvil_tunnel {{\n\t\trespond 404\n\t}}\n")), "{b}");
             // Anvil's own lines only in the route for this computer's requests.
             let outside = match b.find("\troute @anvil_local {\n") {
                 Some(at) => {
@@ -6512,16 +6516,10 @@ mod tests {
                 }
                 None => b.clone(),
             };
-            for own in [
-                "/__anvil/e",
-                "a.js",
-                "r.js",
-                "started",
-                "/__anvil/up",
-                "anvil_doc",
-            ] {
+            for own in ["/__anvil/e", "a.js", "r.js", "started", "anvil_doc"] {
                 assert!(!outside.contains(own), "{own}: {b}");
             }
+            assert_eq!(outside.contains("\thandle /__anvil/up {\n"), up, "{b}");
             assert!(!outside.contains("vars anvil_inject"), "{b}");
         }
         let b = block(&shop);

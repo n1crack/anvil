@@ -253,18 +253,24 @@ pub fn reload_lines(site: &str) -> String {
     )
 }
 
-/// A site block's lines of Anvil's own (the bridge's, reload's, `apps::UP`, PHP's
-/// `anvil_inject`) for this computer's requests only, when Share's tunnels reach the block
-/// at `tunnel` (`tunnel::port`): a visitor's request, which arrives there, gets a 404 at
-/// every /__anvil/ path and goes past the lines, so its page gets no script and nothing it
-/// sends reaches a log agents read.
-pub fn local_only(lines: &str, tunnel: Option<u16>) -> String {
+/// A site block's lines of Anvil's own (the bridge's, reload's, PHP's `anvil_inject`) for
+/// this computer's requests only, when Share's tunnels reach the block at `tunnel`
+/// (`tunnel::port`): a visitor's request, which arrives there, gets a 404 at every
+/// /__anvil/ path and goes past the lines, so its page gets no script and nothing it sends
+/// reaches a log agents read. `up` (the `apps::UP` handle, or none) is for everyone: the
+/// page a visitor gets while the app builds asks it when to reload, and it only answers.
+pub fn local_only(lines: &str, up: &str, tunnel: Option<u16>) -> String {
     let Some(port) = tunnel else {
-        return lines.to_string();
+        return format!("{lines}{up}");
     };
     let at = format!("vars {{http.request.local.port}} {port}");
+    let open = if up.is_empty() {
+        String::new()
+    } else {
+        format!("\t\tnot path {}\n", apps::UP)
+    };
     let mut s = format!(
-        "\t@anvil_tunnel {{\n\t\t{at}\n\t\tpath /__anvil/*\n\t}}\n\thandle @anvil_tunnel {{\n\t\trespond 404\n\t}}\n"
+        "{up}\t@anvil_tunnel {{\n\t\t{at}\n\t\tpath /__anvil/*\n{open}\t}}\n\thandle @anvil_tunnel {{\n\t\trespond 404\n\t}}\n"
     );
     if !lines.is_empty() {
         // A route keeps its lines in order, ahead of the block's own reverse_proxy or PHP.
