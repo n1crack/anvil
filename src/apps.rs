@@ -815,19 +815,38 @@ const PAGE_STYLE: &str = "body{margin:0;padding:8px;font:15px -apple-system,syst
 /// Replace the app's page at once (Caddy never reads half of one); with `keep`, only make
 /// one when there is none.
 fn write_page(home: &Path, name: &str, page: &Page, keep: bool) {
-    use std::io::Write;
     let file = page_in(home, name);
     if keep && file.exists() {
         return;
     }
-    let dir = file.parent().unwrap_or(home);
+    put(&file, &page_html(name, page), keep);
+}
+
+/// When the app started, new at each start of a plain Rust or Go app: its open pages
+/// reload when it changes (`browser::reload_lines`, `r.js`).
+fn write_started(home: &Path, name: &str) {
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let file = home
+        .join("run")
+        .join("pages")
+        .join(format!("{name}.started"));
+    put(&file, &at.to_string(), false);
+}
+
+/// `body` as `file` at once (Caddy never reads half of one); with `keep`, only when there
+/// is none.
+fn put(file: &Path, body: &str, keep: bool) {
+    use std::io::Write;
+    let dir = file.parent().unwrap_or(Path::new("."));
     let written = fs::create_dir_all(dir)
         .and_then(|()| tempfile::NamedTempFile::new_in(dir))
         .and_then(|mut t| {
-            t.write_all(page_html(name, page).as_bytes())?;
+            t.write_all(body.as_bytes())?;
             match keep {
-                true => t.persist_noclobber(&file).map(drop),
-                false => t.persist(&file).map(drop),
+                true => t.persist_noclobber(file).map(drop),
+                false => t.persist(file).map(drop),
             }
             .map_err(|e| e.error)
         });
@@ -1314,6 +1333,10 @@ impl Apps {
         self.spawn(&site.name, &site.path, &command, env, false)?;
         if builds(&site.kind) {
             write_page(&self.home, &site.name, &Page::Building, false);
+            // After the page: an open page reloads into "building", not the last one.
+            if !is_laravel_native(&site.kind) {
+                write_started(&self.home, &site.name);
+            }
             let build = Build {
                 rust: runtime == "rust",
                 watcher: is_laravel_native(&site.kind),
@@ -1973,6 +1996,40 @@ mod tests {
             pin.unwrap_err().to_string(),
             "Rust (your own) isn't installed"
         );
+    }
+
+    /// Each start of a plain Rust or Go app is written for its open pages (`r.js` asks
+    /// `<app>.started`): a second start changes it. Laravel Rust and Go restart inside
+    /// their own watcher, which Anvil doesn't see: none for them.
+    #[test]
+    fn a_rust_apps_every_start_is_written_for_its_open_pages() {
+        let _env = crate::lock(&crate::ENV_LOCK);
+        let dir = project(&[("started/x", "")]);
+        let home = dir.join("home");
+        // SAFETY: every test that sets ANVIL_HOME holds ENV_LOCK.
+        unsafe { std::env::set_var("ANVIL_HOME", &home) };
+        let mut apps = Apps::in_home(home.clone());
+        let mut site = site_at(&dir);
+        site.kind = "rust".into();
+        site.runtime_version = Some("1.0.0".into());
+        site.command = Some("sleep 30".into());
+        site.port = Some(1);
+        let cfg = crate::Config::default();
+        let file = home.join("run/pages/shop.started");
+        apps.start(&site, &cfg).unwrap();
+        let first = fs::read_to_string(&file).unwrap();
+        assert!(!first.is_empty());
+        apps.stop("shop");
+        apps.start(&site, &cfg).unwrap();
+        assert_ne!(fs::read_to_string(&file).unwrap(), first);
+        apps.stop("shop");
+        site.name = "ferris".into();
+        site.kind = "laravel-rust".into();
+        apps.start(&site, &cfg).unwrap();
+        assert!(home.join("run/pages/ferris.html").exists());
+        assert!(!home.join("run/pages/ferris.started").exists());
+        apps.stop("ferris");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
