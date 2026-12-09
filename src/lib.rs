@@ -2258,20 +2258,20 @@ pub fn caddyfile(cfg: &Config, sites: &[Site]) -> String {
             continue;
         }
         if let (true, Some(port)) = (apps::runs_process(&site.kind), site.port) {
-            // The browser bridge: its collector and script, and page loads through Anvil;
-            // with `reload` (the app's own address), reload's lines and script too.
-            let bridge = |port: u16, reload: bool| {
+            // Page loads through Anvil's proxy, for the browser bridge's script (with its
+            // collector) and, with `reload` (the app's own address), reload's.
+            let scripts = |port: u16, reload: bool| {
                 let on = browser::on(site);
-                let lines = |yes: bool, f: fn(&str) -> String| match yes {
-                    true => f(&site.name),
-                    false => String::new(),
+                let mut s = String::new();
+                if on {
+                    s += &browser::site_lines(&site.name);
+                }
+                let r = if reload {
+                    browser::reload_lines(&site.name)
+                } else {
+                    String::new()
                 };
-                let (a, r) = (
-                    lines(on, browser::site_lines),
-                    lines(reload, browser::reload_lines),
-                );
-                let doc = browser::doc_route(port, on, !r.is_empty());
-                format!("{a}{r}{doc}")
+                s + &r + &browser::doc_route(port, on, !r.is_empty())
             };
             // A Rust or Go app's page says whether it builds, failed to or doesn't run
             // (`apps::Page`); it asks at `apps::UP`, which stays out of the requests log.
@@ -2300,7 +2300,7 @@ pub fn caddyfile(cfg: &Config, sites: &[Site]) -> String {
             s += &format!(
                 "\n{}{}{up}\treverse_proxy 127.0.0.1:{port}\n\thandle_errors {{\n{errors}\t}}\n}}\n",
                 open(site, &names),
-                bridge(port, browser::reloads(site)),
+                scripts(port, browser::reloads(site)),
             );
             if site.secure {
                 s += &redirect(site, &names);
@@ -2320,7 +2320,7 @@ pub fn caddyfile(cfg: &Config, sites: &[Site]) -> String {
                 s += &format!(
                     "\n{}{}\treverse_proxy 127.0.0.1:{}\n\thandle_errors {{\n\t\theader Content-Type \"text/html; charset=utf-8\"\n\t\trespond `{}` 502\n\t}}\n}}\n",
                     open(site, &names),
-                    bridge(row.port, false),
+                    scripts(row.port, false),
                     row.port,
                     not_running_page(&names[0]),
                 );

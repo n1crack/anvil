@@ -828,11 +828,11 @@ fn write_started(home: &Path, name: &str) {
     let at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let file = home
-        .join("run")
-        .join("pages")
-        .join(format!("{name}.started"));
-    put(&file, &at.to_string(), false);
+    put(
+        &page_in(home, name).with_extension("started"),
+        &at.to_string(),
+        false,
+    );
 }
 
 /// `body` as `file` at once (Caddy never reads half of one); with `keep`, only when there
