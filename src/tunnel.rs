@@ -156,9 +156,7 @@ pub fn held(cfg: &Config) -> Option<String> {
     if !cfg.tunnel {
         return None;
     }
-    let port = [base(cfg), base(cfg) + 1]
-        .into_iter()
-        .find(|p| crate::port_held(*p))?;
+    let port = [base(cfg), base(cfg) + 1].into_iter().find(|p| taken(*p))?;
     Some(match platform::port_owner(port) {
         Some(owner) => format!(
             "Share can't listen on port {port}: it's in use by {owner}. Quit it, then restart the web server."
@@ -167,6 +165,17 @@ pub fn held(cfg: &Config) -> Option<String> {
             "Share can't listen on port {port}: another program is using it. Quit that program, then restart the web server."
         ),
     })
+}
+
+/// Whether Caddy couldn't listen on `port` at either loopback address it binds.
+fn taken(port: u16) -> bool {
+    use std::io::ErrorKind::{AddrInUse, PermissionDenied};
+    // Windows answers a port in a range it keeps for itself with PermissionDenied.
+    let refused = |ip: &str| {
+        std::net::TcpListener::bind((ip, port))
+            .is_err_and(|e| matches!(e.kind(), AddrInUse | PermissionDenied))
+    };
+    refused("::1") || refused("127.0.0.1") || crate::port_held(port)
 }
 
 /// `held`'s answer, kept by the web server it was found for, until it stops.
@@ -678,6 +687,15 @@ mod tests {
 
     /// Another program on a tunnels' port: the web server ran without them, and Share
     /// says why, though something answers there.
+    /// A program on the IPv6 loopback alone (Node's "localhost" on macOS) still stops Caddy.
+    #[test]
+    fn a_port_held_on_ipv6_alone_is_taken() {
+        let Ok(other) = std::net::TcpListener::bind(("::1", 0)) else {
+            return; // no IPv6 here
+        };
+        assert!(taken(other.local_addr().unwrap().port()));
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_port_another_program_holds_is_said() {

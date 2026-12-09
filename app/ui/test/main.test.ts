@@ -102,6 +102,20 @@ describe("setup", () => {
     expect($("#setup").hidden).toBe(true);
   });
 
+  test("a refresh reads setup once its snapshot, which looks for new apps, is back", async () => {
+    await wait(600); // past the half second a snapshot is fresh for
+    w.mockDelay = { state: 40 };
+    const before = w.mockCalls.length;
+    (w as any).refresh();
+    await wait(10);
+    const asked = () => (w.mockCalls as [string][]).slice(before).map(([c]) => c);
+    expect(asked()).toContain("state");
+    expect(asked()).not.toContain("setup_status");
+    w.mockDelay = {};
+    await wait(60);
+    expect(asked().indexOf("setup_status")).toBeGreaterThan(asked().indexOf("state"));
+  });
+
   test("a step refused at once gets its button back, though the status read before it answers last", async () => {
     w.mockSetup.git = false;
     (w as any).refresh();

@@ -162,7 +162,9 @@ window.refresh = () => {
   const asked = !waiting && Date.now() - snapAt > 500 ? call("state", undefined, { skipSame: true }) : null;
   if (!asked) refreshesSkipped++; // a signal that read nothing: the command it belongs to may need a read
   window.loadServices?.();
-  loadSetup();
+  // Setup reads the app list this snapshot rescans: after it, or a Rust app just made is missed.
+  if (asked) asked.then(loadSetup);
+  else loadSetup();
   return asked;
 };
 
