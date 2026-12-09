@@ -2375,8 +2375,11 @@ fn set_app(
     } else {
         port.map(Some)
     };
-    let reroute =
-        kind.is_some() || port.is_some() || reset.iter().any(|r| r == "kind" || r == "port");
+    // Rebuild on save too: a Rust or Go app's address reloads its open pages while it's on.
+    let reroute = kind.is_some()
+        || port.is_some()
+        || rebuild.is_some()
+        || reset.iter().any(|r| r == "kind" || r == "port");
     let (cfg, ()) = edit(|c| {
         anvil::set_site_app(
             c,
@@ -2404,7 +2407,7 @@ fn set_app(
     }
     // Rebuild on save starts or stops watching a running app at once; a new kind may
     // watch other files.
-    if rebuild.is_some() || reroute {
+    if reroute {
         anvil::lock(&app.watchers).remove(&site);
         sync_watchers(&app);
     }
