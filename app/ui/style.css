@@ -4107,7 +4107,7 @@ body.dropping:not(:has(.welcome))::after { content: "Drop to add it to Anvil"; p
 .welcome-steps .step-error { margin: -6px 0 8px 34px; font-size: 12px; }
 .welcome-steps .step-error { color: var(--danger); white-space: pre-line; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 /* The languages under step 2: name, what for, and Install or the installed version, in columns. */
-.welcome-steps li:has(.welcome-langs) { align-items: flex-start; }
+.welcome-steps li:has(.welcome-langs, .welcome-drop) { align-items: flex-start; }
 .welcome-steps .welcome-langs { display: grid; grid-template-columns: auto 1fr auto; grid-auto-rows: minmax(28px, auto); align-items: center; gap: 4px 14px; margin-top: 10px; color: var(--text); }
 .welcome-langs strong { font-weight: 500; }
 .welcome-langs .primary { justify-self: end; height: 28px; padding: 0 14px; }
