@@ -4611,7 +4611,8 @@ fn set_mcp(handle: AppHandle, on: bool) -> Res<Settings> {
     )
 }
 
-/// Settings › Features › Tunnel: Share on apps' Overview. Off ends every tunnel.
+/// Settings › Features › Tunnel: Share on apps' Overview. Off ends every tunnel. The web
+/// server restarts with or without the port tunnels arrive at (`tunnel::port`).
 #[tauri::command(async)]
 fn set_tunnel(handle: AppHandle, app: State<App>, on: bool) -> Res<Settings> {
     if !on {
@@ -4623,7 +4624,7 @@ fn set_tunnel(handle: AppHandle, app: State<App>, on: bool) -> Res<Settings> {
             cfg.tunnel = on;
             Ok(())
         },
-        false,
+        true,
     )
 }
 

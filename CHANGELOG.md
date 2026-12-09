@@ -87,6 +87,7 @@ contain breaking changes.
 - The sidebar highlight no longer streaks across a long list or slides between lists, the hover card stays inside the window, and each of Applications and Services keeps its scroll.
 - Errors from a canceled password prompt or a failed download say what happened, not a command line.
 - The header says "Starting…" while the web server starts, not "Stopped".
+- People opening a Share link no longer get Anvil's reload and browser-bridge scripts.
 
 ## [0.4.4] - 2026-11-12
 

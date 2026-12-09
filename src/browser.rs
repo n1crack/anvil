@@ -13,7 +13,7 @@
 //! 24 h). This module reads those lines back as grouped errors and page loads.
 //! A plain Rust or Go app with Rebuild on save (`reloads`) goes through the proxy too, for
 //! `r.js`: its open pages reload when Anvil starts it again (`apps::Apps::start` writes
-//! `<app>.started`).
+//! `<app>.started`). Visitors through a Share link get none of this (`local_only`).
 
 use crate::{Site, apps, requests};
 use anyhow::Result;
@@ -251,6 +251,27 @@ pub fn reload_lines(site: &str) -> String {
     format!(
         "\thandle /__anvil/started {{\n\t\tlog_skip\n\t\troot * \"{pages}\"\n\t\trewrite * /{site}.started\n\t\theader Cache-Control no-store\n\t\tfile_server\n\t}}\n\thandle /__anvil/r.js {{\n\t\tlog_skip\n\t\troot * \"{dir}\"\n\t\trewrite * /r.js\n\t\theader Cache-Control \"public, max-age=31536000, immutable\"\n\t\tfile_server\n\t}}\n"
     )
+}
+
+/// A site block's lines of Anvil's own (the bridge's, reload's, `apps::UP`, PHP's
+/// `anvil_inject`) for this computer's requests only, when Share's tunnels reach the block
+/// at `tunnel` (`tunnel::port`): a visitor's request, which arrives there, gets a 404 at
+/// every /__anvil/ path and goes past the lines, so its page gets no script and nothing it
+/// sends reaches a log agents read.
+pub fn local_only(lines: &str, tunnel: Option<u16>) -> String {
+    let Some(port) = tunnel else {
+        return lines.to_string();
+    };
+    let at = format!("vars {{http.request.local.port}} {port}");
+    let mut s = format!(
+        "\t@anvil_tunnel {{\n\t\t{at}\n\t\tpath /__anvil/*\n\t}}\n\thandle @anvil_tunnel {{\n\t\trespond 404\n\t}}\n"
+    );
+    if !lines.is_empty() {
+        // A route keeps its lines in order, ahead of the block's own reverse_proxy or PHP.
+        let inner: String = lines.lines().map(|l| format!("\t{l}\n")).collect();
+        s += &format!("\t@anvil_local not {at}\n\troute @anvil_local {{\n{inner}\t}}\n");
+    }
+    s
 }
 
 /// One kind of problem on the app's pages: the same kind, message and place.

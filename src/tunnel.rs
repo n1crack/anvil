@@ -1,6 +1,7 @@
 //! Settings › Features › Tunnel: share an app at a temporary public address through a
 //! Cloudflare quick tunnel (no account). cloudflared reaches Caddy on this computer
-//! with the app's own Host, so Caddy serves it as it serves the browser here.
+//! with the app's own Host, so Caddy serves it as it serves the browser here, but for
+//! Anvil's own scripts and /__anvil/ paths, which visitors don't get (`port`).
 
 use crate::platform::{self, OwnGroup};
 use crate::{Config, Site, Stopping, home};
@@ -109,7 +110,7 @@ pub fn ensure() -> Result<PathBuf> {
 }
 
 /// cloudflared's arguments for `site`: Caddy on this computer with the app's Host, at
-/// the port a browser here uses (`port`). An HTTPS app's http:// redirects, so it goes
+/// the tunnels' own port (`port`). An HTTPS app's http:// redirects, so it goes
 /// to https with the name its certificate has (Anvil's own CA, which cloudflared
 /// doesn't know).
 fn args(cfg: &Config, site: &Site, config: &Path) -> Vec<String> {
@@ -129,16 +130,19 @@ fn args(cfg: &Config, site: &Site, config: &Path) -> Vec<String> {
     a
 }
 
-/// Where cloudflared reaches Caddy: 80 or 443 once pf forwards them, the way a browser
-/// here does. On macOS, connections straight to Caddy's own ports behind those rules
-/// can hang half-open (seen: every one to 127.0.0.1:8443 timing out, while 443 answered
-/// at once), which made Share say the web server wasn't running.
-fn port(cfg: &Config, site: &Site) -> u16 {
-    if site.secure {
-        crate::public_https_port(cfg)
-    } else {
-        crate::public_http_port(cfg)
-    }
+/// Where cloudflared reaches Caddy: a loopback port only tunnels use, TLS for an HTTPS app
+/// and plain for the others, on which each app's block listens too while Tunnel is on
+/// (`caddyfile`). Caddy tells a visitor's request from this computer's own by the port it
+/// arrived at, which no visitor can choose or hide, and gives it none of Anvil's scripts
+/// or /__anvil/ paths (`browser::local_only`). Picked by Caddy's own HTTPS port, so an
+/// Anvil with other ports has other ones. Not a port pf forwards 80 or 443 to: on macOS,
+/// connections straight to those can hang half-open (seen: every one to 127.0.0.1:8443
+/// timing out, while 443 answered at once).
+pub fn port(cfg: &Config, site: &Site) -> u16 {
+    // ponytail: another program on that port keeps Caddy from starting while Tunnel is on
+    // (Caddy's error names the port); a free one picked at start if that's ever seen.
+    let base = crate::cgi_ports(&format!("tunnel {}", cfg.https_port)).start;
+    if site.secure { base } else { base + 1 }
 }
 
 /// The public address cloudflared printed.
@@ -452,15 +456,32 @@ mod tests {
             ..Config::default()
         };
         let c = Path::new("/a/config.yml");
+        // The tunnels' own ports, never the ones this computer's browser reaches.
+        let (plain, secure) = (
+            site(dir.path(), "php", false),
+            site(dir.path(), "php", true),
+        );
+        let (p, tls) = (port(&cfg, &plain), port(&cfg, &secure));
+        assert!(p != tls && ![80, 443, 18080, 18443].contains(&p) && tls >= 20_000);
         assert_eq!(
-            args(&cfg, &site(dir.path(), "php", false), c).join(" "),
-            "tunnel --no-autoupdate --config /a/config.yml --url http://127.0.0.1:18080 --http-host-header hello.test"
+            args(&cfg, &plain, c).join(" "),
+            format!(
+                "tunnel --no-autoupdate --config /a/config.yml --url http://127.0.0.1:{p} --http-host-header hello.test"
+            )
         );
         // HTTPS: http:// would only redirect.
         assert_eq!(
-            args(&cfg, &site(dir.path(), "php", true), c).join(" "),
-            "tunnel --no-autoupdate --config /a/config.yml --url https://127.0.0.1:18443 --origin-server-name hello.test --no-tls-verify --http-host-header hello.test"
+            args(&cfg, &secure, c).join(" "),
+            format!(
+                "tunnel --no-autoupdate --config /a/config.yml --url https://127.0.0.1:{tls} --origin-server-name hello.test --no-tls-verify --http-host-header hello.test"
+            )
         );
+        // Another Anvil's Caddy, other ports.
+        let other = Config {
+            https_port: 28443,
+            ..cfg
+        };
+        assert_ne!(port(&other, &secure), tls);
     }
 
     #[test]
@@ -544,18 +565,34 @@ mod tests {
         (dir, env)
     }
 
+    /// Caddy's tunnel listeners for `site`, plain and TLS, as a test's config has them: a
+    /// port just given out picks them, so tests don't share one.
+    #[cfg(unix)]
+    fn listening(site: &Site) -> (Config, [std::net::TcpListener; 2]) {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let cfg = Config {
+            https_port: free.local_addr().unwrap().port(),
+            ..Config::default()
+        };
+        let bind = |secure| {
+            let s = Site {
+                secure,
+                ..site.clone()
+            };
+            std::net::TcpListener::bind(("127.0.0.1", port(&cfg, &s))).unwrap()
+        };
+        let both = [bind(false), bind(true)];
+        (cfg, both)
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_failed_tunnel_says_why_and_a_stopped_one_is_gone() {
         let (dir, _env) = fake(
             "echo 'failed to request quick Tunnel: Post \"https://api.trycloudflare.com/tunnel\": dial tcp: no such host' >&2",
         );
-        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let cfg = Config {
-            http_port: server.local_addr().unwrap().port(),
-            ..Config::default()
-        };
         let s = site(dir.path(), "php", false);
+        let (cfg, _caddy) = listening(&s);
         let mut shares = Shares::default();
         let (tx, rx) = std::sync::mpsc::channel();
         shares
@@ -586,14 +623,8 @@ mod tests {
     #[test]
     fn a_tunnel_follows_the_apps_https() {
         let (dir, _env) = fake("exec sleep 30");
-        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = server.local_addr().unwrap().port();
-        let cfg = Config {
-            http_port: port,
-            https_port: port,
-            ..Config::default()
-        };
         let mut s = site(dir.path(), "php", false);
+        let (cfg, _caddy) = listening(&s);
         let mut shares = Shares::default();
         shares.start(&cfg, &s, || {}).unwrap();
         let pid = |sh: &Shares| crate::lock(&sh.list["hello"].child).as_ref().unwrap().id();
@@ -607,7 +638,7 @@ mod tests {
         assert!(
             shares.list["hello"]
                 .args
-                .contains(&format!("https://127.0.0.1:{port}"))
+                .contains(&format!("https://127.0.0.1:{}", port(&cfg, &s)))
         );
         shares.take("hello").unwrap().wait(Duration::from_secs(5));
     }
@@ -616,10 +647,10 @@ mod tests {
     #[test]
     fn refuses_while_the_web_server_is_down() {
         let (dir, _env) = fake("exec sleep 30");
-        // Nothing listens on port 1. A port bound and let go can be another test's a
-        // moment later, so it isn't one that surely doesn't answer.
+        // Nothing listens on the tunnel port of a Caddy at port 1. A port bound and let go
+        // can be another test's a moment later, so it isn't one that surely doesn't answer.
         let cfg = Config {
-            http_port: 1,
+            https_port: 1,
             ..Config::default()
         };
         let err = Shares::default()

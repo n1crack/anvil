@@ -2269,9 +2269,13 @@ fn caddyfile_for(cfg: &Config, sites: &[Site], proxy: bool) -> String {
             access_log(cfg, &site.name)
         )
     };
+    // With Tunnel on, an app's own block also listens where Share's tunnels arrive.
+    let tunnel = |site: &Site, names: &[String]| {
+        (cfg.tunnel && names.contains(&site.host)).then(|| tunnel::port(cfg, site))
+    };
     // A site without HTTPS only answers http://, so Caddy makes no certificate for it.
     let addresses = |site: &Site, names: &[String]| {
-        let list: Vec<_> = names
+        let mut list: Vec<_> = names
             .iter()
             .map(|n| {
                 if site.secure {
@@ -2281,6 +2285,10 @@ fn caddyfile_for(cfg: &Config, sites: &[Site], proxy: bool) -> String {
                 }
             })
             .collect();
+        if let Some(port) = tunnel(site, names) {
+            let scheme = if site.secure { "https" } else { "http" };
+            list.push(format!("{scheme}://{}:{port}", site.host));
+        }
         list.join(", ")
     };
     // A block's addresses and opening brace, then where it logs its requests.
@@ -2372,9 +2380,12 @@ fn caddyfile_for(cfg: &Config, sites: &[Site], proxy: bool) -> String {
                 ),
             };
             s += &format!(
-                "\n{}{}{up}\treverse_proxy 127.0.0.1:{port}\n\thandle_errors {{\n{errors}\t}}\n}}\n",
+                "\n{}{}\treverse_proxy 127.0.0.1:{port}\n\thandle_errors {{\n{errors}\t}}\n}}\n",
                 open(site, &names),
-                scripts(port, proxy && browser::reloads(site)),
+                browser::local_only(
+                    &(scripts(port, proxy && browser::reloads(site)) + &up),
+                    tunnel(site, &names)
+                ),
             );
             if site.secure {
                 s += &redirect(site, &names);
@@ -2460,12 +2471,22 @@ fn caddyfile_for(cfg: &Config, sites: &[Site], proxy: bool) -> String {
         );
         // The mail catcher's env as FastCGI params: no pool of its own needed, and
         // PHP-FPM and Windows' php-cgi read them alike (Laravel: `$_SERVER` over `.env`).
-        // So is the browser bridge's switch, which the pool-wide prepend reads.
+        // So is the browser bridge's switch, which the pool-wide prepend reads: set with the
+        // bridge's lines, so a tunnel's request has it empty (`browser::local_only`).
         let mut params = mail::env(cfg, site);
+        let octane = processes::octane_row(cfg, site).and_then(|p| p.port);
+        let mut own = String::new();
         if browser::on(site) {
-            s += &browser::site_lines(&site.name);
-            params.push(("ANVIL_INJECT".into(), "1".into()));
+            own += "\tvars anvil_inject 1\n";
+            own += &browser::site_lines(&site.name);
+            params.push(("ANVIL_INJECT".into(), "{vars.anvil_inject}".into()));
         }
+        // The browser bridge: Octane's pages through Anvil's proxy, which leaves a
+        // stopped Octane's unanswered, so PHP-FPM and its prepend take them.
+        if let Some(port) = octane {
+            own += &browser::doc_route(port, proxy && browser::on(site), false);
+        }
+        s += &browser::local_only(&own, tunnel(site, &names));
         if dumps::on(site) {
             let p = caddy_path(&dumps::file(&site.name));
             if !p.contains(['"', '\\', '\n', '\r']) {
@@ -2487,10 +2508,7 @@ fn caddyfile_for(cfg: &Config, sites: &[Site], proxy: bool) -> String {
         });
         // Octane's row while it runs; PHP-FPM when it doesn't answer (stopped, crashed).
         // A file served for an error keeps the error's status unless told otherwise.
-        if let Some(port) = processes::octane_row(cfg, site).and_then(|p| p.port) {
-            // The browser bridge: Octane's pages through Anvil's proxy, which leaves a
-            // stopped Octane's unanswered, so PHP-FPM and its prepend take them.
-            s += &browser::doc_route(port, proxy && browser::on(site), false);
+        if let Some(port) = octane {
             s += &format!("\treverse_proxy 127.0.0.1:{port}\n\thandle_errors 502 {{\n");
             if let Some(fpm) = &fpm {
                 s += &format!("\t\t{fpm}");
@@ -6187,7 +6205,11 @@ mod tests {
             ),
             "{block}"
         );
-        assert!(block.contains("\t\tenv ANVIL_INJECT \"1\"\n"), "{block}");
+        assert!(block.contains("\tvars anvil_inject 1\n"), "{block}");
+        assert!(
+            block.contains("\t\tenv ANVIL_INJECT \"{vars.anvil_inject}\"\n"),
+            "{block}"
+        );
         // The collector goes before PHP gets the request.
         assert!(block.find("/__anvil/e").unwrap() < block.find("php_fastcgi").unwrap());
         let blog_block = &rest[rest.find("\nblog.test").unwrap()..];
@@ -6275,7 +6297,7 @@ mod tests {
         let addr = browser::proxy::address();
         let route = |port: u16| {
             format!(
-                "\t@anvil_doc {{\n\t\tmethod GET POST\n\t\theader_regexp Accept ^text/html\n\t\tnot header Upgrade *\n\t\tnot header Sec-Fetch-Dest empty\n\t}}\n\treverse_proxy @anvil_doc \"{addr}\" {{\n\t\theader_up X-Anvil-Upstream 127.0.0.1:{port}\n\t\theader_up X-Anvil-Scripts \"a\"\n\t}}\n\treverse_proxy 127.0.0.1:{port}\n"
+                "\t@anvil_doc {{\n\t\tmethod GET POST\n\t\theader_regexp Accept ^text/html\n\t\tnot header Upgrade *\n\t\tnot header Sec-Fetch-Dest empty\n\t}}\n\treverse_proxy @anvil_doc \"{addr}\" {{\n\t\theader_up X-Anvil-Upstream 127.0.0.1:{port}\n\t\theader_up X-Anvil-Scripts \"a\"\n\t}}\n"
             )
         };
         let block = |host: &str| {
@@ -6290,6 +6312,10 @@ mod tests {
         ] {
             let b = block(host);
             assert!(b.contains(&route(port)), "{host}: {b}");
+            assert!(
+                b.contains(&format!("\treverse_proxy 127.0.0.1:{port}\n")),
+                "{b}"
+            );
             // The collector first, and into the app's own log.
             assert!(b.contains("\t\tlog_name anvil_browser_"), "{b}");
             assert!(b.find("/__anvil/e").unwrap() < b.find("@anvil_doc").unwrap());
@@ -6298,7 +6324,10 @@ mod tests {
         // Octane stopped: PHP-FPM gets the page, and its prepend adds the script.
         let shop = block("shop.test");
         let fallback = &shop[shop.find("handle_errors 502").unwrap()..];
-        assert!(fallback.contains("env ANVIL_INJECT \"1\""), "{fallback}");
+        assert!(
+            fallback.contains("env ANVIL_INJECT \"{vars.anvil_inject}\""),
+            "{fallback}"
+        );
         assert!(out.contains("\tlog anvil_browser_vuefinder {\n"));
         assert!(!out.contains("anvil_browser_plain"));
 
@@ -6330,13 +6359,25 @@ mod tests {
         let at = down.find("\nshop.test").unwrap();
         let shop = &down[at..at + down[at..].find("\n}\n").unwrap()];
         let fallback = &shop[shop.find("handle_errors 502").unwrap()..];
-        assert!(fallback.contains("env ANVIL_INJECT \"1\""), "{fallback}");
+        assert!(
+            fallback.contains("env ANVIL_INJECT \"{vars.anvil_inject}\""),
+            "{fallback}"
+        );
         fs::remove_dir_all(dir).unwrap();
 
-        // Caddy takes both, when this machine has Anvil's Caddy (CI has none).
+        // Caddy takes them, Tunnel's port and lines too, when this machine has Anvil's
+        // Caddy (CI has none).
+        let shared = Config {
+            tunnel: true,
+            ..Config::default()
+        };
         let bin = PathBuf::from(std::env::var("HOME").unwrap()).join(".anvil/bin/caddy");
         if bin.exists() {
-            for file in [super::caddyfile(&cfg, &sites), down] {
+            for file in [
+                super::caddyfile(&cfg, &sites),
+                down,
+                super::caddyfile(&shared, &all),
+            ] {
                 fs::write(home.path().join("Caddyfile"), file).unwrap();
                 let adapt = crate::platform::command(&bin)
                     .args(["adapt", "--adapter", "caddyfile", "--config"])
@@ -6349,6 +6390,89 @@ mod tests {
                 assert!(adapt.status.success(), "{err}");
             }
         }
+    }
+
+    /// Share's tunnels reach each app's own block at a port of their own; what arrives
+    /// there gets a 404 at every /__anvil/ path and passes Anvil's lines by.
+    #[test]
+    fn a_tunnels_requests_get_none_of_anvils_own_lines() {
+        let home = tempfile::tempdir().unwrap();
+        let _env = lock(&ENV_LOCK);
+        // SAFETY: every test that sets ANVIL_HOME holds ENV_LOCK.
+        unsafe { std::env::set_var("ANVIL_HOME", home.path()) };
+        let mut shop = site("shop", "/s/shop/public", Some("8.4"));
+        (shop.kind, shop.browser, shop.secure) = ("laravel".into(), true, true);
+        let mut rust = site("tracker", "/s/tracker", None);
+        (rust.kind, rust.port, rust.rebuild) = ("rust".into(), Some(41005), true);
+        rust.browser = true;
+        let mut plain = site("plain", "/s/plain", None);
+        (plain.kind, plain.secure) = ("static".into(), false);
+        let sites = [shop.clone(), rust.clone(), plain.clone()];
+        let mut cfg = Config::default();
+        let off = caddyfile(&cfg, &sites);
+        assert!(
+            !off.contains("local.port") && !off.contains("route"),
+            "{off}"
+        );
+        cfg.tunnel = true;
+        let out = caddyfile(&cfg, &sites);
+        let block = |s: &Site| {
+            let start = if s.secure { "\n" } else { "\nhttp://" };
+            let at = out.find(&format!("{start}{}", s.host)).unwrap();
+            out[at..at + out[at..].find("\n}\n").unwrap()].to_string()
+        };
+        for s in &sites {
+            let port = tunnel::port(&cfg, s);
+            let scheme = if s.secure { "https" } else { "http" };
+            let b = block(s);
+            let address = format!("{scheme}://{}:{port}", s.host);
+            assert!(b.lines().nth(1).unwrap().contains(&address), "{b}");
+            assert_eq!(out.matches(&address).count(), 1, "{out}");
+            assert!(b.contains(&format!("\t@anvil_tunnel {{\n\t\tvars {{http.request.local.port}} {port}\n\t\tpath /__anvil/*\n\t}}\n\thandle @anvil_tunnel {{\n\t\trespond 404\n\t}}\n")), "{b}");
+            // Anvil's own lines only in the route for this computer's requests.
+            let outside = match b.find("\troute @anvil_local {\n") {
+                Some(at) => {
+                    assert!(b.contains(&format!(
+                        "\t@anvil_local not vars {{http.request.local.port}} {port}\n\troute"
+                    )));
+                    let end = at + b[at..].find("\n\t}\n").unwrap();
+                    format!("{}{}", &b[..at], &b[end..])
+                }
+                None => b.clone(),
+            };
+            for own in [
+                "/__anvil/e",
+                "a.js",
+                "r.js",
+                "started",
+                "/__anvil/up",
+                "anvil_doc",
+            ] {
+                assert!(!outside.contains(own), "{own}: {b}");
+            }
+            assert!(!outside.contains("vars anvil_inject"), "{b}");
+        }
+        let b = block(&shop);
+        assert!(b.contains("\t\thandle /__anvil/e {\n") && b.contains("\t\tvars anvil_inject 1\n"));
+        // PHP reads the switch from what the route set: nothing, through a tunnel.
+        assert!(
+            b.contains("\t\tenv ANVIL_INJECT \"{vars.anvil_inject}\"\n"),
+            "{b}"
+        );
+        let b = block(&rust);
+        for own in [
+            "/__anvil/r.js",
+            "/__anvil/started",
+            "/__anvil/up",
+            "@anvil_doc",
+        ] {
+            assert!(b.contains(own), "{own}: {b}");
+        }
+        assert!(!block(&plain).contains("route"));
+        // An HTTPS app's redirect and an app's other names stay this computer's.
+        assert!(!out.contains("http://shop.test:") && !out.contains("tracker.localhost:"));
+        // SAFETY: as above.
+        unsafe { std::env::remove_var("ANVIL_HOME") };
     }
 
     #[test]
