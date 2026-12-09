@@ -52,6 +52,7 @@ contain breaking changes.
 - Editor links open at the line in more macOS editors, even without their shell command.
 - RustRover and GoLand can be chosen as the editor.
 - A Rust, Go, .NET or Python app's frontend `dev` script (Vite, Tailwind) shows as a process again.
+- New Application waits for a Go or Rust app's first build before saying it's ready, and says when it failed.
 - The `laravel` command reaches the Laravel CLI even when Anvil has no PHP installed.
 - A Rust or Go app's other processes build with the app's own toolchain instead of a second copy.
 - Processes of one app starting together install its node_modules once instead of each at the same time.

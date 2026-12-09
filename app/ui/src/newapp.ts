@@ -1,4 +1,4 @@
-import { $, addAppFolder, call, el, filterOf, filters, invoke, mode, open, select, setMode, snap, tilde } from "./app";
+import { $, addAppFolder, call, el, filterOf, filters, invoke, mode, open, PROCESS_KINDS, select, setMode, snap, tilde } from "./app";
 import { termOut } from "./console";
 import { late } from "./late";
 import { picker } from "./picker";
@@ -457,16 +457,44 @@ export async function create(kind: string, name: string, parent: string) {
     $("#new-reveal").hidden = false;
     $("#new-done").textContent = "Close";
   } else {
-    setHead("ok", `${name} is ready`);
     $("#new-name").value = "";
     await call("state");
     // Open goes to the browser, as it says; the app is selected here either way. With the
     // web server stopped there's no page to open: Show only selects it.
     browse = snap.running;
     $("#new-done").textContent = browse ? "Open in Browser" : "Show";
+    $("#new-done").disabled = false;
+    $("#new-done").focus({ focusVisible: false } as FocusOptions);
+    await follow(j, kind);
+    return;
   }
   $("#new-done").disabled = false;
   $("#new-done").focus({ focusVisible: false } as FocusOptions);
+}
+
+/** A Go, Rust or other app with its own server starts building as `create_app` returns:
+ * the head says so until it runs or fails, and stops when the sheet closes or another
+ * creation starts. */
+async function follow(j: NonNullable<typeof job>, kind: string) {
+  const wait = PROCESS_KINDS.has(kind);
+  for (;;) {
+    const state = snap.app_states[j.site!];
+    if (!wait || state === "running") return setHead("ok", `${j.name} is ready`);
+    if (state === "crashed" || (!state && snap.app_errors[j.site!])) {
+      setHead("bad", `${j.name} failed to start`);
+      browse = false;
+      $("#new-done").textContent = "Show";
+      return;
+    }
+    setHead("busy", `Starting ${j.name}…`);
+    await new Promise((r) => setTimeout(r, 1500));
+    if (j !== job || !$("#new-app").open) return;
+    try {
+      Object.assign(snap, await invoke("run_states"));
+    } catch {
+      // Asked again next round.
+    }
+  }
 }
 
 /** The new app, selected and in view in the sidebar, past any filter that hid it. */

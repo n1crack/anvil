@@ -2806,6 +2806,47 @@ describe("new application", () => {
     expect(calls("open").at(-1)![1]).toEqual({ site: "notes", target: "browser" });
   });
 
+  test("a Go app's sheet says Starting while it builds, then ready; a failed build says so and Show selects it", async () => {
+    const states = w.mockSnap.app_states;
+    const head = () => $("#new-progress-title").textContent;
+    await openSheet();
+    await pick("go");
+    fill("notes");
+    states.notes = "starting";
+    submit();
+    await wait(450);
+    expect(head()).toBe("Starting notes…");
+    expect($("#new-state .spin-dot")).not.toBeNull();
+    expect(($("#new-done") as HTMLButtonElement).disabled).toBe(false);
+    states.notes = "running";
+    await wait(1700);
+    expect(head()).toBe("notes is ready");
+    expect($("#new-state").classList.contains("ok")).toBe(true);
+    $("#new-done").click();
+    await openSheet();
+    await pick("rust");
+    fill("notes");
+    states.notes = "starting";
+    submit();
+    await wait(450);
+    expect(head()).toBe("Starting notes…");
+    states.notes = "crashed";
+    await wait(1700);
+    expect(head()).toBe("notes failed to start");
+    expect($("#new-state").classList.contains("bad")).toBe(true);
+    expect($("#new-done").textContent).toBe("Show");
+    delete states.notes;
+  });
+
+  test("a static app's sheet says ready at once", async () => {
+    await openSheet();
+    await pick("static");
+    fill("notes");
+    submit();
+    await wait(450);
+    expect($("#new-progress-title").textContent).toBe("notes is ready");
+  });
+
   test("a failure shows ✕, highlights the error in the log, and offers Close and Show Log in Finder", async () => {
     await openSheet();
     fill("broken");

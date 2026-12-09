@@ -2975,7 +2975,7 @@ async fn create_app(
 ) -> Res<String> {
     let done = create(&handle, kind, &name, parent, options, columns, lines).await;
     match &done {
-        Ok(site) => notify(&handle, &format!("{site} is ready"), ""),
+        Ok(site) => notify(&handle, &format!("Created {site}"), ""),
         Err(e) => notify(
             &handle,
             &format!("{name}: setup failed"),
