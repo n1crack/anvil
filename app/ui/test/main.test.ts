@@ -2735,6 +2735,23 @@ describe("new application", () => {
     $("#new-cancel").click();
   });
 
+  test("with a my-app already there, the name it offers is the next free one", async () => {
+    w.mockSnap.sites.push(w.mockSite("my-app", "go"), w.mockSite("my-app-2", "rust"));
+    const { call } = await import("../src/app");
+    try {
+      await call("state");
+      await openSheet();
+      expect(($("#new-name") as HTMLInputElement).placeholder).toBe("my-app-3");
+      expect($("#new-url").textContent).toBe("Its address: my-app-3.test");
+      $("#new-cancel").click();
+    } finally {
+      w.mockSnap.sites.splice(-2);
+      await call("state");
+      // A second ⌘N within 300 ms is a held key's repeat (`runAction`): the next test's.
+      await wait(300);
+    }
+  });
+
   test("the address follows the typed name and the configured TLD", async () => {
     await openSheet();
     expect($("#new-url").textContent).toBe("Its address: my-app.test");

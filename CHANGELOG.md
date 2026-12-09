@@ -39,7 +39,7 @@ contain breaking changes.
 
 ### Fixed
 
-- New Application with no name typed creates my-app, the address it shows, instead of asking to fill in the field.
+- New Application with no name typed creates the app its address shows (my-app, or my-app-2 when there is one) instead of asking to fill in the field.
 - On a Windows without Microsoft's Visual C++ runtime, `anvil` and its `php`, `composer`, `laravel` and `node` commands start instead of failing at once.
 - On a Windows without Microsoft's Visual C++ runtime, PHP, MySQL and PostgreSQL start: Anvil brings the runtime they need.
 - A PHP install that fails says PHP's own reason.

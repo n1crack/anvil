@@ -216,6 +216,10 @@ export function openNewApp() {
     name.value = name.value.toLowerCase().replace(/[^a-z0-9.-]/g, "-");
     preview();
   };
+  // Nothing typed makes the placeholder's app: a name no app has yet.
+  let free = "my-app";
+  for (let n = 2; snap.sites.some((s) => s.name === free); n++) free = `my-app-${n}`;
+  name.placeholder = free;
   preview();
   $("#new-error").hidden = true;
   showForm(true);
