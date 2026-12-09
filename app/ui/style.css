@@ -4098,6 +4098,11 @@ body.updates:has(.upd-notes[hidden]) .upd-head { margin: auto 0; padding-bottom:
 .welcome-steps .done .step-text { color: var(--muted); }
 .welcome-steps .step-act { display: flex; flex: none; gap: 6px; }
 .welcome-steps .primary { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.welcome-drop { display: flex; flex-direction: column; align-items: center; gap: 4px; margin-top: 10px; padding: 18px 14px 16px; border: 1.5px dashed color-mix(in srgb, var(--text) 22%, transparent); border-radius: 10px; text-align: center; transition: border-color 0.12s, background-color 0.12s; }
+.welcome-drop button { margin-top: 8px; }
+.dropping .welcome-drop { border-style: solid; border-color: color-mix(in srgb, var(--text) 50%, transparent); background: color-mix(in srgb, var(--text) 5%, transparent); }
+/* With apps listed, a folder dragged over the window gets a frame over all of it. */
+body.dropping:not(:has(.welcome))::after { content: "Drop to add it to Anvil"; position: fixed; inset: 8px; z-index: 1000; display: grid; place-items: center; border: 1.5px solid color-mix(in srgb, var(--text) 40%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--steel-pane) 78%, transparent); color: var(--text); font-size: 15px; font-weight: 600; pointer-events: none; }
 .welcome-steps .setup-conflict,
 .welcome-steps .step-error { margin: -6px 0 8px 34px; font-size: 12px; }
 .welcome-steps .step-error { color: var(--danger); white-space: pre-line; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }

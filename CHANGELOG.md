@@ -25,9 +25,12 @@ contain breaking changes.
 - Rust and Go apps rebuild and restart when you save a source file, Cargo.toml, go.mod or .env; off per app in Settings.
 - A Rust or Go app's open pages reload by themselves after a save rebuilds it.
 - On a Mac without Apple's command line tools, Finish setup and New Application offer to install them for Rust apps, and a Rust app's failed build page says they're missing.
+- Drag a project folder, or a folder of them, onto the window to add it.
 
 ### Changed
 
+- One Add Folder… instead of two: a project folder becomes one application, any other folder adds the projects in it.
+- The welcome's last step is a place to drop your projects folder.
 - The welcome lists PHP, Node.js, Go, Rust, .NET and Python, each with its own Install, instead of offering PHP alone; Set up asks for PHP only when an app needs it.
 - Holding an arrow key through many apps loads only the app you stop on.
 - Switching apps is faster with many apps.

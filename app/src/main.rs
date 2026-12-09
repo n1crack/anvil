@@ -3151,8 +3151,8 @@ fn link_folder(handle: AppHandle, app: State<App>, path: std::path::PathBuf) -> 
     Ok(name)
 }
 
-/// What adding a folder of applications did: nothing for a folder that is one project
-/// itself (its kind, to offer adding it as one), else how many applications it holds.
+/// What adding a folder did: nothing for a folder that is one project itself (its kind:
+/// the app links it as one), else how many applications it holds.
 #[derive(Serialize)]
 struct Parked {
     project: Option<&'static str>,
@@ -3163,6 +3163,11 @@ struct Parked {
 #[tauri::command(async)]
 fn park_folder(handle: AppHandle, app: State<App>, path: std::path::PathBuf) -> Res<Parked> {
     let path = anvil::platform::canonicalize(&path).map_err(|e| e.to_string())?;
+    // A file dropped on the window.
+    if !path.is_dir() {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        return Err(format!("{name} is a file, not a folder"));
+    }
     if let Some(kind) = anvil::apps::project_kind(&path) {
         return Ok(Parked {
             project: Some(kind),
@@ -5698,7 +5703,7 @@ fn app_menu(handle: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .build()?;
     let file = SubmenuBuilder::new(handle, "File")
         .item(&item("new", "New…", Some("CmdOrCtrl+N"))?)
-        .item(&item("park", "Add Folder of Applications…", None)?)
+        .item(&item("park", "Add Folder…", None)?)
         .separator()
         .close_window()
         .build()?;

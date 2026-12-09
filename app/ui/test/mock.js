@@ -1561,6 +1561,15 @@ window.__TAURI__ = {
     },
   },
   event: { listen: async () => () => {} },
+  // A test drags with `mockDragDrop({ payload: { type: "enter" | "over" | "drop" | "leave", paths } })`.
+  webview: {
+    getCurrentWebview: () => ({
+      onDragDropEvent: async (cb) => {
+        window.mockDragDrop = cb;
+        return () => {};
+      },
+    }),
+  },
   // As Tauri's: building a menu or submenu replaces `options.items` with [rid, kind] pairs, and
   // an item's creation takes `action` out of its options.
   menu: {

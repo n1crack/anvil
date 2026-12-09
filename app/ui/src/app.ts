@@ -761,7 +761,7 @@ function langInstalled(id: string): string | undefined {
 
 /** First run: the steps in order, each with its own button and a tick once done, instead
  * of an empty pane: set up Anvil (one password), the languages you work in, each on its
- * own Install, and the projects folder. */
+ * own Install, and a place to drop your projects. */
 export function welcome(root) {
   const box = el("div", "welcome");
   const logo = el("img");
@@ -777,7 +777,8 @@ export function welcome(root) {
     if (done) mark.append(icon("check"));
     else mark.textContent = String(n);
     const text = el("div", "step-text");
-    text.append(el("strong", null, title), el("small", null, what));
+    text.append(el("strong", null, title));
+    if (what) text.append(el("small", null, what));
     li.append(mark, text);
     if (act && !done) li.append(act);
     steps.append(li);
@@ -838,9 +839,16 @@ export function welcome(root) {
     .querySelector(".step-text")!
     .append(langs);
 
-  const add = el("button", "primary", "Add Folder…");
-  add.onclick = addAppsFolder;
-  step(3, false, "Add your projects folder", `Each project in it gets its own .${snap.tld} address.`, add);
+  // Dropped anywhere on the window (`addFolder`); the zone lights up while one is dragged.
+  const drop = el("div", "welcome-drop");
+  const choose = el("button", null, "Choose Folder…");
+  choose.onclick = chooseFolder;
+  drop.append(
+    el("strong", null, "Drop a project folder here"),
+    el("small", null, `One project or a folder of them; each gets its own .${snap.tld} address.`),
+    choose,
+  );
+  step(3, false, "Add your projects", "").querySelector(".step-text")!.append(drop);
   failed("folder");
   const create = el("button", "link", "or create a new application");
   create.onclick = () => late.openNewApp();
@@ -850,51 +858,51 @@ export function welcome(root) {
   root.replaceChildren(box);
 }
 
-// What the last Add Folder of Applications… added nothing for: a folder that is one
-// project itself (its kind), or one with no applications in it yet (null).
-let parked: { path: string; project: string | null } | null = null;
+// The folder the last add found no applications in yet.
+let parked: string | null = null;
 
-/** Add a folder of applications. One that is a project itself isn't added (its `vendor`,
- * `node_modules`… would become apps): a note offers adding it as one application. */
-export async function addAppsFolder() {
-  const path = await window.__TAURI__.dialog.open({ directory: true, title: "Every project inside this folder becomes an application" });
-  if (!path) return;
+/** Add a folder, chosen or dropped: a project is one application, selected (its `vendor`,
+ * `node_modules`… don't become apps); any other folder serves every project inside it. */
+export async function addFolder(path: string) {
   setupFailed = null;
   try {
     const r = await invoke("park_folder", { path });
-    parked = r.project || !r.apps ? { path, project: r.project } : null;
+    const name = r.project && (await invoke("link_folder", { path }));
+    parked = name || r.apps ? null : path;
     await call("state");
+    if (name) select(name);
+    return true;
   } catch (e) {
     if ($("#site .welcome")) {
       setupFailed = { step: "folder", msg: String(e) };
       welcome($("#site"));
     } else showError(String(e));
+    return false;
   }
 }
+
+/** Add Folder…: resolves to whether one was added. */
+export async function chooseFolder() {
+  const path = await window.__TAURI__.dialog.open({ directory: true, title: "Choose a project, or a folder of projects" });
+  return !!path && addFolder(path);
+}
+
+// A folder dragged onto the window: framed while over it (`.dropping`), each dropped one added.
+window.__TAURI__.webview?.getCurrentWebview().onDragDropEvent(async ({ payload: p }) => {
+  document.body.classList.toggle("dropping", p.type === "enter" || p.type === "over");
+  if (p.type === "drop") for (const path of p.paths ?? []) await addFolder(path);
+});
 
 /** The note for `parked`: on the welcome, or over the list. */
 function parkedNoteEl() {
   if (!parked) return null;
-  const { path, project } = parked;
   const note = el("div", "parked-note");
-  const text = project
-    ? `${tilde(path)} is one application (${kindLabel(project)}), not a folder of them.`
-    : `${tilde(path)} has no applications yet. Each folder you put in it becomes one.`;
-  const act = el("button", null, project ? "Add It as One Application" : "Create One…");
-  act.onclick = async () => {
-    if (!project) {
-      parked = null;
-      render();
-      return late.openNewApp();
-    }
-    try {
-      const name = await invoke("link_folder", { path });
-      parked = null;
-      await call("state");
-      select(name);
-    } catch (e) {
-      inlineError(act, String(e));
-    }
+  const text = `${tilde(parked)} has no applications yet. Each folder you put in it becomes one.`;
+  const act = el("button", null, "Create One…");
+  act.onclick = () => {
+    parked = null;
+    render();
+    late.openNewApp();
   };
   const close = el("button", "parked-close");
   close.append(icon("x"));
@@ -3471,29 +3479,13 @@ $("#open-processes").onclick = () => invoke("show_processes");
 
 // The sheet itself is newapp.ts.
 
-/** Serve one existing project folder. Resolves to whether one was added. */
-export async function addAppFolder() {
-  const path = await window.__TAURI__.dialog.open({ directory: true, title: "Choose a project folder" });
-  if (!path) return false;
-  try {
-    const name = await invoke("link_folder", { path });
-    await call("state");
-    select(name);
-    return true;
-  } catch (e) {
-    showError(String(e));
-    return false;
-  }
-}
-
 $("#add").onclick = async () => {
   if (mode === "services") return late.openAddService();
   const menu = await M.Menu.new({
     items: await Promise.all([
       M.MenuItem.new({ text: "New Application…", accelerator: "CmdOrCtrl+N", action: () => late.openNewApp() }),
       M.PredefinedMenuItem.new({ item: "Separator" }),
-      M.MenuItem.new({ text: "Add Folder of Applications…", action: addAppsFolder }),
-      M.MenuItem.new({ text: "Add Application Folder…", action: addAppFolder }),
+      M.MenuItem.new({ text: "Add Folder…", action: chooseFolder }),
     ]),
   });
   menu.popup();
@@ -3649,7 +3641,7 @@ function runAction(name) {
     if (mode === "services") late.openAddService();
     else late.openNewApp();
   } else if (name === "park") {
-    addAppsFolder();
+    chooseFolder();
   } else if (name === "reload") {
     $("#reload").click();
   } else if (name === "find") {

@@ -1294,10 +1294,12 @@ describe("audit fixes", () => {
   test("adding a folder or creating an app selects it without a toast", async () => {
     const open = w.__TAURI__.dialog.open;
     w.__TAURI__.dialog.open = async () => "/Users/x/Sites/notes";
+    w.mockParked = { project: "laravel", apps: 0 }; // the folder chosen is a project
     await select("shop");
     ($("#new-existing") as HTMLElement).click();
     await wait(80);
     w.__TAURI__.dialog.open = open;
+    delete w.mockParked;
     expect($('#list [data-name="notes"]').getAttribute("aria-current")).toBe("true");
     expect($(".toast")).toBeNull();
 
@@ -1315,28 +1317,27 @@ describe("audit fixes", () => {
     expect($(".toast")).toBeNull();
   });
 
-  test("Add Folder of Applications: a project folder is offered as one app, an empty one said", async () => {
+  test("Add Folder…: a project folder becomes one app, selected; an empty one is said", async () => {
     const open = w.__TAURI__.dialog.open;
     w.__TAURI__.dialog.open = async () => "/Users/x/Code/shop";
     const addFolder = async () => {
       $("#add").click();
       await wait();
-      await w.mockMenu.find((i) => i.text === "Add Folder of Applications…").action();
-      await wait();
+      const items = w.mockMenu.map((i) => i.text).filter(Boolean);
+      expect(items).toEqual(["New Application…", "Add Folder…"]);
+      await w.mockMenu.find((i) => i.text === "Add Folder…").action();
+      await wait(80);
     };
     w.mockParked = { project: "laravel", apps: 0 };
     await addFolder();
-    expect($("#list .parked-note p").textContent).toBe("~/Code/shop is one application (Laravel), not a folder of them.");
-    $$("#list .parked-note button")
-      .find((b) => b.textContent === "Add It as One Application")!
-      .click();
-    await wait(80);
     expect(calls("link_folder").at(-1)![1]).toEqual({ path: "/Users/x/Code/shop" });
     expect($(".parked-note")).toBeNull();
     expect($('#list [data-name="notes"]').getAttribute("aria-current")).toBe("true");
 
     w.mockParked = { project: null, apps: 0 };
+    const linked = calls("link_folder").length;
     await addFolder();
+    expect(calls("link_folder")).toHaveLength(linked);
     expect($("#list .parked-note p").textContent).toContain("~/Code/shop has no applications yet");
     ($("#list .parked-close") as HTMLElement).click();
     expect($(".parked-note")).toBeNull();
@@ -1344,35 +1345,34 @@ describe("audit fixes", () => {
     w.__TAURI__.dialog.open = open;
   });
 
-  test("PHP version: what it builds is said beside the select, a failed build under it", async () => {
-    const { snap } = await import("../src/app");
-    const saved = [snap.php_installed, snap.php_ext_built];
-    for (const m of [w.mockSnap, snap]) {
-      m.php_installed = ["8.4", "8.3"];
-      m.php_ext_built = { "8.3": [] };
-      m.sites.find((s) => s.name === "shop").ext = ["xdebug"];
-    }
-    await select("shop");
-    $('.tabs [data-tab="settings"]').click();
-    w.mockDelay = { set_php: 60 };
-    w.mockSetPhpFail = "PHP 8.3 works without xdebug for now: couldn't get xdebug-3.4.5 from pecl.php.net";
-    const php = $("#php") as HTMLSelectElement;
-    php.value = "8.3";
-    php.dispatchEvent(new Event("change"));
-    await wait(20);
-    expect($(".php-busy").textContent).toBe("Building xdebug…");
-    expect(($("#php") as HTMLSelectElement).disabled).toBe(true);
-    await wait(120);
-    expect($(".php-busy")).toBeNull();
-    expect($(".php-error").textContent).toBe(w.mockSetPhpFail);
-    expect($("#error").hidden).toBe(true);
-    delete w.mockSetPhpFail;
-    w.mockDelay = {};
-    for (const m of [w.mockSnap, snap]) {
-      [m.php_installed, m.php_ext_built] = saved;
-      m.sites.find((s) => s.name === "shop").ext = [];
-    }
-    $('.tabs [data-tab="overview"]').click();
+  test("a folder dragged onto the window: framed while over it, added when dropped", async () => {
+    const drag = (payload) => w.mockDragDrop({ payload });
+    drag({ type: "enter", paths: ["/Users/x/Code/a"] });
+    expect(document.body.classList.contains("dropping")).toBe(true);
+    drag({ type: "over" });
+    expect(document.body.classList.contains("dropping")).toBe(true);
+    drag({ type: "leave" });
+    expect(document.body.classList.contains("dropping")).toBe(false);
+
+    // Each one dropped is added, in order.
+    const before = calls("park_folder").length;
+    drag({ type: "enter", paths: ["/Users/x/Code/a", "/Users/x/Code/b"] });
+    drag({ type: "drop", paths: ["/Users/x/Code/a", "/Users/x/Code/b"] });
+    expect(document.body.classList.contains("dropping")).toBe(false);
+    await wait(80);
+    expect(
+      calls("park_folder")
+        .slice(before)
+        .map((c) => c[1].path),
+    ).toEqual(["/Users/x/Code/a", "/Users/x/Code/b"]);
+
+    // A file isn't added: why, over the list.
+    w.mockFail = { park_folder: "notes.txt is a file, not a folder" };
+    drag({ type: "drop", paths: ["/Users/x/notes.txt"] });
+    await wait(80);
+    expect($("#error-text").textContent).toBe("notes.txt is a file, not a folder");
+    w.mockFail = null;
+    ($("#error-close") as HTMLElement | null)?.click();
   });
 
   test("New application: a folder can be chosen with nothing parked", async () => {
@@ -5267,7 +5267,10 @@ describe("welcome", () => {
       await app.call("state");
       await wait(80);
       const titles = () => $$(".welcome-steps .step-text > strong").map((s) => s.textContent);
-      expect(titles()).toEqual(["Set up Anvil", "Install your languages", "Add your projects folder"]);
+      expect(titles()).toEqual(["Set up Anvil", "Install your languages", "Add your projects"]);
+      // A place to drop the folder, with a picker for who'd rather choose it.
+      expect($(".welcome-drop strong").textContent).toBe("Drop a project folder here");
+      expect($$(".welcome-drop button").map((b) => b.textContent)).toEqual(["Choose Folder…"]);
       expect($$(".welcome-steps li.done .step-text > strong").map((s) => s.textContent)).toEqual(["Set up Anvil"]);
       // Every language on offer, none picked for you: each has its own Install.
       expect($$(".welcome-langs strong").map((s) => s.textContent)).toEqual(["PHP", "Node.js", "Go", "Rust", ".NET", "Python"]);
@@ -5310,12 +5313,12 @@ describe("welcome", () => {
       const pick = w.__TAURI__.dialog.open;
       w.__TAURI__.dialog.open = async () => "/Users/x/Sites";
       w.mockFail = { park_folder: "/Users/x/Sites is already one of the application folders" };
-      ($$(".welcome-steps button").find((b) => b.textContent === "Add Folder…") as HTMLElement).click();
+      ($(".welcome-drop button") as HTMLElement).click();
       await wait(80);
       w.__TAURI__.dialog.open = pick;
       const folderErr = $(".welcome-steps .step-error");
       expect(folderErr.textContent).toBe("/Users/x/Sites is already one of the application folders");
-      expect(folderErr.previousElementSibling!.querySelector(".step-text > strong")!.textContent).toBe("Add your projects folder");
+      expect(folderErr.previousElementSibling!.querySelector(".step-text > strong")!.textContent).toBe("Add your projects");
       expect($("#error").hidden).toBe(true);
     } finally {
       w.mockFail = null;

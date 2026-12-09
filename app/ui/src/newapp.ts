@@ -1,7 +1,7 @@
 import {
   $,
-  addAppFolder,
   call,
+  chooseFolder,
   el,
   filterOf,
   filters,
@@ -242,7 +242,7 @@ function showForm(on: boolean) {
 }
 
 $("#new-existing").onclick = async () => {
-  if (await addAppFolder()) $("#new-app").close();
+  if (await chooseFolder()) $("#new-app").close();
 };
 $("#new-cancel").onclick = () => $("#new-app").close();
 $("#new-form").onsubmit = async (e) => {

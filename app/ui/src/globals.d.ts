@@ -16,6 +16,13 @@ interface TauriGlobal {
   dialog: any;
   window: any;
   app?: { getVersion(): Promise<string> };
+  webview?: {
+    getCurrentWebview(): {
+      onDragDropEvent(
+        handler: (e: { payload: { type: "enter" | "over" | "drop" | "leave"; paths?: string[] } }) => void,
+      ): Promise<() => void>;
+    };
+  };
 }
 
 interface Window {
