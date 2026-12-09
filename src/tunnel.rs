@@ -716,6 +716,12 @@ mod tests {
         let err = Shares::default().start(&cfg, &s, || {}).unwrap_err();
         assert_eq!(err.to_string(), why);
         drop(other);
+        // A process another test starts at that moment can keep a copy of the listener
+        // for an instant (until its exec): seen as a port held, free again a moment later.
+        let until = Instant::now() + Duration::from_secs(2);
+        while held(&cfg).is_some() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         assert_eq!(held(&cfg), None);
     }
 

@@ -1869,9 +1869,26 @@ tasks:
         let log = root.join("runs");
         fs::write(
             &php,
-            format!("#!/bin/sh\necho x >> {}\nexit 1\n", log.display()),
+            format!(
+                "#!/bin/sh\n[ -n \"$ANVIL_TEST_PROBE\" ] && exit 0\necho x >> {}\nexit 1\n",
+                log.display()
+            ),
         )
         .unwrap();
+        // Linux won't run a file a process still has open for writing (ETXTBSY): one just
+        // written can be, for an instant, by a process another test forks then.
+        let runnable = |script: &Path| {
+            for _ in 0..100 {
+                let probe = std::process::Command::new(script)
+                    .env("ANVIL_TEST_PROBE", "1")
+                    .status();
+                if !probe.is_err_and(|e| e.raw_os_error() == Some(26)) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        runnable(&php);
         let cache = root.join("cache");
         let runs = || fs::read_to_string(&log).map_or(0, |t| t.lines().count());
         assert_eq!(laravel_dev_commands_cached(&dir, &php, &cache), None);
@@ -1880,6 +1897,7 @@ tasks:
         // Another PHP binary retries.
         let other = root.join("php2");
         fs::copy(&php, &other).unwrap();
+        runnable(&other);
         assert_eq!(laravel_dev_commands_cached(&dir, &other, &cache), None);
         assert_eq!(runs(), 2);
         // A failure older than RETRY_FAILED is asked again.
