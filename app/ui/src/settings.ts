@@ -1528,8 +1528,19 @@ const SOFTWARE: Software[] = (<Software[]>[
     "https://tauri.app",
     "Bundled",
   ],
-  // Python, memcached and Imagick aren't on Windows yet; llvm-mingw is only there.
-]).filter(([name]) => (windows ? !["Python", "uv", "php-memcached", "libmemcached", "Imagick"].includes(name) : name !== "llvm-mingw"));
+  [
+    "Visual C++ runtime",
+    "Microsoft’s C/C++ runtime that PHP, MySQL and PostgreSQL load on Windows",
+    "Microsoft Visual Studio redistributable",
+    "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist",
+    "Bundled",
+  ],
+  // Python, memcached and Imagick aren't on Windows yet; llvm-mingw and the Visual C++ runtime are only there.
+]).filter(([name]) =>
+  windows
+    ? !["Python", "uv", "php-memcached", "libmemcached", "Imagick"].includes(name)
+    : !["llvm-mingw", "Visual C++ runtime"].includes(name),
+);
 
 const node = (tag: string, cls: string, ...kids: (Node | string)[]) => {
   const n = document.createElement(tag);

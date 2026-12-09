@@ -1613,15 +1613,70 @@ pub fn php_updates(releases: &PhpReleases) -> Vec<(String, String, String)> {
         .collect()
 }
 
+/// Microsoft's C/C++ runtime, which the Windows builds of PHP, MySQL and PostgreSQL load
+/// and a fresh Windows lacks. Anvil ships it in `redist` beside itself and puts a copy
+/// beside the program, as python.org does, unless Windows' own is as new: PHP refuses a
+/// runtime older than the one it was built with.
+pub fn vc_runtime_beside(dir: &Path) -> Result<()> {
+    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into()))
+        .join("System32");
+    let shipped = std::env::current_exe()?.with_file_name("redist");
+    vc_runtime_copy(dir, &system, &shipped)
+}
+
+const VC_RUNTIME: [&str; 3] = ["vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"];
+
+fn vc_runtime_copy(dir: &Path, system: &Path, shipped: &Path) -> Result<()> {
+    // One set, from one Visual Studio: Anvil's whole set when any of it is newer.
+    // Not shipped (a build of Anvil's own): the program says it doesn't start.
+    let newer = |a: &Path, b: &Path, d: &str| dll_version(&a.join(d)) > dll_version(&b.join(d));
+    if !VC_RUNTIME.iter().any(|d| newer(shipped, system, d)) {
+        return Ok(());
+    }
+    for d in VC_RUNTIME {
+        if newer(shipped, dir, d) {
+            fs::copy(shipped.join(d), dir.join(d))?;
+        }
+    }
+    Ok(())
+}
+
+/// A Windows DLL's file version, from its VS_FIXEDFILEINFO (found by its signature):
+/// major, minor, build, revision as one number that sorts as they do.
+fn dll_version(path: &Path) -> Option<u64> {
+    let b = fs::read(path).ok()?;
+    let at = b
+        .windows(4)
+        .position(|w| w == 0xFEEF04BDu32.to_le_bytes())?;
+    let word = |o: usize| {
+        Some(u32::from_le_bytes(
+            b.get(at + o..at + o + 4)?.try_into().ok()?,
+        ))
+    };
+    Some((u64::from(word(8)?) << 32) | u64::from(word(12)?))
+}
+
 /// A new PHP folder's `php` and server start, or it doesn't replace the one that does.
 fn php_runs(dir: &Path) -> Result<()> {
     for bin in [platform::exe("php"), PHP_SERVER.to_string()] {
-        let ok = platform::command(dir.join(&bin))
+        let out = platform::command(dir.join(&bin))
             .args(["-n", "-v"])
-            .output()
-            .is_ok_and(|o| o.status.success());
-        if !ok {
-            bail!("the new {bin} doesn't start");
+            .output();
+        if !out.as_ref().is_ok_and(|o| o.status.success()) {
+            // PHP's own reason, such as a C runtime older than the one it was built with.
+            let why = out.map_or(String::new(), |o| {
+                let text = String::from_utf8_lossy(if o.stderr.is_empty() {
+                    &o.stdout
+                } else {
+                    &o.stderr
+                })
+                .into_owned();
+                text.lines()
+                    .map(|l| l.trim().trim_end_matches(" in Unknown on line 0"))
+                    .find(|l| !l.is_empty())
+                    .map_or(String::new(), |l| format!(": {l}"))
+            });
+            bail!("the new {bin} doesn't start{why}");
         }
     }
     Ok(())
@@ -1811,6 +1866,7 @@ fn php_install_windows(cfg: &mut Config, minor: &str, list: &serde_json::Value) 
     println!("Installing PHP {full}…");
     replace_dir(&dir, |new| {
         fetch_tgz(&format!("{PHP_WINDOWS}{file}"), new, false, Some(sum))?;
+        vc_runtime_beside(new)?;
         php_runs(new)?;
         phpext::carry_own(&dir, new)?;
         let ini = dir.join("php.ini");
@@ -4199,6 +4255,53 @@ mod tests {
 
     fn with_added_ext(ini: &str) -> String {
         String::from_utf8(php_ini_with_added_ext(ini.as_bytes(), true)).unwrap()
+    }
+
+    /// A stand-in DLL: some bytes, then the VS_FIXEDFILEINFO of version `v` (14.44.35208.0).
+    fn fake_dll(path: &Path, v: [u16; 4]) {
+        let mut b = b"MZ some code".to_vec();
+        b.extend(0xFEEF04BDu32.to_le_bytes());
+        b.extend(0x10000u32.to_le_bytes());
+        for w in [(v[0], v[1]), (v[2], v[3])] {
+            b.extend(((u32::from(w.0) << 16) | u32::from(w.1)).to_le_bytes());
+        }
+        fs::write(path, b).unwrap();
+    }
+
+    #[test]
+    fn the_vc_runtime_goes_beside_a_program_unless_windows_has_one_as_new() {
+        let t = tempfile::tempdir().unwrap();
+        let [system, shipped, php, mysql] = ["sys", "redist", "php", "mysql"].map(|d| {
+            fs::create_dir(t.path().join(d)).unwrap();
+            t.path().join(d)
+        });
+        for dll in VC_RUNTIME {
+            fake_dll(&shipped.join(dll), [14, 44, 35208, 0]);
+        }
+        let version = |p: &Path| dll_version(p).map(|v| (v >> 48, (v >> 32) & 0xffff));
+        assert_eq!(version(&shipped.join("msvcp140.dll")), Some((14, 44)));
+        // A fresh Windows: Anvil's runtime beside the program.
+        vc_runtime_copy(&php, &system, &shipped).unwrap();
+        assert_eq!(version(&php.join("vcruntime140_1.dll")), Some((14, 44)));
+        // An older one (PHP would refuse 14.39): Anvil's whole set, over an older copy.
+        for dll in VC_RUNTIME {
+            fake_dll(&system.join(dll), [14, 39, 33321, 0]);
+        }
+        fake_dll(&mysql.join("vcruntime140.dll"), [14, 30, 0, 0]);
+        vc_runtime_copy(&mysql, &system, &shipped).unwrap();
+        assert_eq!(version(&mysql.join("vcruntime140.dll")), Some((14, 44)));
+        assert_eq!(version(&mysql.join("msvcp140.dll")), Some((14, 44)));
+        // Windows' own is as new or newer: it stays the one loaded.
+        let pg = t.path().join("pg");
+        fs::create_dir(&pg).unwrap();
+        for dll in VC_RUNTIME {
+            fake_dll(&system.join(dll), [14, 50, 1, 0]);
+        }
+        vc_runtime_copy(&pg, &system, &shipped).unwrap();
+        // Not shipped (Anvil built at home): nothing to copy, no error.
+        fs::remove_dir_all(&system).unwrap();
+        vc_runtime_copy(&pg, &system, &t.path().join("none")).unwrap();
+        assert_eq!(fs::read_dir(&pg).unwrap().count(), 0);
     }
 
     #[test]

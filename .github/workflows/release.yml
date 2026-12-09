@@ -172,6 +172,19 @@ jobs:
           npm install --global pnpm@12.14.0
           pnpm install --frozen-lockfile
 
+      # Microsoft's C/C++ runtime, which PHP, MySQL and PostgreSQL's Windows builds load
+      # and a fresh Windows lacks: shipped in redist\, copied beside them by Anvil
+      # (vc_runtime_beside). Visual Studio's redist folder, newest toolset.
+      - name: Collect the Visual C++ runtime
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $ver = Get-ChildItem "$vs\VC\Redist\MSVC" -Directory | Where-Object Name -match '^\d+(\.\d+)+$' | Sort-Object { [version]$_.Name } | Select-Object -Last 1
+          $crt = Get-ChildItem "$($ver.FullName)\x64" -Directory -Filter 'Microsoft.VC*.CRT' | Select-Object -First 1
+          New-Item -ItemType Directory -Force app/redist | Out-Null
+          foreach ($d in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') { Copy-Item "$($crt.FullName)\$d" app/redist/ -ErrorAction Stop }
+          Get-ChildItem app/redist | Format-Table Name, Length, @{ n = 'Version'; e = { $_.VersionInfo.FileVersion } }
+
       # The CLI first (bundle-cli.sh, which tauri.cli.conf.json would run through
       # cmd.exe), then the per-user NSIS installer with anvil.exe next to
       # anvil-app.exe. createUpdaterArtifacts signs the installer itself: the
@@ -186,7 +199,7 @@ jobs:
           TAURI_ENV_TARGET_TRIPLE=x86_64-pc-windows-msvc sh app/bundle-cli.sh
           cd app
           cargo tauri build --target x86_64-pc-windows-msvc --bundles nsis --config tauri.cli.conf.json \
-            --config '{"build":{"beforeBuildCommand":{"script":"pnpm build","cwd":"ui"}},"bundle":{"createUpdaterArtifacts":true}}'
+            --config '{"build":{"beforeBuildCommand":{"script":"pnpm build","cwd":"ui"}},"bundle":{"createUpdaterArtifacts":true,"resources":["redist/*"]}}'
 
       - name: Collect assets
         run: |
@@ -196,6 +209,7 @@ jobs:
           stage="anvil-$VERSION-x86_64-pc-windows-msvc"
           mkdir -p "$stage"
           cp app/binaries/anvil-x86_64-pc-windows-msvc.exe "$stage/anvil.exe"
+          cp -r app/redist "$stage/redist"
           cp LICENSE README.md CHANGELOG.md "$stage/"
           7z a -tzip "dist/$stage.zip" "$stage" > /dev/null
           ls -l dist

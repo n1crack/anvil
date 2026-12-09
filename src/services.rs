@@ -2513,6 +2513,9 @@ pub fn launch(cfg: &Config, id: &str) -> Result<Child> {
         .create(true)
         .append(true)
         .open(log_file(id))?;
+    if cfg!(windows) && matches!(kind, "mysql" | "postgres") {
+        crate::vc_runtime_beside(&dir(kind, &version(cfg, id)).join("bin"))?;
+    }
     init(cfg, kind, id, &log)?;
     let mut child = command(cfg, id)
         .stdin(Stdio::null())
