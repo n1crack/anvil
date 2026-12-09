@@ -5299,6 +5299,40 @@ describe("motion", () => {
     expect($("#power").title).toBe("Web server and local domains for all your applications");
   });
 
+  test("the pill's own Start and Restart say Starting… until they answer, and its poll asks one snapshot at a time", async () => {
+    const app = await import("../src/app");
+    const pill = () => [$("#power").dataset.on, $("#power-label").textContent];
+    try {
+      w.mockSnap.running = false;
+      await app.call("state");
+      expect(pill()).toEqual(["false", "Stopped"]);
+      w.mockDelay = { set_running: 200 };
+      $("#power").click();
+      await wait(50);
+      expect(pill()).toEqual(["starting", "Starting…"]);
+      await wait(250);
+      expect(pill()).toEqual(["true", "Serving"]);
+      $("#power").click();
+      await wait();
+      (w.mockMenu as any[]).find((i) => i.text === "Restart").action();
+      await wait(50);
+      expect(pill()).toEqual(["starting", "Starting…"]);
+      await wait(250);
+      expect(pill()).toEqual(["true", "Serving"]);
+      // While the web server starts, a snapshot that waits (on a restart) isn't asked again meanwhile.
+      w.mockSnap.starting = true;
+      await app.call("state");
+      w.mockDelay = { state: 300 };
+      const asked = calls("state").length;
+      await Promise.all([app.followStart(), app.followStart()]);
+      expect(calls("state").length).toBe(asked + 1);
+    } finally {
+      w.mockDelay = {};
+      Object.assign(w.mockSnap, { running: true, starting: false });
+      await app.call("state");
+    }
+  });
+
   test("reduced motion stops animations but not spinners", () => {
     const css = readFileSync(resolve(import.meta.dirname, "../style.css"), "utf8");
     const reduce = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));

@@ -859,6 +859,9 @@ const mockHandle = (cmd, a) => {
     case "worktree_rewrite":
       if (window.mockRewriteFail) throw window.mockRewriteFail;
       return mockSnap;
+    case "set_running":
+      mockSnap.running = a.on;
+      return mockSnap;
     case "add_alias":
     case "set_group":
       if (window.mockAskFail) throw window.mockAskFail;

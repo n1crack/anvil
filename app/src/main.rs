@@ -612,7 +612,7 @@ fn snapshot(app: &App) -> Res<Snapshot> {
 /// `running` is asked on every poll. Meanwhile the server counts as stopped, and starting.
 fn start(app: &App, cfg: &Config) {
     let _one = anvil::lock(&app.restarting);
-    app.starting.store(true, Ordering::SeqCst);
+    let _starting = Starting::new(&app.starting);
     // The config as it is now: a restart that waited here (behind a PHP extension's build,
     // say) holds an older one, and would serve it over a newer restart's.
     let now = anvil::load();
@@ -629,7 +629,23 @@ fn start(app: &App, cfg: &Config) {
         }
         Err(e) => *anvil::lock(&app.error) = Some(err(e)),
     }
-    app.starting.store(false, Ordering::SeqCst);
+}
+
+/// `App::starting` set while held, and cleared on every way out, a panic's too: the
+/// window's pill would otherwise say "Starting…" and ignore clicks for good.
+struct Starting<'a>(&'a AtomicBool);
+
+impl<'a> Starting<'a> {
+    fn new(flag: &'a AtomicBool) -> Self {
+        flag.store(true, Ordering::SeqCst);
+        Starting(flag)
+    }
+}
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 fn stop(app: &App) {
@@ -6231,7 +6247,7 @@ fn main() {
                 tauri::async_runtime::spawn_blocking(move || {
                     let state = handle.state::<App>();
                     // The window's first look says the server is starting, not stopped.
-                    state.starting.store(true, Ordering::SeqCst);
+                    let launching = Starting::new(&state.starting);
                     // What a crashed Anvil left running stops first; then a fresh Anvil
                     // shows only this run's output, as a new terminal would.
                     anvil::services::migrate_files(&cfg);
@@ -6257,6 +6273,9 @@ fn main() {
                             std::thread::sleep(std::time::Duration::from_secs(3600));
                         }
                     });
+                    // Not kept past here: it would clear the flag under a restart begun
+                    // later. `start` sets it again.
+                    drop(launching);
                     start(&state, &cfg);
                     // The CLI and agents reach Anvil here; without it the app still works.
                     match anvil::control::bind() {
@@ -6421,6 +6440,22 @@ fn main() {
 mod tests {
 
     use super::*;
+
+    #[test]
+    fn the_web_server_is_starting_only_while_a_start_runs_a_panic_included() {
+        let flag = AtomicBool::new(false);
+        {
+            let _starting = Starting::new(&flag);
+            assert!(flag.load(Ordering::SeqCst));
+        }
+        assert!(!flag.load(Ordering::SeqCst));
+        let panicked = std::panic::catch_unwind(|| {
+            let _starting = Starting::new(&flag);
+            panic!("a start that panics");
+        });
+        assert!(panicked.is_err());
+        assert!(!flag.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn a_crash_notifies_once() {

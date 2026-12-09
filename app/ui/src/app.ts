@@ -322,17 +322,25 @@ async function loadSetup() {
 
 const powerTitle = $("#power").title;
 
-/** `listSame`: nothing the rows show changed since they were drawn, so they stay as they are. */
-export function render(listSame = false) {
-  showError(snap.error, "snapshot");
+let powerStarting = false; // the pill's own Start or Restart on its way
 
+/** The header's pill: Starting… (amber) while the web server starts, its own Start or
+ * Restart included, until that answers. */
+function drawPower() {
   const power = $("#power");
-  power.dataset.on = snap.starting ? "starting" : snap.running;
+  const starting = snap.starting || powerStarting;
+  power.dataset.on = starting ? "starting" : snap.running;
   power.title = snap.downloading ? "Downloading the web server…" : powerTitle;
   // Serving, it opens a menu; stopped, a click just starts.
   if (snap.running) power.setAttribute("aria-haspopup", "menu");
   else power.removeAttribute("aria-haspopup");
-  $("#power-label").textContent = snap.starting ? "Starting…" : snap.running ? "Serving" : "Stopped";
+  $("#power-label").textContent = starting ? "Starting…" : snap.running ? "Serving" : "Stopped";
+}
+
+/** `listSame`: nothing the rows show changed since they were drawn, so they stay as they are. */
+export function render(listSame = false) {
+  showError(snap.error, "snapshot");
+  drawPower();
 
   const was = selected;
   if (!snap.sites.some((s) => s.name === selected)) selected = snap.sites[0]?.name;
@@ -3382,10 +3390,19 @@ function servedCount() {
   return snap.sites.filter((s) => !s.linked || !parked.has(s.path)).length;
 }
 
-// While the web server starts (a first launch downloads it), the pill follows it.
-setInterval(() => {
-  if (snap?.starting && shown()) void call("state", undefined, { skipSame: true });
-}, 1500);
+// While the web server starts (a first launch downloads it), the pill follows it: one
+// snapshot at a time, as one can wait on a restart.
+let powerAsked = false; // that snapshot on its way
+export async function followStart() {
+  if (powerAsked || !snap?.starting || !shown()) return;
+  powerAsked = true;
+  try {
+    await call("state", undefined, { skipSame: true });
+  } finally {
+    powerAsked = false;
+  }
+}
+setInterval(followStart, 1500);
 
 // Stopped: one click starts. Serving: a menu with what is served, Restart and Stop.
 // Starting: nothing to do yet.
@@ -3394,7 +3411,11 @@ $("#power").onclick = async (e) => {
   const btn = e.currentTarget;
   const run = async (on) => {
     btn.disabled = true;
+    powerStarting = on;
+    drawPower();
     await call("set_running", { on });
+    powerStarting = false;
+    drawPower();
     btn.disabled = false;
   };
   if (!snap.running) return run(true);
