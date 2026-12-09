@@ -2502,11 +2502,18 @@ fn caddyfile_for(cfg: &Config, sites: &[Site], proxy: bool, tunnels: bool) -> St
         );
         // The mail catcher's env as FastCGI params: no pool of its own needed, and
         // PHP-FPM and Windows' php-cgi read them alike (Laravel: `$_SERVER` over `.env`).
-        // So is the browser bridge's switch, which the pool-wide prepend reads: set with the
-        // bridge's lines, so a tunnel's request has it empty (`browser::local_only`).
+        // So are the browser bridge's switch, which the pool-wide prepend reads, and the
+        // dump log: set with Anvil's own lines, so a tunnel's request has them empty
+        // (`browser::local_only`). The dump log's first, ahead of the bridge's routes.
         let mut params = mail::env(cfg, site);
         let octane = processes::octane_row(cfg, site).and_then(|p| p.port);
-        let mut own = String::new();
+        let dump_log = dumps::on(site)
+            .then(|| caddy_path(&dumps::file(&site.name)))
+            .filter(|p| !p.contains(['"', '\\', '\n', '\r']));
+        let mut own = match &dump_log {
+            Some(p) => format!("\tvars anvil_dumps \"{p}\"\n"),
+            None => String::new(),
+        };
         if browser::on(site) {
             own += "\tvars anvil_inject 1\n";
             own += &browser::site_lines(&site.name);
@@ -2518,11 +2525,8 @@ fn caddyfile_for(cfg: &Config, sites: &[Site], proxy: bool, tunnels: bool) -> St
             own += &browser::doc_route(port, proxy && browser::on(site), false);
         }
         s += &browser::local_only(&own, "", tunnel(site, &names));
-        if dumps::on(site) {
-            let p = caddy_path(&dumps::file(&site.name));
-            if !p.contains(['"', '\\', '\n', '\r']) {
-                params.push(("ANVIL_DUMPS".into(), p));
-            }
+        if dump_log.is_some() {
+            params.push(("ANVIL_DUMPS".into(), "{vars.anvil_dumps}".into()));
         }
         let mut inner: String = params
             .iter()
@@ -5077,11 +5081,16 @@ mod tests {
         shop.kind = "laravel".into();
         shop.dumps = true;
         let cfg = Config::default();
-        let want = format!(
-            "\t\tenv ANVIL_DUMPS \"{}\"\n",
+        let out = caddyfile(&cfg, &[shop.clone()]);
+        let set = format!(
+            "\tvars anvil_dumps \"{}\"\n",
             caddy_path(&dumps::file("shop"))
         );
-        assert!(caddyfile(&cfg, &[shop.clone()]).contains(&want));
+        assert!(out.contains(&set), "{out}");
+        assert!(
+            out.contains("\t\tenv ANVIL_DUMPS \"{vars.anvil_dumps}\"\n"),
+            "{out}"
+        );
         let mut off = shop.clone();
         off.dumps = false;
         assert!(!caddyfile(&cfg, &[off]).contains("ANVIL_DUMPS"));
@@ -5091,7 +5100,8 @@ mod tests {
         // A quote in the log's path stays out of the Caddyfile.
         // SAFETY: as above.
         unsafe { std::env::set_var("ANVIL_HOME", dir.path().join("q\"home")) };
-        assert!(!caddyfile(&cfg, &[shop.clone()]).contains("ANVIL_DUMPS"));
+        let out = caddyfile(&cfg, &[shop.clone()]);
+        assert!(!out.contains("ANVIL_DUMPS") && !out.contains("anvil_dumps"));
     }
 
     #[test]
@@ -6526,6 +6536,10 @@ mod tests {
         unsafe { std::env::set_var("ANVIL_HOME", home.path()) };
         let mut shop = site("shop", "/s/shop/public", Some("8.4"));
         (shop.kind, shop.browser, shop.secure) = ("laravel".into(), true, true);
+        // Its dump log too: what a visitor sends never reaches a log agents read.
+        let vendor = home.path().join("shop");
+        fs::create_dir_all(vendor.join("vendor/symfony/var-dumper")).unwrap();
+        (shop.path, shop.dumps) = (vendor, true);
         let mut rust = site("tracker", "/s/tracker", None);
         (rust.kind, rust.port, rust.rebuild) = ("rust".into(), Some(41005), true);
         rust.browser = true;
@@ -6572,12 +6586,22 @@ mod tests {
             }
             assert_eq!(outside.contains("\thandle /__anvil/up {\n"), up, "{b}");
             assert!(!outside.contains("vars anvil_inject"), "{b}");
+            assert!(!outside.contains("vars anvil_dumps"), "{b}");
         }
         let b = block(&shop);
         assert!(b.contains("\t\thandle /__anvil/e {\n") && b.contains("\t\tvars anvil_inject 1\n"));
-        // PHP reads the switch from what the route set: nothing, through a tunnel.
+        assert!(
+            b.contains("\troute @anvil_local {\n\t\tvars anvil_dumps \""),
+            "{b}"
+        );
+        // PHP reads the switch and the dump log from what the route set: nothing, through
+        // a tunnel.
         assert!(
             b.contains("\t\tenv ANVIL_INJECT \"{vars.anvil_inject}\"\n"),
+            "{b}"
+        );
+        assert!(
+            b.contains("\t\tenv ANVIL_DUMPS \"{vars.anvil_dumps}\"\n"),
             "{b}"
         );
         let b = block(&rust);

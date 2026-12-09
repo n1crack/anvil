@@ -253,12 +253,13 @@ pub fn reload_lines(site: &str) -> String {
     )
 }
 
-/// A site block's lines of Anvil's own (the bridge's, reload's, PHP's `anvil_inject`) for
-/// this computer's requests only, when Share's tunnels reach the block at `tunnel`
-/// (`tunnel::port`): a visitor's request, which arrives there, gets a 404 at every
-/// /__anvil/ path and goes past the lines, so its page gets no script and nothing it sends
-/// reaches a log agents read. `up` (the `apps::UP` handle, or none) is for everyone: the
-/// page a visitor gets while the app builds asks it when to reload, and it only answers.
+/// A site block's lines of Anvil's own (the bridge's, reload's, PHP's `anvil_inject` and
+/// `anvil_dumps`) for this computer's requests only, when Share's tunnels reach the block
+/// at `tunnel` (`tunnel::port`): a visitor's request, which arrives there, gets a 404 at
+/// every /__anvil/ path and goes past the lines, so its page gets no script and nothing it
+/// sends reaches the browser log or the dump log. The request log still records it, as
+/// it does every request. `up` (the `apps::UP` handle, or none) is for everyone: the page
+/// a visitor gets while the app builds asks it when to reload, and it only answers.
 pub fn local_only(lines: &str, up: &str, tunnel: Option<u16>) -> String {
     let Some(port) = tunnel else {
         return format!("{lines}{up}");
