@@ -295,8 +295,15 @@ fn serve<S: Read + Write + Copy>(conn: S) -> io::Result<()> {
         io::copy(&mut body, &mut w)?;
         return Ok(());
     }
+    // A form's answer never gets reload's: after a save the browser would ask to send the
+    // form again.
     let named: Vec<String> = values(&req, "x-anvil-scripts").collect();
-    let mut inject = Inject::new(crate::browser::tags(&named.join(" ")), https, &host);
+    let named = (!named.is_empty()).then(|| {
+        let words = named.iter().flat_map(|v| v.split_whitespace());
+        let kept: Vec<&str> = words.filter(|w| *w != "r" || method == "GET").collect();
+        kept.join(" ")
+    });
+    let mut inject = Inject::new(crate::browser::tags(named.as_deref()), https, &host);
     let mut buf = vec![0u8; 16384];
     // The head goes with the page's first bytes, so a `<meta>` policy there still says so.
     let mut head = Some(h);
@@ -783,29 +790,30 @@ mod tests {
     }
 
     /// Caddy names the scripts (`doc_route`): reload's alone, both (reload's first), or,
-    /// named none, the bridge's as before. The app never sees which.
+    /// with no header, the bridge's as before. A form's answer never gets reload's, and
+    /// named reload's alone, gets none. The app never sees which.
     #[test]
     fn it_puts_in_the_scripts_caddy_names_and_never_passes_that_on() {
-        let (a, r) = (crate::browser::tag(), crate::browser::tags("r"));
+        let (a, r) = (crate::browser::tag(), crate::browser::tags(Some("r")));
         assert!(r.starts_with(r#"<script src="/__anvil/r.js?v="#), "{r}");
         assert!(!r.contains("a.js"), "{r}");
-        for (named, want) in [
-            ("r", r.clone()),
-            ("a r", format!("{r}{a}")),
-            ("", a.clone()),
+        for (method, named, want) in [
+            ("GET", Some("r"), r.clone()),
+            ("GET", Some("a r"), format!("{r}{a}")),
+            ("GET", None, a.clone()),
+            ("POST", Some("a r"), a.clone()),
+            ("POST", Some("r"), String::new()),
+            ("POST", None, a.clone()),
         ] {
             let (port, seen) = app(
                 &[b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 13\r\n\r\n<head></head>"],
                 Duration::ZERO,
             );
-            let extra = match named {
-                "" => String::new(),
-                n => format!("{SCRIPTS}: {n}\r\n"),
-            };
-            let out = text(&ask(get(port, &extra)));
+            let extra = named.map_or(String::new(), |n| format!("{SCRIPTS}: {n}\r\n"));
+            let out = text(&ask(get(port, &extra).replacen("GET", method, 1)));
             assert!(
                 out.ends_with(&format!("\r\n\r\n<head>{want}</head>")),
-                "{named}: {out}"
+                "{method} {named:?}: {out}"
             );
             let got = seen.recv_timeout(Duration::from_secs(5)).unwrap();
             assert!(!got.to_ascii_lowercase().contains("x-anvil"), "{got}");

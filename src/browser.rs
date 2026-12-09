@@ -95,12 +95,12 @@ pub fn tag() -> String {
 }
 
 /// The tags the proxy puts in a page for the scripts `doc_route` named (`a`: the bridge's,
-/// `r`: reload's); none named, the bridge's. `r.js` goes first, so it keeps the page's own
-/// `fetch`, not the bridge's.
-pub fn tags(named: &str) -> String {
-    if named.trim().is_empty() {
+/// `r`: reload's); with no header (`None`), the bridge's. `r.js` goes first, so it keeps
+/// the page's own `fetch`, not the bridge's.
+pub fn tags(named: Option<&str>) -> String {
+    let Some(named) = named else {
         return tag();
-    }
+    };
     let has = |s: &str| named.split_whitespace().any(|w| w == s);
     let mut t = String::new();
     if has("r") {
