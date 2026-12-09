@@ -2810,7 +2810,7 @@ async fn log_clear(site: String, source: String) -> Res<()> {
 async fn log_open(site: String, source: String) -> Res<()> {
     with_site(site, move |s| {
         let log = log_path(&s, &source)?;
-        anvil::run(&mut if cfg!(target_os = "macos") {
+        anvil::run_said(&mut if cfg!(target_os = "macos") {
             anvil::platform::open_with("Console", log)
         } else {
             anvil::platform::open(log)
@@ -2834,7 +2834,7 @@ async fn open_in_editor(site: String, path: String, line: u32) -> Res<()> {
             std::thread::spawn(move || child.wait());
             return Ok(());
         }
-        anvil::run(&mut anvil::platform::open_with(&editor, &file))
+        anvil::run_said(&mut anvil::platform::open_with(&editor, &file))
     })
     .await
 }
@@ -3113,7 +3113,7 @@ fn create_log(name: String, from: u64) -> Res<anvil::logs::Text> {
 #[tauri::command(async)]
 fn create_reveal(name: String) -> Res<()> {
     anvil::validate::new_app_name(&name).map_err(err)?;
-    anvil::run(&mut anvil::platform::reveal(&anvil::create::log_file(
+    anvil::run_said(&mut anvil::platform::reveal(&anvil::create::log_file(
         &name,
     )))
     .map_err(err)
@@ -3815,7 +3815,7 @@ fn open_service(id: String, what: String) -> Res<()> {
     if !path.exists() {
         return Err(format!("Nothing there yet — start {id} first"));
     }
-    anvil::run(&mut anvil::platform::open(path)).map_err(err)
+    anvil::run_said(&mut anvil::platform::open(path)).map_err(err)
 }
 
 /// Databases, keys or messages in a running service.
@@ -3855,7 +3855,7 @@ async fn service_data(
 fn db_open(name: String, database: Option<String>) -> Res<()> {
     let cfg = anvil::load().map_err(err)?;
     let url = anvil::dbviewer::url(&cfg, &name, database.as_deref()).map_err(err)?;
-    anvil::run(&mut anvil::platform::open(url)).map_err(err)
+    anvil::run_said(&mut anvil::platform::open(url)).map_err(err)
 }
 
 /// Open a service (or one of its databases) in an installed database app.
@@ -3868,7 +3868,7 @@ fn open_in_client(id: String, client: String, database: Option<String>) -> Res<(
         return Err(format!("{client} isn't installed"));
     }
     let url = anvil::databases::url(&cfg, &id, database.as_deref()).map_err(err)?;
-    anvil::run(&mut anvil::platform::open_with(&client, url)).map_err(err)
+    anvil::run_said(&mut anvil::platform::open_with(&client, url)).map_err(err)
 }
 
 #[tauri::command(async)]
@@ -4090,7 +4090,7 @@ fn menu_origin(window: tauri::WebviewWindow) -> (i32, i32) {
 fn open_url(url: String) -> Res<()> {
     let tld = anvil::load().map(|c| c.tld).unwrap_or_default();
     anvil::validate::link(&url, &tld).map_err(err)?;
-    anvil::run(&mut anvil::platform::open(url)).map_err(err)
+    anvil::run_said(&mut anvil::platform::open(url)).map_err(err)
 }
 
 /* ---------- Settings ---------- */
@@ -5069,7 +5069,7 @@ fn performance() -> Res<Performance> {
 
 #[tauri::command(async)]
 fn open_config_dir() -> Res<()> {
-    anvil::run(&mut anvil::platform::open(anvil::home())).map_err(err)
+    anvil::run_said(&mut anvil::platform::open(anvil::home())).map_err(err)
 }
 
 /// Opens the folder for the user's own extensions of PHP `version`.
@@ -5077,7 +5077,7 @@ fn open_config_dir() -> Res<()> {
 fn open_php_ext_dir(version: String) -> Res<()> {
     let dir = anvil::phpext::own_dir(&version);
     std::fs::create_dir_all(&dir).map_err(|e| err(e.into()))?;
-    anvil::run(&mut anvil::platform::open(dir)).map_err(err)
+    anvil::run_said(&mut anvil::platform::open(dir)).map_err(err)
 }
 
 #[tauri::command(async)]
@@ -5299,7 +5299,7 @@ async fn app_ext(handle: AppHandle, site: String, name: String, on: bool) -> Res
 /// Opens Apple's installer for the Xcode Command Line Tools, which OPcache builds with.
 #[tauri::command(async)]
 fn xcode_tools_install() -> Res<()> {
-    anvil::run(anvil::platform::command("xcode-select").arg("--install")).map_err(err)
+    anvil::run_said(anvil::platform::command("xcode-select").arg("--install")).map_err(err)
 }
 
 #[tauri::command(async)]
@@ -5509,7 +5509,7 @@ fn open(site: String, target: String) -> Res<()> {
         }
         other => return Err(format!("Unknown target {other}")),
     };
-    anvil::run(&mut cmd).map_err(err)
+    anvil::run_said(&mut cmd).map_err(err)
 }
 
 /// The site's favicon as a data URL, so the webview never needs file access.

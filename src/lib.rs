@@ -973,12 +973,7 @@ pub(crate) fn platform() -> Result<(&'static str, &'static str)> {
 /// Runs `cmd` to the end, its output going where Anvil's goes. An error names the program
 /// only: its arguments (a temp script, a URL, a dozen flags) are noise to the reader.
 pub fn run(cmd: &mut Command) -> Result<()> {
-    let prog = Path::new(cmd.get_program());
-    let name = prog
-        .file_name()
-        .unwrap_or(prog.as_os_str())
-        .to_string_lossy();
-    let name = name.into_owned();
+    let name = program(cmd);
     let status = cmd
         .status()
         .with_context(|| format!("couldn't run {name}"))?;
@@ -986,6 +981,40 @@ pub fn run(cmd: &mut Command) -> Result<()> {
         bail!("{name} failed ({status})");
     }
     Ok(())
+}
+
+/// `run` for a program whose stderr would be lost (the app has no terminal): a failure
+/// says its last line, "open failed: <why>". The stderr goes to a file, not a pipe: an
+/// app the program starts may hold what it inherited open long after it is done.
+pub fn run_said(cmd: &mut Command) -> Result<()> {
+    use std::io::{Read, Seek};
+    let name = program(cmd);
+    let mut err = tempfile::tempfile()?;
+    let status = cmd
+        .stderr(err.try_clone()?)
+        .status()
+        .with_context(|| format!("couldn't run {name}"))?;
+    if status.success() {
+        return Ok(());
+    }
+    let mut said = Vec::new();
+    err.rewind()?;
+    err.read_to_end(&mut said)?;
+    match String::from_utf8_lossy(&said)
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty())
+    {
+        Some(line) => bail!("{name} failed: {line}"),
+        None => bail!("{name} failed ({status})"),
+    }
+}
+
+/// The file name of `cmd`'s program, which its errors name.
+fn program(cmd: &Command) -> String {
+    let prog = Path::new(cmd.get_program());
+    let name = prog.file_name().unwrap_or(prog.as_os_str());
+    name.to_string_lossy().into_owned()
 }
 
 /// Runs a shell `script` as root, after macOS asks for the password with `prompt`. The
@@ -1101,7 +1130,7 @@ fn run_sh_file(script: &str, prompt: &str, applescript: &str) -> Result<()> {
 fn admin_error(stderr: &str) -> String {
     let s = stderr.trim();
     if s.ends_with("(-128)") || s.contains("User canceled") {
-        return "The password prompt was canceled.".into();
+        return PROMPT_CANCELED.into();
     }
     let s = s.split_once("execution error: ").map_or(s, |(_, t)| t);
     s.rsplit_once(" (")
@@ -2723,20 +2752,38 @@ pub fn trust() -> Result<()> {
     }
     if cfg!(windows) {
         // The user's own Root store: no administrator, Windows asks in a dialog.
-        return run(platform::command("certutil")
-            .args(["-user", "-addstore", "Root"])
-            .arg(root));
+        return run_said(
+            platform::command("certutil")
+                .args(["-user", "-addstore", "Root"])
+                .arg(root),
+        );
     }
     // ponytail: Linux (update-ca-certificates / NSS) comes with the Linux port.
     if !cfg!(target_os = "macos") {
         bail!("{LINUX_NOT_YET}");
     }
     let keychain = user_home().join("Library/Keychains/login.keychain-db");
-    run(crate::platform::command("security")
-        .args(["add-trusted-cert", "-r", "trustRoot", "-k"])
-        .arg(keychain)
-        .arg(root))
+    run_said(
+        crate::platform::command("security")
+            .args(["add-trusted-cert", "-r", "trustRoot", "-k"])
+            .arg(keychain)
+            .arg(root),
+    )
+    .map_err(trust_error)
 }
+
+/// A `security` failure as said to the user: macOS's Certificate Trust Settings prompt
+/// canceled ("…: The authorization was canceled by the user.") in the words of a canceled
+/// administrator step.
+fn trust_error(e: anyhow::Error) -> anyhow::Error {
+    if e.to_string().to_lowercase().contains("cancel") {
+        return anyhow::anyhow!("{PROMPT_CANCELED}");
+    }
+    e
+}
+
+/// A password prompt the user said no to.
+const PROMPT_CANCELED: &str = "The password prompt was canceled.";
 
 /// What still stands between a fresh Mac and working `https://<app>.<tld>` addresses.
 #[derive(Serialize)]
@@ -4399,6 +4446,31 @@ mod tests {
             e.starts_with("couldn't run such-tool: ") && !e.contains("flag"),
             "{e}"
         );
+    }
+
+    #[test]
+    #[cfg(unix)] // /bin/sh
+    fn a_failed_app_command_says_its_last_stderr_line() {
+        let sh = |script: &str| run_said(Command::new("/bin/sh").args(["-c", script]));
+        let e = sh("echo first >&2; echo ' no app for it ' >&2; echo >&2; exit 1").unwrap_err();
+        assert_eq!(format!("{e:#}"), "sh failed: no app for it");
+        assert_eq!(
+            format!("{:#}", sh("exit 4").unwrap_err()),
+            "sh failed (exit status: 4)"
+        );
+        assert!(sh("echo fine >&2").is_ok());
+        // What the program started keeps its stderr: the answer doesn't wait for it.
+        let at = std::time::Instant::now();
+        assert!(sh("sleep 5 >&2 & exit 1").is_err());
+        assert!(at.elapsed() < std::time::Duration::from_secs(3));
+        // macOS's Certificate Trust Settings prompt, canceled.
+        let said = "security failed: SecTrustSettingsSetTrustSettings: The authorization was canceled by the user.";
+        assert_eq!(
+            trust_error(anyhow::anyhow!(said)).to_string(),
+            PROMPT_CANCELED
+        );
+        let said = "security failed: SecCertificateCreateFromData: Unknown format in import.";
+        assert_eq!(trust_error(anyhow::anyhow!(said)).to_string(), said);
     }
 
     #[test]
