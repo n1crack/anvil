@@ -541,6 +541,17 @@ describe("overview", () => {
     expect([uptime(59), uptime(3600 + 61), uptime(600)]).toEqual(["0:59", "1:01:01", "10:00"]);
   });
 
+  test("a Windows program that couldn't start says why, not a 10-digit code", async () => {
+    const { exitWord } = await import("../src/processes");
+    // 0xC0000135 and 0xC0000139 as Rust's i32 exit code.
+    expect([exitWord(-1073741515), exitWord(-1073741511), exitWord(1), exitWord(null)]).toEqual([
+      "a DLL is missing",
+      "a DLL is too old",
+      "exited 1",
+      "ended by a signal",
+    ]);
+  });
+
   test("a Dev card with a row per process, its header opens Dev; no command lists", async () => {
     await select("vuefinder");
     const card = $(".run-card");

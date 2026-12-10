@@ -190,8 +190,10 @@ export function containerState(c: Container): "running" | "starting" | "crashed"
 export const runSummary = (running: number, crashed: number) =>
   [running && `${running} running`, crashed && `${crashed} crashed`].filter(Boolean).join(" · ") || "Stopped";
 
+/** Windows' codes for a program that couldn't start (platform.rs `ended`), as i32. */
+const LOADER: Record<number, string> = { [0xc0000135 | 0]: "a DLL is missing", [0xc0000139 | 0]: "a DLL is too old" };
 /** How a process or container ended, wherever it is shown: "exited 1". */
-export const exitWord = (code: number | null | undefined) => (code == null ? "ended by a signal" : `exited ${code}`);
+export const exitWord = (code: number | null | undefined) => (code == null ? "ended by a signal" : (LOADER[code] ?? `exited ${code}`));
 /** "1 crashed" in red beside an All heading's count, as one process shows "exited 1". */
 export const crashedTag = (n: number) => (n ? [el("span", "dev-exit bad", `${n} crashed`)] : []);
 

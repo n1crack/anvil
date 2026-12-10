@@ -978,7 +978,7 @@ pub fn run(cmd: &mut Command) -> Result<()> {
         .status()
         .with_context(|| format!("couldn't run {name}"))?;
     if !status.success() {
-        bail!("{name} failed ({status})");
+        bail!("{name} failed ({})", platform::ended(status));
     }
     Ok(())
 }
@@ -1006,7 +1006,7 @@ pub fn run_said(cmd: &mut Command) -> Result<()> {
         .rfind(|l| !l.is_empty())
     {
         Some(line) => bail!("{name} failed: {line}"),
-        None => bail!("{name} failed ({status})"),
+        None => bail!("{name} failed ({})", platform::ended(status)),
     }
 }
 
@@ -1346,14 +1346,12 @@ pub(crate) fn fetch_tgz(url: &str, dir: &Path, strip: bool, sum: Option<&str>) -
     ok
 }
 
-/// Install into a hidden sibling of `dir` and swap it in only once `fill`
-/// succeeds, so a failed reinstall leaves the working one untouched.
-/// A rename, tried again for a few seconds on Windows, where a program that just ran
-/// from the folder leaves it held while its files are scanned (Access is denied).
-pub(crate) fn rename_soon(from: &Path, to: &Path) -> std::io::Result<()> {
+/// `op` on a folder, tried again for a few seconds on Windows, where a program that just
+/// ran from it leaves it held while its files are scanned (Access is denied).
+fn soon(mut op: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
     let mut tries = if cfg!(windows) { 20 } else { 1 };
     loop {
-        match fs::rename(from, to) {
+        match op() {
             Err(e) if tries > 1 && e.kind() == std::io::ErrorKind::PermissionDenied => {
                 tries -= 1;
                 std::thread::sleep(std::time::Duration::from_millis(500));
@@ -1363,6 +1361,12 @@ pub(crate) fn rename_soon(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
+pub(crate) fn rename_soon(from: &Path, to: &Path) -> std::io::Result<()> {
+    soon(|| fs::rename(from, to))
+}
+
+/// Install into a hidden sibling of `dir` and swap it in only once `fill`
+/// succeeds, so a failed reinstall leaves the working one untouched.
 pub(crate) fn replace_dir(dir: &Path, fill: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     let parent = dir.parent().context("no parent folder")?;
     let name = dir.file_name().context("no folder name")?.to_string_lossy();
@@ -1376,7 +1380,8 @@ pub(crate) fn replace_dir(dir: &Path, fill: impl FnOnce(&Path) -> Result<()>) ->
         .map_err(Into::into)
         .and_then(|_| fill(&new));
     if let Err(e) = ok {
-        let _ = fs::remove_dir_all(&new);
+        // `fill` may have just run a program from it (`php_runs`).
+        let _ = soon(|| fs::remove_dir_all(&new));
         return Err(e);
     }
     if dir.exists()
@@ -1674,7 +1679,10 @@ fn php_runs(dir: &Path) -> Result<()> {
                 text.lines()
                     .map(|l| l.trim().trim_end_matches(" in Unknown on line 0"))
                     .find(|l| !l.is_empty())
-                    .map_or(String::new(), |l| format!(": {l}"))
+                    .map_or_else(
+                        || format!(" ({})", platform::ended(o.status)),
+                        |l| format!(": {l}"),
+                    )
             });
             bail!("the new {bin} doesn't start{why}");
         }
@@ -1849,9 +1857,10 @@ fn php_ini_with_added_ext(ini: &[u8], opcache_dll: bool) -> Vec<u8> {
 
 /// PHP from windows.php.net: the thread-safe-less x64 build (php-cgi), checked against
 /// its published SHA-256, with a php.ini that loads the usual extensions and OPcache.
+/// 8.6 is built with Visual Studio 2026 (vs18), older ones with 2022 or 2019.
 fn php_install_windows(cfg: &mut Config, minor: &str, list: &serde_json::Value) -> Result<()> {
     let rel = &list[minor];
-    let build = ["nts-vs17-x64", "nts-vs16-x64"]
+    let build = ["nts-vs18-x64", "nts-vs17-x64", "nts-vs16-x64"]
         .iter()
         .find_map(|b| rel[b]["zip"].as_object())
         .with_context(|| format!("windows.php.net has no PHP {minor} build"))?;
@@ -4133,7 +4142,7 @@ impl Server {
             return false;
         }
         let how = match self.children[i].try_wait() {
-            Ok(Some(st)) => format!(" ({st})"),
+            Ok(Some(st)) => format!(" ({})", platform::ended(st)),
             _ => String::new(),
         };
         worker.since = std::time::Instant::now();
@@ -4188,7 +4197,7 @@ impl Server {
         let mut child = self.children.remove(i);
         let label = self.labels.remove(i);
         let how = match child.try_wait() {
-            Ok(Some(st)) => format!(" ({st})"),
+            Ok(Some(st)) => format!(" ({})", platform::ended(st)),
             _ => String::new(),
         };
         let log = if label == "Caddy" {

@@ -1377,7 +1377,7 @@ pub fn audit(dir: &Path, eco: &str, cfg: &crate::Config) -> anyhow::Result<Vec<A
                         .find(|l| !l.is_empty() && !(l.starts_with("In ") && l.ends_with(':')))
                         .map(String::from)
                 })
-                .unwrap_or_else(|| format!("exited with {}", out.status));
+                .unwrap_or_else(|| format!("exited with {}", crate::platform::ended(out.status)));
             anyhow::bail!("{tool} audit failed: {why}");
         }
     };

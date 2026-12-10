@@ -141,17 +141,63 @@ impl Pty {
 /// app, which has no console, would open a console window of its own; from a terminal
 /// it shares the terminal's.
 pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    launch(program, 0)
+}
+
+/// `command` for what the user works in (a terminal, an editor, a file's program): on
+/// Windows it gets back the error boxes `quiet_errors` turns off for the app's children.
+pub fn desktop_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[cfg(windows)]
+    const CREATE_DEFAULT_ERROR_MODE: u32 = 0x0400_0000;
+    #[cfg(not(windows))]
+    const CREATE_DEFAULT_ERROR_MODE: u32 = 0;
+    launch(program, CREATE_DEFAULT_ERROR_MODE)
+}
+
+fn launch(program: impl AsRef<std::ffi::OsStr>, flags: u32) -> Command {
     #[cfg_attr(unix, allow(unused_mut))]
     let mut c = Command::new(program);
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
         // SAFETY: no arguments; returns this process's console window or null.
         let console = unsafe { windows_sys::Win32::System::Console::GetConsoleWindow() };
-        if console.is_null() {
-            no_window(&mut c);
-        }
+        c.creation_flags(
+            flags
+                | if console.is_null() {
+                    CREATE_NO_WINDOW
+                } else {
+                    0
+                },
+        );
     }
+    #[cfg(unix)]
+    let _ = flags;
     c
+}
+
+/// Windows: a program the app starts that can't (a DLL missing or too old) ends at once
+/// with the reason in Anvil's row (`ended`) instead of waiting on a system error box no
+/// one may be looking at. Its children inherit it. Elsewhere nothing.
+pub fn quiet_errors() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Diagnostics::Debug::{
+            GetErrorMode, SEM_FAILCRITICALERRORS, SetErrorMode,
+        };
+        // SAFETY: plain calls on this process's error mode.
+        unsafe { SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS) };
+    }
+}
+
+/// How a program ended, as std says it ("exit code: 1"), with Windows' loader codes for
+/// one that couldn't start said in words.
+pub fn ended(status: std::process::ExitStatus) -> String {
+    match status.code().map(|c| c as u32) {
+        Some(0xC000_0135) => format!("{status}, a DLL it needs is missing"),
+        Some(0xC000_0139) => format!("{status}, a DLL it needs is too old"),
+        _ => status.to_string(),
+    }
 }
 
 /// A shell running `script`: `/bin/sh -c`, or on Windows `cmd /C`. On Unix `tag` becomes
@@ -227,19 +273,19 @@ pub fn open(target: impl AsRef<std::ffi::OsStr>) -> Command {
     #[cfg(windows)]
     {
         // Exits 0 (explorer.exe exits 1 on success) and takes any URL as one argument.
-        let mut c = command("rundll32.exe");
+        let mut c = desktop_command("rundll32.exe");
         c.arg("url.dll,FileProtocolHandler").arg(target);
         c
     }
     #[cfg(target_os = "macos")]
     {
-        let mut c = command("open");
+        let mut c = desktop_command("open");
         c.arg(target);
         c
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let mut c = command("xdg-open");
+        let mut c = desktop_command("xdg-open");
         c.arg(target);
         c
     }
@@ -250,7 +296,7 @@ pub fn open(target: impl AsRef<std::ffi::OsStr>) -> Command {
 pub fn open_with(app: &str, target: impl AsRef<std::ffi::OsStr>) -> Command {
     #[cfg(windows)]
     {
-        let mut c = command("cmd.exe");
+        let mut c = desktop_command("cmd.exe");
         // `start` finds programs the way the Run dialog does (App Paths), and returns.
         if let Some(program) = desktop_program(app) {
             let mut args: Vec<String> = match app {
@@ -266,13 +312,13 @@ pub fn open_with(app: &str, target: impl AsRef<std::ffi::OsStr>) -> Command {
     }
     #[cfg(target_os = "macos")]
     {
-        let mut c = command("open");
+        let mut c = desktop_command("open");
         c.args(["-a", app]).arg(target);
         c
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let mut c = command(desktop_program(app).unwrap_or_else(|| app.into()));
+        let mut c = desktop_command(desktop_program(app).unwrap_or_else(|| app.into()));
         c.arg(target);
         c
     }
@@ -283,7 +329,7 @@ pub fn reveal(file: &Path) -> Command {
     if !cfg!(target_os = "macos") {
         open(file.parent().unwrap_or(file))
     } else {
-        let mut c = command("open");
+        let mut c = desktop_command("open");
         c.arg("-R").arg(file);
         c
     }
@@ -304,7 +350,7 @@ pub fn terminal(app: Option<&str>, dir: &Path) -> Command {
                 };
                 return start_program(&program, &args, Some(dir));
             }
-            let mut c = command(app);
+            let mut c = desktop_command(app);
             c.current_dir(dir);
             return c;
         }
@@ -312,11 +358,11 @@ pub fn terminal(app: Option<&str>, dir: &Path) -> Command {
             .map(|d| Path::new(&d).join(r"Microsoft\WindowsApps\wt.exe"))
             .filter(|p| p.exists());
         if let Some(wt) = wt {
-            let mut c = command(wt);
+            let mut c = desktop_command(wt);
             c.arg("-d").arg(dir);
             return c;
         }
-        let mut c = command("cmd.exe");
+        let mut c = desktop_command("cmd.exe");
         c.args(["/D", "/C", "start", "\"\"", "powershell.exe", "-NoExit"])
             .current_dir(dir);
         c
@@ -331,7 +377,7 @@ pub fn terminal(app: Option<&str>, dir: &Path) -> Command {
             Some(app) => desktop_program(app).unwrap_or_else(|| app.into()),
             None => linux_terminal().into(),
         };
-        let mut c = command(program);
+        let mut c = desktop_command(program);
         // Terminals open where they are started.
         c.current_dir(dir);
         c
@@ -646,7 +692,7 @@ fn start_program(program: &Path, args: &[String], dir: Option<&Path>) -> Command
     for arg in args {
         line.push_str(&format!(" \"{arg}\""));
     }
-    let mut c = command("cmd.exe");
+    let mut c = desktop_command("cmd.exe");
     c.raw_arg(line);
     c
 }

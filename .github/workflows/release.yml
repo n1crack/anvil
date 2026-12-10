@@ -185,6 +185,33 @@ jobs:
           foreach ($d in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') { Copy-Item "$($crt.FullName)\$d" app/redist/ -ErrorAction Stop }
           Get-ChildItem app/redist | Format-Table Name, Length, @{ n = 'Version'; e = { $_.VersionInfo.FileVersion } }
 
+      # PHP refuses a vcruntime140.dll linked with an older toolset than its own ("14.44 is
+      # not compatible with this PHP build linked with 14.51"): stop rather than ship one.
+      # windows.php.net's builds of the newest Visual Studio (vs18 > vs17) need the newest.
+      - name: Check the Visual C++ runtime against PHP's
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          # A PE file's linker version: bytes 2 and 3 of its optional header.
+          function Linker([byte[]]$b) { $pe = [BitConverter]::ToInt32($b, 0x3C); [version]"$($b[$pe + 26]).$($b[$pe + 27])" }
+          $crt = Linker ([IO.File]::ReadAllBytes("$PWD/app/redist/vcruntime140.dll"))
+          $base = 'https://windows.php.net/downloads/releases/'
+          $newest = (Invoke-RestMethod "${base}releases.json").PSObject.Properties.Value |
+            ForEach-Object { $_.PSObject.Properties } | Where-Object Name -match '^nts-vs\d+-x64$' |
+            Group-Object { [int]($_.Name -replace '^nts-vs(\d+)-x64$', '$1') } | Sort-Object { [int]$_.Name } | Select-Object -Last 1
+          foreach ($zip in $newest.Group.Value.zip.path) {
+            $file = Join-Path $env:RUNNER_TEMP $zip
+            Invoke-WebRequest "$base$zip" -OutFile $file
+            $z = [IO.Compression.ZipFile]::OpenRead($file)
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($z.GetEntry('php.exe'), "$file.exe", $true)
+            $z.Dispose()
+            $php = Linker ([IO.File]::ReadAllBytes("$file.exe"))
+            "$zip is linked with $php, the shipped vcruntime140.dll with $crt"
+            if ($crt.Major -ne $php.Major -or $crt.Minor -lt $php.Minor) {
+              throw "vcruntime140.dll $crt is older than PHP's $php; build with a newer Visual Studio"
+            }
+          }
+
       # The CLI first (bundle-cli.sh, which tauri.cli.conf.json would run through
       # cmd.exe), then the per-user NSIS installer with anvil.exe next to
       # anvil-app.exe. createUpdaterArtifacts signs the installer itself: the

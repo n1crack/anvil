@@ -678,7 +678,11 @@ fn build(
             .status()
             .with_context(|| format!("failed to run {:?}", cmd.get_program()))?;
         if !status.success() {
-            bail!("{} failed ({status})", current.get());
+            bail!(
+                "{} failed ({})",
+                current.get(),
+                crate::platform::ended(status)
+            );
         }
         Ok(())
     };

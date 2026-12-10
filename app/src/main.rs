@@ -2849,7 +2849,7 @@ async fn open_in_editor(site: String, path: String, line: u32) -> Res<()> {
         let file = anvil::validate::file_in(std::path::Path::new(&s.path), &path)?;
         let (bin, args) = anvil::logs::editor_command(&editor, &file, line);
         // Not waited on here: a launcher script may stay until the editor quits.
-        if let Ok(mut child) = anvil::platform::command(&bin).args(&args).spawn() {
+        if let Ok(mut child) = anvil::platform::desktop_command(&bin).args(&args).spawn() {
             std::thread::spawn(move || child.wait());
             return Ok(());
         }
@@ -6012,6 +6012,8 @@ fn on_menu(handle: &AppHandle, id: &str) {
 }
 
 fn main() {
+    // Before anything is started: what can't start says so in its row, not in a box.
+    anvil::platform::quiet_errors();
     anvil::platform::restricted_entry();
     // Installed in another account's profile and started as this one (the installer's
     // Run Anvil): that account's Anvil, with administrator rights, takes over.

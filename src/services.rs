@@ -2528,7 +2528,8 @@ pub fn launch(cfg: &Config, id: &str) -> Result<Child> {
     std::thread::sleep(Duration::from_millis(300));
     if let Ok(Some(status)) = child.try_wait() {
         bail!(
-            "{id} stopped right after starting ({status}) — see {}",
+            "{id} stopped right after starting ({}) — see {}",
+            crate::platform::ended(status),
             log_file(id).display()
         );
     }

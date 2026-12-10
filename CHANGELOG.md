@@ -105,6 +105,9 @@ contain breaking changes.
 - New Application's log no longer shows Composer 2.11's "Ignoring the home config" warning.
 - Settings › Rust shows the Rust version installed, not "stable".
 - Installing Rust on Windows no longer leaves its 12 MB installer behind.
+- On Windows, a program that can't start because a DLL is missing says so in Anvil instead of in a Windows error box that held up the start.
+- PHP 8.6 installs on Windows.
+- A failed PHP install on Windows no longer leaves its files behind.
 
 ## [0.4.4] - 2026-11-12
 
