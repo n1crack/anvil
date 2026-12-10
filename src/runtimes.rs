@@ -81,6 +81,8 @@ pub struct RuntimeInfo {
     pub unsupported: std::collections::BTreeMap<String, String>,
     /// The developer's own Rust or Go, listed first in `installed` as `SYSTEM`.
     pub own: Option<Own>,
+    /// Installed channels as the release they are now: Rust's "stable" → "1.92.0".
+    pub resolved: std::collections::BTreeMap<String, String>,
 }
 
 /// The developer's own Rust or Go.
@@ -275,17 +277,24 @@ pub fn check_own(id: &str, version: &str) -> Result<()> {
 /// the Overview, the CLI and MCP show it. The question never downloads a toolchain
 /// (rustup's auto-install, Go's toolchain switch).
 pub fn own(id: &str, fresh: bool) -> Option<Own> {
-    static SEEN: std::sync::Mutex<std::collections::BTreeMap<PathBuf, Option<String>>> =
-        std::sync::Mutex::new(std::collections::BTreeMap::new());
     let (bin, _) = own_bin(id)?;
     let dir = bin.parent()?.display().to_string();
+    let version = version_of(id, &bin, Vec::new(), fresh);
+    Some(Own { version, dir })
+}
+
+/// What a `cargo` or `go` says it is ("1.91.0"), asked once per program unless `fresh`.
+fn version_of(id: &str, bin: &Path, env: Vec<(String, String)>, fresh: bool) -> Option<String> {
+    static SEEN: std::sync::Mutex<std::collections::BTreeMap<PathBuf, Option<String>>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
     // Homebrew's go resolves into its Cellar folder, which an upgrade changes.
-    let key = platform::canonicalize(&bin).unwrap_or_else(|_| bin.clone());
+    let key = platform::canonicalize(bin).unwrap_or_else(|_| bin.to_path_buf());
     let seen = (!fresh)
         .then(|| crate::lock(&SEEN).get(&key).cloned())
         .flatten();
-    let version = seen.unwrap_or_else(|| {
-        let mut cmd = platform::command(&bin);
+    seen.unwrap_or_else(|| {
+        let mut cmd = platform::command(bin);
+        cmd.envs(env);
         if id == "rust" {
             cmd.arg("--version").env("RUSTUP_AUTO_INSTALL", "0");
         } else {
@@ -303,8 +312,7 @@ pub fn own(id: &str, fresh: bool) -> Option<Own> {
             .filter(|v| v.starts_with(|c: char| c.is_ascii_digit()));
         crate::lock(&SEEN).insert(key, v.clone());
         v
-    });
-    Some(Own { version, dir })
+    })
 }
 
 /// A version as people read it: "Go 1.27.2", "Rust (your own, 1.91.0)".
@@ -520,7 +528,13 @@ pub fn install(id: &str, version: &str) -> Result<()> {
                 .args(["-y", "--no-modify-path", "--profile", "minimal"])
                 .args(["--default-toolchain", version, "--default-host", &host])
                 .envs(env("rust", version)));
-            let _ = fs::remove_file(init);
+            // Windows holds a program for a moment after it exits (about 200 ms in a test VM).
+            for _ in 0..20 {
+                if fs::remove_file(&init).is_ok() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
             ran
         }
         "rust" => {
@@ -794,14 +808,22 @@ pub fn info(id: &'static str, with_available: bool) -> RuntimeInfo {
             ))
         })
         .collect();
+    let installed = installed(id);
+    let cargo = cargo_bin().join(platform::exe("cargo"));
+    let resolved = installed
+        .iter()
+        .filter(|v| id == "rust" && *v == "stable")
+        .filter_map(|v| Some((v.clone(), version_of(id, &cargo, env(id, v), true)?)))
+        .collect();
     RuntimeInfo {
         id,
         name: name(id),
-        installed: installed(id),
+        installed,
         available,
         pinned_by: Default::default(),
         unsupported,
         own: own(id, true),
+        resolved,
     }
 }
 

@@ -359,22 +359,35 @@ function drawSteps() {
   const plan = stepsOf(job.kind);
   for (const s of seen) if (!plan.includes(s)) plan.push(s);
   const at = seen.length ? plan.indexOf(seen[seen.length - 1]) : job.end ? -1 : 0;
+  // A step whose log opens with `Skipped: why` (no Node.js for the JS one) didn't happen.
+  const skipped = new Map([...job.raw.matchAll(/^==> (.+)\nSkipped: (.+)$/gm)].map((m) => [m[1].trim(), m[2].trim()]));
   // Each step keeps its element and changes only when its state does, so the spinner
   // turns on instead of starting over at every read of the log.
   const box = $("#new-steps");
   const old = new Map([...box.children].map((li) => [(li as HTMLElement).dataset.step, li as HTMLElement]));
   const items = plan.map((s, i) => {
-    const state =
-      job!.end === "ok" || i < at ? "done" : i === at ? (job!.end === "bad" ? "bad" : "now") : job!.end === "bad" ? "skip" : "todo";
+    const why = skipped.get(s);
+    const state = why
+      ? "skip"
+      : job!.end === "ok" || i < at
+        ? "done"
+        : i === at
+          ? job!.end === "bad"
+            ? "bad"
+            : "now"
+          : job!.end === "bad"
+            ? "skip"
+            : "todo";
     const was = old.get(s);
     if (was?.dataset.state === state) return was;
     const li = was ?? el("li");
     li.className = `new-step ${state}`;
     li.dataset.step = s;
     li.dataset.state = state;
+    li.title = why ?? "";
     const mark = el("span", "new-step-mark");
     mark.innerHTML = state === "done" ? CHECK : state === "bad" ? CROSS : state === "now" ? `<span class="spin-dot"></span>` : "";
-    li.replaceChildren(mark, el("span", null, s));
+    li.replaceChildren(mark, el("span", null, why ? `${s} skipped` : s));
     return li;
   });
   if (items.some((li, i) => box.children[i] !== li) || box.children.length !== items.length) box.replaceChildren(...items);
@@ -385,7 +398,11 @@ const ERROR_LINE = /error|failed|fatal|exception|ERR!|could not|not found|✕|×
 /** The log as a terminal shows it; after a failure the lines that say what went wrong are marked. */
 function drawLog() {
   if (!job) return;
-  const text = clean(job.raw, true).replace(/^==> (.*)$/gm, "\u001b[1m==> $1\u001b[22m");
+  const text = clean(job.raw, true)
+    // ponytail: Composer 2.11 create-project warns about the "home" it passes itself (since
+    // composer/composer#13208); drop this line once Composer stops.
+    .replace(/^.*Ignoring the "home" config set in the root package.*\n?/gm, "")
+    .replace(/^==> (.*)$/gm, "\u001b[1m==> $1\u001b[22m");
   if (job.end !== "bad") {
     term.out.replaceChildren(ansi(text));
     return term.follow();

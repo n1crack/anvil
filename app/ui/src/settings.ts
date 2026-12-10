@@ -264,7 +264,8 @@ function renderLanguages() {
       ...(own ? [own] : []),
       ...all.map((v) =>
         versionRow(
-          `${rt.name} ${v}`,
+          // Rust's "stable" reads as the release it is now (runtimes.rs `resolved`).
+          `${rt.name} ${rt.resolved?.[v] ?? v}`,
           { installed: rt.installed.includes(v), pinned_by: rt.pinned_by?.[v], unsupported: rt.unsupported?.[v] },
           installing.has(`${rt.id}@${v}`),
           blocked,

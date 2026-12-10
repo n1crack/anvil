@@ -2834,7 +2834,10 @@ describe("new application", () => {
     await pick("laravel");
     fill("notes");
     w.mockCreateLog =
-      "==> Download\n\u001b[32m  - Installing laravel/laravel\u001b[39m\n==> PHP dependencies\nProgress 10%\rProgress 90%\n";
+      "==> Download\n\u001b[32m  - Installing laravel/laravel\u001b[39m\n" +
+      // Composer 2.11's create-project warns about its own setting: not shown.
+      '\u001b[30;43mIgnoring the "home" config set in the root package, use the COMPOSER_HOME env var to change it.\u001b[39;49m\r\n' +
+      "==> PHP dependencies\nProgress 10%\rProgress 90%\n";
     w.mockDelay = { create_app: 900 };
     submit();
     await wait(450);
@@ -2845,6 +2848,7 @@ describe("new application", () => {
     expect(steps()).toEqual(["Download:done", "PHP dependencies:now", "JS dependencies:todo", "Set up:todo"]);
     expect($("#new-progress .new-out .ansi2")?.textContent).toContain("Installing laravel/laravel");
     expect($("#new-progress .new-out").textContent).not.toContain("Progress 10%");
+    expect($("#new-progress .new-out").textContent).not.toContain("COMPOSER_HOME");
     expect(($("#new-done") as HTMLButtonElement).disabled).toBe(true);
 
     w.mockCreateLog += "==> JS dependencies\n==> Set up\nDone\n";
@@ -2862,6 +2866,20 @@ describe("new application", () => {
     expect($('#list [data-name="notes"]').getAttribute("aria-current")).toBe("true");
     // Open in Browser does what it says, and selects the app too.
     expect(calls("open").at(-1)![1]).toEqual({ site: "notes", target: "browser" });
+  });
+
+  test("a step skipped for want of Node.js is grey and says so, not ticked", async () => {
+    await openSheet();
+    await pick("laravel");
+    fill("notes");
+    w.mockCreateLog =
+      "==> Download\n==> PHP dependencies\n==> JS dependencies\nSkipped: install Node.js in Settings › Node.js, then start the app\n==> Set up\nDone\n";
+    submit();
+    await wait(450);
+    expect($("#new-progress-title").textContent).toBe("notes is ready");
+    expect(steps()).toEqual(["Download:done", "PHP dependencies:done", "JS dependencies skipped:skip", "Set up:done"]);
+    expect($(".new-step.skip")!.title).toBe("install Node.js in Settings › Node.js, then start the app");
+    $("#new-done").click();
   });
 
   test("a Go app's sheet says Starting while it builds, then ready; a failed build says so and Show selects it", async () => {

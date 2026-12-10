@@ -1456,7 +1456,8 @@ const mockHandle = (cmd, a) => {
           own: { version: "1.26.0", dir: "/Users/x/sdk/go1.26.0/bin" },
           pinned_by: { system: ["svc"] },
         },
-        { id: "rust", name: "Rust", installed: ["stable"], available: ["stable"] },
+        // "stable" is the release rustup has now (runtimes.rs `resolved`).
+        { id: "rust", name: "Rust", installed: ["stable"], available: ["stable"], resolved: { stable: "1.92.0" } },
         { id: "dotnet", name: ".NET", installed: ["10.0"], available: ["10.0", "9.0", "8.0"] },
         { id: "python", name: "Python", installed: ["3.13"], available: ["3.14", "3.13", "3.12", "3.11"] },
       ];

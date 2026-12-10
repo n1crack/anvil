@@ -101,6 +101,10 @@ contain breaking changes.
 - With Tunnel on, another program on Share's port no longer keeps every app from loading; Share says which port is taken.
 - New Application offers Show, not Open in Browser, until a Node.js, Python or .NET app it made is running.
 - A PHP extension's Install command line tools no longer says it failed when they're already installed.
+- New Application shows a step it skipped (JS dependencies without Node.js) as skipped, not done.
+- New Application's log no longer shows Composer 2.11's "Ignoring the home config" warning.
+- Settings › Rust shows the Rust version installed, not "stable".
+- Installing Rust on Windows no longer leaves its 12 MB installer behind.
 
 ## [0.4.4] - 2026-11-12
 

@@ -3043,7 +3043,10 @@ fn installed_list(info: &runtimes::RuntimeInfo) -> String {
         .iter()
         .map(|v| match &info.own {
             Some(o) if v == runtimes::SYSTEM => own(o),
-            _ => v.clone(),
+            _ => info
+                .resolved
+                .get(v)
+                .map_or_else(|| v.clone(), |r| format!("{v} ({r})")),
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -3063,6 +3066,7 @@ mod tests {
             pinned_by: Default::default(),
             unsupported: Default::default(),
             own,
+            resolved: [("stable".into(), "1.92.0".into())].into(),
         };
         let own = |version: Option<&str>| runtimes::Own {
             version: version.map(String::from),
@@ -3070,11 +3074,11 @@ mod tests {
         };
         assert_eq!(
             installed_list(&info(Some(own(Some("1.91.0"))))),
-            "system (your own, 1.91.0), stable"
+            "system (your own, 1.91.0), stable (1.92.0)"
         );
         assert_eq!(
             installed_list(&info(Some(own(None)))),
-            "system (your own), stable"
+            "system (your own), stable (1.92.0)"
         );
     }
 

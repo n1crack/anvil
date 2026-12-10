@@ -580,9 +580,9 @@ describe("versions", () => {
     }
   });
 
-  test("Rust shows its toolchain", async () => {
+  test("Rust shows the release its stable toolchain is, not the word stable", async () => {
     await open("rust");
-    expect(text("#rust .ver-label")).toEqual(["Rust stable"]);
+    expect(text("#rust .ver-label")).toEqual(["Rust 1.92.0"]);
   });
 
   test("Go: your own first, never removed; the hint says Anvil installs one only without it", async () => {
