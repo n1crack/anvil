@@ -7,6 +7,10 @@ contain breaking changes.
 
 ## [Unreleased]
 
+### Security
+
+- The app's updater and HTTPS connections use libraries with their latest security fixes.
+
 ## [0.5.0] - 2026-12-10
 
 ### Added
