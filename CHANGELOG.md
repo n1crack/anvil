@@ -102,7 +102,7 @@ contain breaking changes.
 - New Application offers Show, not Open in Browser, until a Node.js, Python or .NET app it made is running.
 - A PHP extension's Install command line tools no longer says it failed when they're already installed.
 - New Application shows a step it skipped (JS dependencies without Node.js) as skipped, not done.
-- New Application's log no longer shows Composer 2.11's "Ignoring the home config" warning.
+- New Application's log no longer shows Composer's yellow "Ignoring the home config" and "No composer.lock file present" lines.
 - Settings › Rust shows the Rust version installed, not "stable".
 - Installing Rust on Windows no longer leaves its 12 MB installer behind.
 - On Windows, a program that can't start because a DLL is missing says so in Anvil instead of in a Windows error box that held up the start.

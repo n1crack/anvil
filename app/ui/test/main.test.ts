@@ -2848,7 +2848,10 @@ describe("new application", () => {
       "==> Download\n\u001b[32m  - Installing laravel/laravel\u001b[39m\n" +
       // Composer 2.11's create-project warns about its own setting: not shown.
       '\u001b[30;43mIgnoring the "home" config set in the root package, use the COMPOSER_HOME env var to change it.\u001b[39;49m\r\n' +
-      "==> PHP dependencies\nProgress 10%\rProgress 90%\n";
+      "==> PHP dependencies\n" +
+      // create-project's skeleton has no lock file, as every new app: not shown either.
+      "\u001b[30;43mNo composer.lock file present. Updating dependencies to latest instead of installing from lock file. See https://getcomposer.org/install for more information.\u001b[39;49m\r\n" +
+      "Progress 10%\rProgress 90%\n";
     w.mockDelay = { create_app: 900 };
     submit();
     await wait(450);
@@ -2860,6 +2863,7 @@ describe("new application", () => {
     expect($("#new-progress .new-out .ansi2")?.textContent).toContain("Installing laravel/laravel");
     expect($("#new-progress .new-out").textContent).not.toContain("Progress 10%");
     expect($("#new-progress .new-out").textContent).not.toContain("COMPOSER_HOME");
+    expect($("#new-progress .new-out").textContent).not.toContain("composer.lock");
     expect(($("#new-done") as HTMLButtonElement).disabled).toBe(true);
 
     w.mockCreateLog += "==> JS dependencies\n==> Set up\nDone\n";

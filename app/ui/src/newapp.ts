@@ -402,6 +402,8 @@ function drawLog() {
     // ponytail: Composer 2.11 create-project warns about the "home" it passes itself (since
     // composer/composer#13208); drop this line once Composer stops.
     .replace(/^.*Ignoring the "home" config set in the root package.*\n?/gm, "")
+    // A new app's skeleton never has a lock file: Composer's yellow note about it is noise here.
+    .replace(/^.*No composer\.lock file present\..*\n?/gm, "")
     .replace(/^==> (.*)$/gm, "\u001b[1m==> $1\u001b[22m");
   if (job.end !== "bad") {
     term.out.replaceChildren(ansi(text));
