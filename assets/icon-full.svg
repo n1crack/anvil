@@ -1,26 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Anvil for Windows and Linux: the same drawing, filling the canvas. -->
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2e3139"/><stop offset="1" stop-color="#101217"/></linearGradient>
-    <radialGradient id="heat" cx="664.44" cy="303.25" r="340" gradientUnits="userSpaceOnUse" gradientTransform="translate(0 303.25) scale(1 0.55) translate(0 -303.25)"><stop offset="0" stop-color="#ff7d14" stop-opacity="0.5"/><stop offset="1" stop-color="#ff7d14" stop-opacity="0"/></radialGradient>
-    <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#dbe0e8"/><stop offset="0.35" stop-color="#9aa2af"/><stop offset="1" stop-color="#5a616e"/></linearGradient>
-    <linearGradient id="sheen" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="0.45" stop-color="#fff" stop-opacity="0.18"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
-    <linearGradient id="hot" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff7d14" stop-opacity="0"/><stop offset="0.25" stop-color="#ff7d14"/><stop offset="0.5" stop-color="#ffe08a"/><stop offset="0.75" stop-color="#ff7d14"/><stop offset="1" stop-color="#ff7d14" stop-opacity="0"/></linearGradient>
-    <path id="anvil" d="M 400 322 L 838 322 Q 862 322 862 346 L 862 436 Q 862 458 840 460 L 756 466 Q 672 476 652 540 L 640 596 Q 650 640 724 660 L 772 674 Q 796 682 796 706 L 796 760 Q 796 772 784 772 L 624 772 Q 612 772 604 760 Q 594 742 572 742 L 452 742 Q 430 742 420 760 Q 412 772 400 772 L 240 772 Q 228 772 228 760 L 228 706 Q 228 682 252 674 L 300 660 Q 374 640 384 596 L 372 540 Q 356 484 300 468 C 232 450 156 426 118 394 Q 104 380 122 372 C 190 350 290 340 388 340 Z"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="#7a2b6b"/><stop offset="1" stop-color="#551c4b"/></linearGradient>
+    <path id="anvil" d="M 350 262 L 916 262 Q 952 262 952 298 L 952 420 Q 952 452 920 454 L 800 462 Q 716 470 698 540 L 684 600 Q 694 640 770 660 Q 826 676 826 724 L 826 760 Q 826 790 796 790 L 228 790 Q 198 790 198 760 L 198 724 Q 198 676 254 660 Q 330 640 340 600 L 326 540 Q 306 476 240 458 C 170 438 100 410 72 366 Q 62 346 86 336 C 150 300 250 262 350 262 Z"/>
     <clipPath id="body"><use href="#anvil"/></clipPath>
   </defs>
   <rect x="40" y="40" width="944" height="944" rx="210" fill="url(#bg)"/>
-  <rect x="41.5" y="41.5" width="941" height="941" rx="208.5" fill="none" stroke="#fff" stroke-opacity="0.08" stroke-width="3"/>
-  <rect x="40" y="40" width="944" height="944" rx="210" fill="url(#heat)"/>
-  <g transform="translate(512 535) scale(1.03) translate(-483 -547)">
-    <ellipse cx="512" cy="776" rx="330" ry="20" fill="#000" opacity="0.45"/>
-    <use href="#anvil" fill="url(#steel)"/>
-    <g clip-path="url(#body)">
-      <rect x="100" y="322" width="780" height="460" fill="url(#sheen)"/>
-      <rect x="380" y="322" width="500" height="30" fill="#f1f4f8"/>
-      <rect x="420" y="322" width="440" height="30" fill="url(#hot)"/>
-      <rect x="100" y="456" width="780" height="12" fill="#000" opacity="0.18"/>
-      <rect x="200" y="752" width="620" height="20" fill="#000" opacity="0.22"/>
-    </g>
-    <use href="#anvil" fill="none" stroke="#fff" stroke-opacity="0.14" stroke-width="2"/>
+  <g transform="translate(512 544) scale(0.642) translate(-512 -526)">
+    <use href="#anvil" fill="#fff"/>
+    <rect x="0" y="250" width="1024" height="64" fill="#f6c4e2" clip-path="url(#body)"/>
   </g>
 </svg>

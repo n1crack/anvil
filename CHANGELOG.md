@@ -10,6 +10,7 @@ contain breaking changes.
 ### Changed
 
 - New colours: night violet instead of brown and orange, in dark and light.
+- New icon: a white anvil on plum.
 
 ## [0.5.1] - 2026-12-10
 
