@@ -1,27 +1,27 @@
-/* Anvil — cold steel at rest, hot iron when something is alive. */
+/* Anvil — night violet: cool steel at rest, silk threads when something is alive. */
 
 :root {
   color-scheme: light dark;
 
-  --steel-pane: #131110;
-  --steel-raised: #1b1816;
+  --steel-pane: #100f16;
+  --steel-raised: #191721;
   --ext-well: rgba(0, 0, 0, 0.18);
-  --steel-hover: rgba(255, 240, 230, 0.045);
-  --selected: rgba(255, 240, 230, 0.09);
-  --line: rgba(255, 235, 220, 0.06);
-  --text: #f1ece8;
-  --muted: #a39a93;
-  --cold: #776e68;
+  --steel-hover: rgba(235, 230, 255, 0.045);
+  --selected: rgba(235, 230, 255, 0.09);
+  --line: rgba(235, 230, 255, 0.06);
+  --text: #efedf5;
+  --muted: #a19cb0;
+  --cold: #736e82;
   /* Disk space that can be deleted and made again: a calm blue, apart from state colors. */
   --rebuild: #5b8fd4;
   --safe-del: color-mix(in srgb, var(--text) 80%, transparent);
 
   --heat-white: #ffd166;
-  --heat: #ff8a1f;
-  --heat-deep: #e8410c;
-  --heat-text: #ffad5c;
+  --heat: #a27bff;
+  --heat-deep: #7c4dff;
+  --heat-text: #bba0ff;
 
-  /* Errors and destructive actions: red, so orange stays the brand. */
+  /* Errors and destructive actions: red, so violet stays the brand. */
   --danger: #ff5c50;
   --danger-soft: rgba(255, 92, 80, 0.12);
 
@@ -38,48 +38,47 @@
   --amber-text: var(--heat-white);
 
   /* Split from --line/--heat so the themes can differ: controls get a firmer edge than hairlines. */
-  --edge: rgba(255, 240, 230, 0.14); /* the border of buttons and chips */
+  --edge: rgba(235, 230, 255, 0.14); /* the border of buttons and chips */
   /* Controls: a field is a darker well with an edge firm enough to find (3:1); a button or
    * pop-up is raised a little, a top highlight in dark and a soft drop in light. */
   --field: rgba(0, 0, 0, 0.22);
-  --field-edge: rgba(255, 240, 230, 0.36);
+  --field-edge: rgba(235, 230, 255, 0.36);
   --field-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
-  --btn: rgba(255, 240, 230, 0.06);
-  --btn-hover: rgba(255, 240, 230, 0.1);
-  --btn-shadow: inset 0 1px 0 rgba(255, 240, 230, 0.06), 0 1px 1px rgba(0, 0, 0, 0.3);
+  --btn: rgba(235, 230, 255, 0.06);
+  --btn-hover: rgba(235, 230, 255, 0.1);
+  --btn-shadow: inset 0 1px 0 rgba(235, 230, 255, 0.06), 0 1px 1px rgba(0, 0, 0, 0.3);
   --track: rgba(0, 0, 0, 0.25); /* a segmented control's groove */
-  --knob: rgba(255, 240, 230, 0.2); /* its pressed segment, raised */
-  --knob-shadow: inset 0 1px 0 rgba(255, 240, 230, 0.08), 0 1px 2px rgba(0, 0, 0, 0.35);
-  --switch-off: rgba(255, 240, 230, 0.16);
-  /* Keyboard focus: a quiet neutral ring, not the brand orange; 3:1 on pane and card. */
+  --knob: rgba(235, 230, 255, 0.2); /* its pressed segment, raised */
+  --knob-shadow: inset 0 1px 0 rgba(235, 230, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.35);
+  --switch-off: rgba(235, 230, 255, 0.16);
+  /* Keyboard focus: a quiet neutral ring, not the brand violet; 3:1 on pane and card. */
   --focus: color-mix(in srgb, var(--text) 50%, transparent);
   --group-bg: color-mix(in srgb, var(--heat) 6%, transparent);
-  --group-text: #c98a5a;
-  --sidebar-bg: rgba(14, 12, 11, 0.55); /* a warm tint; the native vibrancy shows through */
+  --group-text: #a996d6;
+  --sidebar-bg: rgba(12, 11, 18, 0.55); /* a violet tint; the native vibrancy shows through */
   --card: color-mix(in srgb, var(--steel-raised) 72%, transparent); /* the sidebar's grouped rows */
   --kids-bg: color-mix(in srgb, var(--card) 80%, #000); /* an app's worktrees under it */
   --pop-deep: color-mix(in srgb, var(--steel-raised) 78%, #000); /* a list in a bubble */
   /* Cards (grouped lists, bubbles): a top highlight, a hairline ring and a soft drop;
-   * hovered, the ring warms. */
-  --card-shadow: inset 0 1px 0 rgba(255, 230, 210, 0.05), 0 0 0 1px rgba(255, 230, 210, 0.06), 0 10px 30px -14px rgba(0, 0, 0, 0.9);
+   * hovered, the ring brightens. */
+  --card-shadow: inset 0 1px 0 rgba(235, 230, 255, 0.05), 0 0 0 1px rgba(235, 230, 255, 0.06), 0 10px 30px -14px rgba(0, 0, 0, 0.9);
   /* Bubbles float over cards of their own tone: a firmer ring and a deeper drop. */
-  --pop-shadow: inset 0 1px 0 rgba(255, 230, 210, 0.07), 0 0 0 1px rgba(255, 230, 210, 0.13), 0 12px 32px -6px rgba(0, 0, 0, 0.7);
-  /* The selected sidebar row: a warm fill fading right, a faint ring of the same hue. */
-  --sel-fill: linear-gradient(90deg, rgba(255, 138, 31, 0.12), rgba(255, 138, 31, 0.02) 70%);
-  --sel-ring: inset 0 0 0 1px rgba(255, 138, 31, 0.12);
-  --flash: rgba(255, 138, 31, 0.1); /* a new row, for a moment */
-  --ink: #f1ece8; /* the selected tab's underline */
-  /* Ember behind the header of an app that is alive. */
+  --pop-shadow: inset 0 1px 0 rgba(235, 230, 255, 0.07), 0 0 0 1px rgba(235, 230, 255, 0.13), 0 12px 32px -6px rgba(0, 0, 0, 0.7);
+  /* The selected sidebar row: a violet fill fading right, a faint ring of the same hue. */
+  --sel-fill: linear-gradient(90deg, rgba(162, 123, 255, 0.12), rgba(162, 123, 255, 0.02) 70%);
+  --sel-ring: inset 0 0 0 1px rgba(162, 123, 255, 0.12);
+  --flash: rgba(162, 123, 255, 0.1); /* a new row, for a moment */
+  --ink: #efedf5; /* the selected tab's underline */
   /* The header's silk threads (silk.ts): three sheet colours, a strength and how they mix. */
-  --silk-1: rgb(255, 168, 70);
-  --silk-2: rgb(255, 140, 50);
-  --silk-3: rgb(255, 196, 110);
+  --silk-1: rgb(170, 120, 255);
+  --silk-2: rgb(235, 95, 200);
+  --silk-3: rgb(100, 150, 255);
   --silk-k: 0.14;
   --silk-blend: lighter;
   /* A sidebar tile: lit from the top, with an inner hairline (an outer one would be cut by the badge's mask). */
-  --tile: linear-gradient(160deg, #2c2724, #1d1a18);
-  --tile-fg: #d9cfc8;
-  --tile-shadow: inset 0 1px 0 rgba(255, 230, 210, 0.08), inset 0 0 0 1px rgba(255, 235, 220, 0.07);
+  --tile: linear-gradient(160deg, #2a2733, #1b1922);
+  --tile-fg: #d8d4e4;
+  --tile-shadow: inset 0 1px 0 rgba(235, 230, 255, 0.08), inset 0 0 0 1px rgba(235, 230, 255, 0.07);
   /* On: a muted green, the one "on" means everywhere, light enough under the white knob. */
   --switch-on: #4c9a62;
 
@@ -98,24 +97,25 @@
   -webkit-font-smoothing: antialiased;
 }
 
-/* Light: a warm off-white window. White cards, a sidebar that lightens the vibrancy
- * (and is a very light warm neutral without it), hairlines, and status colors that
+/* Light: a faintly violet off-white window. White cards, a sidebar that lightens the vibrancy
+ * (and is a very light violet neutral without it), hairlines, and status colors that
  * hold their contrast on white. */
 @media (prefers-color-scheme: light) {
   :root {
-    --steel-pane: #fdfbf9;
+    --steel-pane: #faf9fe;
     --steel-raised: #ffffff;
-    --ext-well: rgba(60, 30, 10, 0.035);
-    --steel-hover: rgba(60, 30, 10, 0.04);
-    --selected: rgba(60, 30, 10, 0.07);
-    --line: rgba(60, 30, 10, 0.08);
-    --text: #1f1a17;
-    --muted: #6a605a;
-    --cold: #978c85;
+    --ext-well: rgba(40, 20, 80, 0.035);
+    --steel-hover: rgba(40, 20, 80, 0.04);
+    --selected: rgba(40, 20, 80, 0.07);
+    --line: rgba(40, 20, 80, 0.08);
+    --text: #1b1726;
+    --muted: #655f75;
+    --cold: #958fa5;
     --rebuild: #3f74c4;
-    /* A soft warm grey, not the near black 80% of the text would be. */
-    --safe-del: #776c65;
-    --heat-text: #c2410c;
+    /* A soft cool grey, not the near black 80% of the text would be. */
+    --safe-del: #6f6980;
+    --heat: #7c3aed;
+    --heat-text: #6d28d9;
     --danger: #d92d2d;
     --danger-soft: rgba(217, 45, 45, 0.1);
     --ok: #1fa84a;
@@ -125,39 +125,39 @@
     --amber: #b87400;
     --amber-text: #8f5600;
 
-    --edge: rgba(60, 30, 10, 0.2);
+    --edge: rgba(40, 20, 80, 0.2);
     --field: #ffffff;
-    --field-edge: rgba(60, 30, 10, 0.5);
-    --field-shadow: inset 0 1px 1px rgba(60, 30, 10, 0.05);
+    --field-edge: rgba(40, 20, 80, 0.5);
+    --field-shadow: inset 0 1px 1px rgba(40, 20, 80, 0.05);
     --btn: #ffffff;
     --btn-hover: color-mix(in srgb, var(--text) 4%, #ffffff);
-    --btn-shadow: 0 1px 1.5px rgba(60, 30, 10, 0.1);
-    --track: rgba(60, 30, 10, 0.07);
+    --btn-shadow: 0 1px 1.5px rgba(40, 20, 80, 0.1);
+    --track: rgba(40, 20, 80, 0.07);
     --knob: #ffffff;
-    --knob-shadow: 0 1px 2px rgba(60, 30, 10, 0.14), 0 0 0 0.5px rgba(60, 30, 10, 0.1);
-    --switch-off: rgba(60, 30, 10, 0.13);
-    --group-bg: #f6f2ee;
-    --group-text: #b2541a;
-    --sidebar-bg: rgba(246, 242, 238, 0.72);
+    --knob-shadow: 0 1px 2px rgba(40, 20, 80, 0.14), 0 0 0 0.5px rgba(40, 20, 80, 0.1);
+    --switch-off: rgba(40, 20, 80, 0.13);
+    --group-bg: #f4f1fc;
+    --group-text: #7a5cc2;
+    --sidebar-bg: rgba(244, 241, 252, 0.72);
     --card: rgba(255, 255, 255, 0.78);
-    --kids-bg: rgba(60, 30, 10, 0.035);
-    --pop-deep: #f3eee9;
+    --kids-bg: rgba(40, 20, 80, 0.035);
+    --pop-deep: #f1eef8;
     --switch-on: #3f8f56;
 
-    --card-shadow: 0 0 0 1px rgba(60, 30, 10, 0.07), 0 1px 2px rgba(60, 30, 10, 0.04), 0 8px 22px -12px rgba(60, 30, 10, 0.14);
-    --pop-shadow: 0 0 0 1px rgba(60, 30, 10, 0.1), 0 10px 28px -6px rgba(60, 30, 10, 0.25);
-    --sel-fill: linear-gradient(90deg, rgba(232, 101, 12, 0.1), rgba(232, 101, 12, 0.02) 70%);
-    --sel-ring: inset 0 0 0 1px rgba(232, 101, 12, 0.12);
-    --flash: rgba(232, 101, 12, 0.08);
-    --ink: #1f1a17;
-    --silk-1: rgb(13, 148, 136); /* teal, cyan, emerald: cool threads on the light pane */
-    --silk-2: rgb(8, 145, 178);
-    --silk-3: rgb(5, 150, 105);
+    --card-shadow: 0 0 0 1px rgba(40, 20, 80, 0.07), 0 1px 2px rgba(40, 20, 80, 0.04), 0 8px 22px -12px rgba(40, 20, 80, 0.14);
+    --pop-shadow: 0 0 0 1px rgba(40, 20, 80, 0.1), 0 10px 28px -6px rgba(40, 20, 80, 0.25);
+    --sel-fill: linear-gradient(90deg, rgba(124, 58, 237, 0.1), rgba(124, 58, 237, 0.02) 70%);
+    --sel-ring: inset 0 0 0 1px rgba(124, 58, 237, 0.12);
+    --flash: rgba(124, 58, 237, 0.08);
+    --ink: #1b1726;
+    --silk-1: rgb(124, 58, 237); /* violet, magenta, indigo: the dark theme's threads, deeper for the light pane */
+    --silk-2: rgb(219, 39, 119);
+    --silk-3: rgb(79, 70, 229);
     --silk-k: 0.2;
     --silk-blend: multiply;
-    --tile: linear-gradient(160deg, #ffffff, #f3eee9);
-    --tile-fg: #4a3f38;
-    --tile-shadow: inset 0 1px 0 #ffffff, inset 0 0 0 1px rgba(60, 30, 10, 0.1);
+    --tile: linear-gradient(160deg, #ffffff, #f1eef8);
+    --tile-fg: #463d58;
+    --tile-shadow: inset 0 1px 0 #ffffff, inset 0 0 0 1px rgba(40, 20, 80, 0.1);
 
     --pc0: #1d4ed8; --pc1: #6d28d9; --pc2: #a21caf; --pc3: #0e7490; --pc4: #4338ca; --pc5: #475569;
   }
@@ -605,7 +605,7 @@ button, select, input { font: inherit; color: inherit; }
 
 .item[aria-expanded="true"] .chevron { transform: rotate(90deg); }
 
-/* Selection: a warm fill and a faint ring, no line, on one highlight that slides from row
+/* Selection: a violet fill and a faint ring, no line, on one highlight that slides from row
    to row (placeSel). It sits under the rows and scrolls with them; outside their card's
    clip, it takes the card's corners. */
 .sel-hl {
@@ -1147,8 +1147,8 @@ button.proc-name:hover { text-decoration: underline; }
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius-m);
-  background: #100e0d;
-  color: #e3ddd8;
+  background: #0e0d13;
+  color: #e2dfea;
 }
 .console[hidden] { display: none; }
 .console-head {
@@ -1161,7 +1161,7 @@ button.proc-name:hover { text-decoration: underline; }
 }
 .console-title { flex: 1; overflow: hidden; font: 600 12px ui-monospace, "SF Mono", Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
 .console .proc-actions button,
-.console .icon-btn { border-color: rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.08); color: #f1ece8; }
+.console .icon-btn { border-color: rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.08); color: #efedf5; }
 .console-out {
   height: 260px;
   margin: 0;
@@ -1173,7 +1173,7 @@ button.proc-name:hover { text-decoration: underline; }
   user-select: text;
   -webkit-user-select: text;
 }
-.console-out:empty::before { content: "No output yet"; color: #958c86; }
+.console-out:empty::before { content: "No output yet"; color: #908ba0; }
 /* A log paused away from its newest edge: this pill, pinned at that edge, jumps back
  * (console.ts follower). Its text is CSS so the log's own text stays the log's. */
 .follow-pill {
@@ -1185,16 +1185,16 @@ button.proc-name:hover { text-decoration: underline; }
   height: 22px;
   margin: -22px 0 0 auto;
   padding: 0 10px;
-  border: 1px solid rgba(255, 240, 230, 0.16);
+  border: 1px solid rgba(235, 230, 255, 0.16);
   border-radius: 11px;
-  background: rgba(42, 37, 34, 0.94);
+  background: rgba(36, 33, 46, 0.94);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-  color: #f1ece8;
+  color: #efedf5;
   font: 600 11px/20px -apple-system, system-ui, sans-serif;
   white-space: nowrap;
 }
 .follow-pill::before { content: attr(data-label); }
-.follow-pill:hover { background: rgba(56, 50, 46, 0.96); }
+.follow-pill:hover { background: rgba(50, 46, 64, 0.96); }
 .logs-list > .follow-pill { top: 8px; bottom: auto; margin: 0 8px -22px auto; }
 /* A URL in output: nothing special until ⌘ is held, then it reads as a link. */
 .link-mod .term-link:hover { text-decoration: underline; cursor: pointer; }
@@ -1206,15 +1206,15 @@ button.proc-name:hover { text-decoration: underline; }
 /* Backgrounds deeper than the text colors, so white on blue (Laravel's INFO) reads;
  * black on any of them is the surface's near-black, not ansi0's grey. */
 .ansi-bg0 { background: #30363d; } .ansi-bg1 { background: #da3633; } .ansi-bg2 { background: #2ea043; } .ansi-bg3 { background: #d29922; }
-.ansi-bg4 { background: #1f5fcf; } .ansi-bg5 { background: #8957e5; } .ansi-bg6 { background: #39c5cf; } .ansi-bg7 { background: #d7dce1; color: #100e0d; }
+.ansi-bg4 { background: #1f5fcf; } .ansi-bg5 { background: #8957e5; } .ansi-bg6 { background: #39c5cf; } .ansi-bg7 { background: #d7dce1; color: #0e0d13; }
 .ansi-bg8 { background: #484f58; } .ansi-bg9 { background: #f85149; } .ansi-bg10 { background: #3fb950; } .ansi-bg11 { background: #e3b341; }
-.ansi-bg12 { background: #388bfd; } .ansi-bg13 { background: #a371f7; } .ansi-bg14 { background: #56d4dd; } .ansi-bg15 { background: #ffffff; color: #100e0d; }
+.ansi-bg12 { background: #388bfd; } .ansi-bg13 { background: #a371f7; } .ansi-bg14 { background: #56d4dd; } .ansi-bg15 { background: #ffffff; color: #0e0d13; }
 /* Badges: black and bright black (Pint's PASS is 90;42) are real black on a colored ground,
  * white is white; on the two grey grounds they stay as they are. */
 [class*="ansi-bg"]:is(.ansi0, .ansi8):not(.ansi-bg0, .ansi-bg8) { color: #000; }
 [class*="ansi-bg"]:is(.ansi7, .ansi15):not(.ansi-bg7, .ansi-bg15) { color: #fff; }
 .ansi-dim { opacity: 0.6; } .ansi-i { font-style: italic; } .ansi-u { text-decoration: underline; }
-.term-time { color: #958c86; }
+.term-time { color: #908ba0; }
 /* Process names: on the terminal surface always the dark theme's, in lists the theme's. */
 .pc0, .pc1, .pc2, .pc3, .pc4, .pc5 { color: var(--pc); }
 .pc0 { --pc: var(--pc0); } .pc1 { --pc: var(--pc1); } .pc2 { --pc: var(--pc2); }
@@ -1307,31 +1307,31 @@ button.proc-name:hover { text-decoration: underline; }
 .dev-pane { position: relative; margin: 0; container-type: inline-size; }
 .dev-out:focus-visible { outline-offset: -2px; }
 /* The keys, one muted line under the output; gone when the pane is too narrow for it. */
-.dev-keys { flex: none; margin: 0; padding: 3px 14px 4px; border-top: 1px solid rgba(255, 255, 255, 0.06); color: #958c86; font: 10.5px ui-monospace, "SF Mono", Menlo, monospace; white-space: nowrap; }
+.dev-keys { flex: none; margin: 0; padding: 3px 14px 4px; border-top: 1px solid rgba(255, 255, 255, 0.06); color: #908ba0; font: 10.5px ui-monospace, "SF Mono", Menlo, monospace; white-space: nowrap; }
 .dev-keys { position: relative; }
 .dev-keys-short { display: none; height: auto; padding: 0 4px; border: 0; border-radius: var(--radius-s); background: none; color: inherit; font: inherit; }
-.dev-keys-short:hover, .dev-keys-short[aria-expanded="true"] { background: rgba(255, 255, 255, 0.08); color: #d9d1cb; }
+.dev-keys-short:hover, .dev-keys-short[aria-expanded="true"] { background: rgba(255, 255, 255, 0.08); color: #d6d2e0; }
 @container (max-width: 460px) {
   .dev-keys { text-align: right; }
   .dev-keys-full { display: none; }
   .dev-keys-short { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; }
 }
 /* ⌨ Keys' card: above the line, at the pane's right, in the console's colors. */
-.dev-keys-card { position: absolute; right: 10px; bottom: calc(100% + 6px); z-index: 5; display: grid; grid-template-columns: auto auto; gap: 4px 12px; padding: 8px 12px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: var(--radius-s); background: #1b1816; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); text-align: left; }
+.dev-keys-card { position: absolute; right: 10px; bottom: calc(100% + 6px); z-index: 5; display: grid; grid-template-columns: auto auto; gap: 4px 12px; padding: 8px 12px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: var(--radius-s); background: #191721; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); text-align: left; }
 .dev-keys-card[hidden] { display: none; }
 /* Key caps in the console's colors: the app's kbd is drawn for the light pages. */
-.dev-keys-card kbd { min-width: 22px; padding: 0 6px; border: 1px solid rgba(255, 255, 255, 0.18); border-bottom-width: 2px; border-radius: var(--radius-s); background: rgba(255, 255, 255, 0.08); color: #f1ece8; font: 600 11px ui-monospace, "SF Mono", Menlo, Consolas, monospace; text-align: center; }
+.dev-keys-card kbd { min-width: 22px; padding: 0 6px; border: 1px solid rgba(255, 255, 255, 0.18); border-bottom-width: 2px; border-radius: var(--radius-s); background: rgba(255, 255, 255, 0.08); color: #efedf5; font: 600 11px ui-monospace, "SF Mono", Menlo, Consolas, monospace; text-align: center; }
 .dev-keys-card span { align-self: center; }
 .dev-head .console-title { flex: none; }
-.dev-cmd { flex: 1; overflow: hidden; color: #958c86; font: 12px ui-monospace, "SF Mono", Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.dev-cmd { flex: 1; overflow: hidden; color: #908ba0; font: 12px ui-monospace, "SF Mono", Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
 .dev-pane.is-empty .dev-head-start { display: none; }
 .dev-out { height: max(260px, calc(100vh - 360px)); }
 .dev-out:empty::before { content: none; }
-.dev-empty { position: absolute; top: 44px; left: 14px; display: flex; align-items: center; gap: 8px; min-height: 20px; /* a ▶ or not, the text stays put */ color: #958c86; font: 11px ui-monospace, "SF Mono", Menlo, monospace; }
+.dev-empty { position: absolute; top: 44px; left: 14px; display: flex; align-items: center; gap: 8px; min-height: 20px; /* a ▶ or not, the text stays put */ color: #908ba0; font: 11px ui-monospace, "SF Mono", Menlo, monospace; }
 .dev-empty[hidden] { display: none; }
 /* The compose file can't be read: its error and hint, wrapped in the pane. */
 .dev-empty.is-error { right: 14px; display: block; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
-.dev-empty button { display: inline-grid; place-items: center; height: 20px; padding: 0 7px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: var(--radius-s); background: rgba(255, 255, 255, 0.08); color: #f1ece8; font-size: 10px; }
+.dev-empty button { display: inline-grid; place-items: center; height: 20px; padding: 0 7px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: var(--radius-s); background: rgba(255, 255, 255, 0.08); color: #efedf5; font-size: 10px; }
 .dev-line { display: flex; }
 .dev-tag { flex: none; white-space: pre; }
 .dev-text { min-width: 0; }
@@ -1431,7 +1431,7 @@ button.dev-summary { display: flex; align-items: center; gap: 8px; width: 100%; 
 .proc-end button:hover { background: var(--btn-hover); }
 
 /* The Overview's Requests preview: the newest few, method, status, path and duration. A
- * new one opens a slot at the top and glows warm for a moment; the rows aren't buttons. */
+ * new one opens a slot at the top and glows violet for a moment; the rows aren't buttons. */
 [data-panel="overview"] > .req-preview { margin-bottom: 12px; }
 .req-preview-list { margin: 0; padding: 0; list-style: none; }
 .req-preview .req { height: 31px; overflow: hidden; border-top: 1px solid var(--line); border-bottom: 0; }
@@ -1648,7 +1648,7 @@ input[type="checkbox"][role="switch"]::after {
   transition: transform 0.2s ease;
 }
 
-/* On is neutral, never the brand orange: a strong grey in dark, the text color in light. */
+/* On is neutral, never the brand violet: a strong grey in dark, the text color in light. */
 input[type="checkbox"][role="switch"]:checked { background: var(--switch-on); box-shadow: none; }
 
 input[type="checkbox"][role="switch"]:checked::after { transform: translateX(14px); }
@@ -2293,7 +2293,7 @@ input[type="checkbox"][role="switch"]:checked::after { transform: translateX(14p
 .swatch { flex: none; width: 8px; height: 8px; border-radius: 2px; }
 .swatch.keep { background: var(--cold); }
 /* Keep grey, rebuildable blue, safe to delete near white (a slate in light): no state's color (amber is
- * starting), no brand orange. */
+ * starting), no brand violet. */
 .swatch.rebuild { background: var(--rebuild); }
 .swatch.safe { background: var(--safe-del); }
 
@@ -2771,7 +2771,7 @@ kbd {
 .svc-versitygw { --hue: #a37ad6; }
 .svc-silo { --hue: #4a9fd6; }
 .svc-docker { --hue: #3a8ee6; }
-.svc-other { --hue: #958c86; }
+.svc-other { --hue: #908ba0; }
 .mark.svc-mark {
   background: color-mix(in srgb, var(--hue) 20%, var(--steel-raised));
   color: color-mix(in srgb, var(--hue) 75%, var(--text));
@@ -3275,8 +3275,8 @@ button.log-file:hover { text-decoration-color: currentColor; }
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius-m);
-  background: #100e0d;
-  color: #e3ddd8;
+  background: #0e0d13;
+  color: #e2dfea;
   font: 11px/1.45 ui-monospace, "SF Mono", Menlo, monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -3285,7 +3285,7 @@ button.log-file:hover { text-decoration-color: currentColor; }
 }
 .logs-term[hidden] { display: none; }
 .logs-term > .term-block { display: block; }
-.logs-term:empty::before { content: attr(data-empty); color: #958c86; }
+.logs-term:empty::before { content: attr(data-empty); color: #908ba0; }
 .logs-term mark { border-radius: 2px; background: rgba(227, 179, 65, 0.35); color: inherit; }
 [data-panel="logs"] .logs > .logs-term { flex: 1; min-height: 0; }
 
@@ -3803,11 +3803,11 @@ body.activity {
   min-width: 260px;
   max-width: calc(100% - 366px); /* the list keeps 360px and the splitter */
   /* The console's and Watch's terminal surface, in both themes. */
-  background: #100e0d;
-  color: #e3ddd8;
+  background: #0e0d13;
+  color: #e2dfea;
 }
 .act-pane[hidden] { display: none; }
-.act-pane .icon-btn { background: rgba(255, 255, 255, 0.08); color: #f1ece8; }
+.act-pane .icon-btn { background: rgba(255, 255, 255, 0.08); color: #efedf5; }
 
 /* Between the list and the log: drag to resize. */
 .act-split {
@@ -3829,10 +3829,10 @@ body.activity {
 }
 .act-pane-head span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Clear's question in the title's place, on the terminal surface in both themes. */
-.act-ask { flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; color: #a39a93; font-weight: 400; white-space: nowrap; }
+.act-ask { flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; color: #a19cb0; font-weight: 400; white-space: nowrap; }
 .act-ask[hidden] { display: none; }
-.act-ask .text-act { color: #c4bbb4; }
-.act-ask .text-act:hover { color: #f1ece8; }
+.act-ask .text-act { color: #c2bdd0; }
+.act-ask .text-act:hover { color: #efedf5; }
 .act-ask .text-act.danger { color: #ff5c50; }
 
 .act-log {
@@ -3840,7 +3840,7 @@ body.activity {
   margin: 0;
   padding: 8px 14px;
   overflow: auto;
-  color: #e3ddd8;
+  color: #e2dfea;
   font: 11px/1.45 ui-monospace, "SF Mono", Menlo, monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -3849,7 +3849,7 @@ body.activity {
 }
 
 /* A log with nothing in it says so, as the Logs tab does. */
-.act-log:empty::before { content: attr(data-empty); color: #958c86; }
+.act-log:empty::before { content: attr(data-empty); color: #908ba0; }
 
 /* A small confirm bubble next to the button that asked. */
 /* A bubble under its button (popAt in app.js). */
@@ -3980,7 +3980,7 @@ html.linux header.titlebar { height: 52px; }
  * behind the window shows through. */
 html.linux { --sidebar-bg: color-mix(in srgb, var(--steel-pane) 82%, #000); }
 @media (prefers-color-scheme: light) {
-  html.linux { --sidebar-bg: #f3efeb; }
+  html.linux { --sidebar-bg: #f3f1f9; }
 }
 html.windows body { font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
 
@@ -4071,7 +4071,7 @@ body.updates:has(.upd-notes[hidden]) .upd-head { margin: auto 0; padding-bottom:
 .pkg-log:focus { outline: none; }
 /* The ANSI colours are made for a dark surface: in light, the terminal's own, as .logs-term. */
 @media (prefers-color-scheme: light) {
-  .pkg-log { border-color: transparent; background: #100e0d; color: #e3ddd8; }
+  .pkg-log { border-color: transparent; background: #0e0d13; color: #e2dfea; }
 }
 .pkg-log-status { display: inline-flex; align-items: center; gap: 7px; min-width: 0; color: var(--muted); font-size: 12px; }
 .pkg-log-status .spin-dot { flex: none; }
