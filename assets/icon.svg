@@ -1,13 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <!-- Anvil: a white anvil with a pale pink face on plum. macOS grid: the tile inside a 100px margin. -->
+  <!-- Anvil: a violet anvil with a glowing pink face on a dark tile. macOS grid: the tile inside a 100px margin. -->
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="#7a2b6b"/><stop offset="1" stop-color="#551c4b"/></linearGradient>
-    <path id="anvil" d="M 350 262 L 916 262 Q 952 262 952 298 L 952 420 Q 952 452 920 454 L 800 462 Q 716 470 698 540 L 684 600 Q 694 640 770 660 Q 826 676 826 724 L 826 760 Q 826 790 796 790 L 228 790 Q 198 790 198 760 L 198 724 Q 198 676 254 660 Q 330 640 340 600 L 326 540 Q 306 476 240 458 C 170 438 100 410 72 366 Q 62 346 86 336 C 150 300 250 262 350 262 Z"/>
-    <clipPath id="body"><use href="#anvil"/></clipPath>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b1f3a"/><stop offset="1" stop-color="#120d1a"/></linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".35"/><stop offset=".35" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity=".08"/></linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#76629a"/><stop offset="1" stop-color="#3d3254"/></linearGradient>
+    <linearGradient id="hot" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff5fb4"/><stop offset=".6" stop-color="#ffd1ec"/><stop offset="1" stop-color="#c77dff"/></linearGradient>
+    <linearGradient id="glow" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff3fa4" stop-opacity="0"/><stop offset=".5" stop-color="#ff3fa4"/><stop offset="1" stop-color="#a855f7" stop-opacity=".3"/></linearGradient>
+    <filter id="blur" x="-30%" y="-200%" width="160%" height="500%"><feGaussianBlur stdDeviation="28"/></filter>
+    <path id="anvil" d="M 380 300 L 872 300 Q 900 300 900 328 L 900 384 Q 900 408 876 410 L 772 418 Q 714 424 702 480 L 692 556 Q 694 606 762 632 L 808 650 Q 838 662 838 692 L 838 712 Q 838 734 816 734 L 618 734 Q 606 704 572 704 L 452 704 Q 418 704 406 734 L 284 734 Q 262 734 262 712 L 262 692 Q 262 662 292 650 L 338 632 Q 406 606 408 556 L 398 480 Q 390 440 348 430 C 258 414 168 390 118 362 Q 96 350 116 340 C 200 314 290 300 380 300 Z"/>
+    <clipPath id="body-clip"><use href="#anvil"/></clipPath>
   </defs>
-  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
-  <g transform="translate(512 540) scale(0.56) translate(-512 -526)">
-    <use href="#anvil" fill="#fff"/>
-    <rect x="0" y="250" width="1024" height="64" fill="#f6c4e2" clip-path="url(#body)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#rim)" stroke-width="3"/>
+  <g transform="translate(512 530) scale(0.74) translate(-505 -517)">
+    <use href="#anvil" fill="url(#body)"/>
+    <rect x="0" y="296" width="1024" height="44" fill="url(#hot)" clip-path="url(#body-clip)"/>
+    <rect x="160" y="250" width="760" height="70" fill="url(#glow)" filter="url(#blur)" opacity=".9"/>
   </g>
 </svg>
