@@ -7,6 +7,8 @@ contain breaking changes.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-16
+
 ### Changed
 
 - New colours: night violet instead of brown and orange, in dark and light.
@@ -455,7 +457,8 @@ The first public release, a beta for macOS: a desktop app that carries the `anvi
 - Everything listens on 127.0.0.1 only; dotfiles are never served.
 - Downloads are checked against their published checksums.
 
-[Unreleased]: https://github.com/n1crack/anvil/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/n1crack/anvil/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/n1crack/anvil/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/n1crack/anvil/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/n1crack/anvil/compare/v0.4.4...v0.5.0
 [0.4.4]: https://github.com/n1crack/anvil/compare/v0.4.3...v0.4.4
