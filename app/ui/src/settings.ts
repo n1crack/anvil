@@ -1432,10 +1432,10 @@ type Software = [string, string, string, string, string];
 const SOFTWARE: Software[] = (<Software[]>[
   ["Caddy", "Web server and HTTPS certificates", "Apache-2.0", "https://caddyserver.com", "Downloaded when used"],
   windows
-    ? ["PHP", "PHP applications, in windows.php.net’s builds; PHP 8.1–8.5", "PHP-3.01", "https://www.php.net", "Downloaded when used"]
+    ? ["PHP", "PHP applications, in windows.php.net’s builds; PHP 8.1–8.6", "PHP-3.01", "https://www.php.net", "Downloaded when used"]
     : [
         "PHP",
-        "PHP applications, in Anvil’s builds of php.net’s releases (github.com/n1crack/anvil-php, made with static-php-cli); PHP 8.1–8.5, 8.6 as a preview",
+        "PHP applications, in Anvil’s builds of php.net’s releases (github.com/n1crack/anvil-php, made with static-php-cli); PHP 8.1–8.6",
         "PHP-3.01",
         "https://www.php.net",
         "Downloaded when used",

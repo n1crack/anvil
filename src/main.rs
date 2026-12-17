@@ -1942,7 +1942,7 @@ fn run() -> Result<()> {
                         (true, false) => {
                             yellow(format!("on, not built (anvil php ext add {})", e.name))
                         }
-                        (false, _) => dim(phpext::needs(e.name).unwrap_or("off")),
+                        (false, _) => dim(phpext::blocked(&v, e.name).unwrap_or("off")),
                     };
                     println!("{:<10} {:<10} {state}", e.name, e.version);
                 }

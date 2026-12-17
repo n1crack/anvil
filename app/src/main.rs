@@ -4396,7 +4396,7 @@ fn settings(handle: AppHandle) -> Res<Settings> {
                         on: anvil::phpext::on(&cfg, v, e.name),
                         built: anvil::phpext::built(v, e.name),
                         building: anvil::lock(&EXT_BUILDS).contains(&(v.to_string(), e.name)),
-                        needs: anvil::phpext::needs(e.name),
+                        needs: anvil::phpext::blocked(v, e.name),
                     })
                     .collect(),
                 own_ext: (!cfg!(target_os = "linux")).then(|| anvil::phpext::own(v)),

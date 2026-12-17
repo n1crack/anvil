@@ -740,7 +740,7 @@ export function filterNote(m, label) {
 }
 
 /** The PHP a first install gets, as `anvil::PHP_FIRST`. */
-const PHP_FIRST = "8.5";
+const PHP_FIRST = "8.6";
 /** The welcome's languages: id (a setup step), name, what for. None is picked for you. */
 const LANGUAGES: [string, string, string][] = [
   ["php", "PHP", "Laravel and PHP apps"],

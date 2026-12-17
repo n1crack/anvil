@@ -31,7 +31,7 @@ pub struct Recipe {
     pub flags: Vec<String>,
 }
 
-/// Each builds for PHP 8.1 to 8.5 (imagick only with Homebrew's ImageMagick: `needs`).
+/// Each builds for PHP 8.1 to 8.5, and on 8.6 as `too_new` says (imagick only with Homebrew's ImageMagick: `needs`).
 /// igbinary's 3.2.17RC1 is the first with 8.5 support
 /// (PECL marks it stable); 3.2.16 doesn't build there.
 pub const CATALOG: &[Ext] = &[
@@ -225,6 +225,23 @@ pub fn needs(name: &str) -> Option<&'static str> {
     }
 }
 
+/// What keeps `name` off PHP `minor` (`needs`, or no release for that PHP yet); `None`
+/// when it builds.
+pub fn blocked(minor: &str, name: &str) -> Option<&'static str> {
+    needs(name).or_else(|| too_new(minor, name))
+}
+
+/// PECL's newest releases predate PHP 8.6's API changes (xdebug 3.5 refuses it, the
+/// others don't compile); windows.php.net has 8.6 DLLs of all but mongodb.
+fn too_new(minor: &str, name: &str) -> Option<&'static str> {
+    let none = if cfg!(windows) {
+        name == "mongodb"
+    } else {
+        name != "mongodb"
+    };
+    (minor == "8.6" && none).then_some("Not for PHP 8.6 yet")
+}
+
 /// GNU m4 and autoconf, which phpize needs and the Xcode Command Line Tools lack (macOS's
 /// m4 1.4.6 is too old for autoconf). SHA-256 of ftp.gnu.org's tarballs, whose GPG
 /// signatures checked out against the GNU keyring when pinned.
@@ -382,7 +399,7 @@ pub fn build(minor: &str, name: &str) -> Result<()> {
     if cfg!(target_os = "linux") {
         bail!("Anvil's PHP on Linux can't load extensions yet, {name} included");
     }
-    if let Some(why) = needs(name) {
+    if let Some(why) = blocked(minor, name) {
         bail!("{name}: {why}");
     }
     if name.ends_with("sqlsrv") && matches!(minor, "8.0" | "8.1" | "8.2") {
@@ -542,11 +559,12 @@ pub(crate) fn carry_own(old: &Path, new: &Path) -> Result<()> {
 /// tarballs, these come with no checksums; HTTPS is the check.
 fn fetch_dll(minor: &str, ext: &Ext) -> Result<()> {
     let full = installed_full(minor)?;
-    // The compiler PHP itself was built with: Visual Studio 2019 up to 8.3, 2022 after.
-    let vs = if ["8.0", "8.1", "8.2", "8.3"].contains(&minor) {
-        "vs16"
-    } else {
-        "vs17"
+    // The compiler PHP itself was built with: Visual Studio 2019 up to 8.3, 2022 for 8.4
+    // and 8.5, 2026 after.
+    let vs = match minor {
+        "8.0" | "8.1" | "8.2" | "8.3" => "vs16",
+        "8.4" | "8.5" => "vs17",
+        _ => "vs18",
     };
     let (pecl, v) = (ext.pecl, ext.version);
     let url = format!(
@@ -1332,6 +1350,15 @@ pub(crate) mod tests {
         fs::create_dir_all(so.parent().unwrap()).unwrap();
         fs::write(&so, "").unwrap();
         so.display().to_string()
+    }
+
+    #[test]
+    fn php_86_refuses_what_has_no_release_for_it() {
+        assert_eq!(too_new("8.6", "xdebug"), Some("Not for PHP 8.6 yet"));
+        assert_eq!(too_new("8.6", "mongodb"), None);
+        assert_eq!(too_new("8.5", "xdebug"), None);
+        let err = build("8.6", "pcov").unwrap_err().to_string();
+        assert!(err.contains("Not for PHP 8.6 yet"), "{err}");
     }
 
     #[test]

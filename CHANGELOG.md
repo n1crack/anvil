@@ -7,6 +7,15 @@ contain breaking changes.
 
 ## [Unreleased]
 
+### Changed
+
+- PHP 8.6 is no longer a preview, and a first install gets it.
+
+### Fixed
+
+- PHP 8.6 on Windows: extensions install (all but mongodb).
+- PHP 8.6: an extension with no release for it yet says so instead of failing to build; on macOS only mongodb has one so far.
+
 ## [0.5.2] - 2026-12-16
 
 ### Changed
