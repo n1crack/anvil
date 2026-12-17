@@ -55,7 +55,7 @@
   --focus: color-mix(in srgb, var(--text) 50%, transparent);
   --group-bg: color-mix(in srgb, var(--heat) 6%, transparent);
   --group-text: #a996d6;
-  --sidebar-bg: rgba(12, 11, 18, 0.55); /* a violet tint; the native vibrancy shows through */
+  --sidebar-bg: rgba(12, 11, 18, 0.82); /* a violet tint; the native vibrancy shows through */
   --card: color-mix(in srgb, var(--steel-raised) 72%, transparent); /* the sidebar's grouped rows */
   --kids-bg: color-mix(in srgb, var(--card) 80%, #000); /* an app's worktrees under it */
   --pop-deep: color-mix(in srgb, var(--steel-raised) 78%, #000); /* a list in a bubble */
