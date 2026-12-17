@@ -1357,8 +1357,11 @@ pub(crate) mod tests {
         assert_eq!(too_new("8.6", "xdebug"), Some("Not for PHP 8.6 yet"));
         assert_eq!(too_new("8.6", "mongodb"), None);
         assert_eq!(too_new("8.5", "xdebug"), None);
-        let err = build("8.6", "pcov").unwrap_err().to_string();
-        assert!(err.contains("Not for PHP 8.6 yet"), "{err}");
+        // Linux refuses every extension before this.
+        if cfg!(target_os = "macos") {
+            let err = build("8.6", "pcov").unwrap_err().to_string();
+            assert!(err.contains("Not for PHP 8.6 yet"), "{err}");
+        }
     }
 
     #[test]
