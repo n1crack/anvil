@@ -614,8 +614,23 @@ mod tests {
 
     fn fake_docker(dir: &Path, body: &str) -> PathBuf {
         let p = dir.join("docker");
-        fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::write(
+            &p,
+            format!("#!/bin/sh\n[ -n \"$ANVIL_TEST_PROBE\" ] && exit 0\n{body}\n"),
+        )
+        .unwrap();
         fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        // Linux won't run a file a process still has open for writing (ETXTBSY): one just
+        // written can be, for an instant, by a process another test forks then.
+        for _ in 0..100 {
+            let probe = std::process::Command::new(&p)
+                .env("ANVIL_TEST_PROBE", "1")
+                .status();
+            if !probe.is_err_and(|e| e.raw_os_error() == Some(26)) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         p
     }
 
