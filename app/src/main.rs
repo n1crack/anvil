@@ -4357,12 +4357,16 @@ fn installed_apps(kind: &str, apps: &[&str]) -> Vec<String> {
     }
 }
 
-fn apply_theme(handle: &AppHandle, theme: Option<&str>) {
-    let theme = match theme {
+fn theme_of(theme: Option<&str>) -> Option<tauri::Theme> {
+    match theme {
         Some("light") => Some(tauri::Theme::Light),
         Some("dark") => Some(tauri::Theme::Dark),
         _ => None,
-    };
+    }
+}
+
+fn apply_theme(handle: &AppHandle, theme: Option<&str>) {
+    let theme = theme_of(theme);
     for w in handle.webview_windows().values() {
         let _ = w.set_theme(theme);
     }
@@ -5379,6 +5383,26 @@ fn titlebar<'a, R: tauri::Runtime, M: Manager<R>>(
     b
 }
 
+/// Builds a side window and shows it at once, in Anvil's theme and on its page colour
+/// (`--steel-pane`), so the frame before the page paints isn't the system's grey.
+fn open_window(handle: &AppHandle, b: WebviewWindowBuilder<'_, tauri::Wry, AppHandle>) {
+    let theme = theme_of(anvil::load().ok().and_then(|c| c.theme).as_deref());
+    let dark = theme
+        .or_else(|| handle.get_webview_window("main")?.theme().ok())
+        .is_none_or(|t| t == tauri::Theme::Dark);
+    let pane = if dark {
+        tauri::window::Color(0x10, 0x0f, 0x16, 255)
+    } else {
+        tauri::window::Color(0xfa, 0xf9, 0xfe, 255)
+    };
+    if let Ok(w) = titlebar(b.visible(false).theme(theme).background_color(pane)).build() {
+        center_on_main(handle, &w);
+        let _ = w.show();
+        let _ = w.set_focus();
+        update_dock(handle);
+    }
+}
+
 fn open_settings(handle: &AppHandle) {
     if let Some(w) = handle.get_webview_window("settings") {
         // One already in view stays where the user put it.
@@ -5389,23 +5413,13 @@ fn open_settings(handle: &AppHandle) {
         let _ = w.set_focus();
         return;
     }
-    let built = titlebar(
+    open_window(
+        handle,
         WebviewWindowBuilder::new(handle, "settings", WebviewUrl::App("settings.html".into()))
             .title("Anvil Settings")
             .inner_size(780.0, 640.0)
-            .min_inner_size(640.0, 480.0)
-            .visible(false),
-    )
-    .build();
-    if let Ok(w) = &built {
-        center_on_main(handle, w);
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
-    if built.is_ok() {
-        apply_theme(handle, anvil::load().ok().and_then(|c| c.theme).as_deref());
-        update_dock(handle);
-    }
+            .min_inner_size(640.0, 480.0),
+    );
 }
 
 #[tauri::command(async)]
@@ -5435,7 +5449,8 @@ fn open_processes(handle: &AppHandle, select: Option<&str>) {
                 .all(|c| c.is_ascii_alphanumeric() || "-_.:/@#".contains(c))
         })
         .map_or("null".into(), |k| format!("\"{k}\""));
-    let built = titlebar(
+    open_window(
+        handle,
         WebviewWindowBuilder::new(
             handle,
             "processes",
@@ -5444,19 +5459,8 @@ fn open_processes(handle: &AppHandle, select: Option<&str>) {
         .initialization_script(format!("window.activitySelect = {pick};"))
         .title("Processes")
         .inner_size(820.0, 560.0)
-        .min_inner_size(640.0, 420.0)
-        .visible(false),
-    )
-    .build();
-    if let Ok(w) = &built {
-        center_on_main(handle, w);
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
-    if built.is_ok() {
-        apply_theme(handle, anvil::load().ok().and_then(|c| c.theme).as_deref());
-        update_dock(handle);
-    }
+        .min_inner_size(640.0, 420.0),
+    );
 }
 
 #[tauri::command(async)]
@@ -5499,23 +5503,13 @@ fn open_updates(handle: &AppHandle) {
         let _ = w.set_focus();
         return;
     }
-    let built = titlebar(
+    open_window(
+        handle,
         WebviewWindowBuilder::new(handle, "updates", WebviewUrl::App("updates.html".into()))
             .title("Software Update")
             .inner_size(480.0, UPDATES_SHORT)
-            .min_inner_size(400.0, UPDATES_SHORT)
-            .visible(false),
-    )
-    .build();
-    if let Ok(w) = &built {
-        center_on_main(handle, w);
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
-    if built.is_ok() {
-        apply_theme(handle, anvil::load().ok().and_then(|c| c.theme).as_deref());
-        update_dock(handle);
-    }
+            .min_inner_size(400.0, UPDATES_SHORT),
+    );
 }
 
 #[tauri::command(async)]
