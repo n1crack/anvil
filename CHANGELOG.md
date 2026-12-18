@@ -7,6 +7,8 @@ contain breaking changes.
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-18
+
 ### Added
 
 - Settings › PHP installs the Laravel CLI, which makes PHP, Rust and Go apps (`laravel new app --rust`); `laravel` runs it, after a Laravel CLI of your own. It replaces the Composer installer, which stays listed if you have it.
@@ -483,7 +485,8 @@ The first public release, a beta for macOS: a desktop app that carries the `anvi
 - Everything listens on 127.0.0.1 only; dotfiles are never served.
 - Downloads are checked against their published checksums.
 
-[Unreleased]: https://github.com/n1crack/anvil/compare/v0.5.4...HEAD
+[Unreleased]: https://github.com/n1crack/anvil/compare/v0.5.5...HEAD
+[0.5.5]: https://github.com/n1crack/anvil/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/n1crack/anvil/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/n1crack/anvil/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/n1crack/anvil/compare/v0.5.1...v0.5.2
