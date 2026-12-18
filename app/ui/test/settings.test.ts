@@ -178,19 +178,19 @@ describe("versions", () => {
     const pkgs = () => rows().slice(1);
     expect(rows().map((r) => r.querySelector(".ver-label")?.textContent)).toEqual([
       "Composer 2.10.3",
-      "laravel/installer 5.11.2",
+      "Laravel CLI 0.5.3",
       "laravel/forge-cli",
     ]);
-    expect(rows().map(buttons)).toEqual([["Update to 2.11.3"], ["Update to 5.12.0", "Remove"], ["Install"]]);
+    expect(rows().map(buttons)).toEqual([["Update to 2.11.3"], ["Update to 0.5.5", "Remove"], ["Install"]]);
     expect(rows()[2].classList.contains("missing")).toBe(true);
     w.mockDelay.composer_global_require = 60;
     pkgs().shift();
     (pkgs()[0].querySelector("button") as HTMLElement).click();
     await wait(10);
-    expect(pkgs()[0].querySelector(".ver-patch")!.textContent).toBe("Updating to 5.12.0…");
+    expect(pkgs()[0].querySelector(".ver-patch")!.textContent).toBe("Updating to 0.5.5…");
     await wait(90);
-    expect(w.mockCalls).toContainEqual(["composer_global_require", { name: "laravel/installer", yours: false }]);
-    expect(pkgs()[0].querySelector(".ver-label")!.textContent).toBe("laravel/installer 5.12.0");
+    expect(w.mockCalls).toContainEqual(["composer_global_require", { name: "Laravel CLI", yours: false }]);
+    expect(pkgs()[0].querySelector(".ver-label")!.textContent).toBe("Laravel CLI 0.5.5");
     expect(buttons(pkgs()[0])).toEqual(["Remove"]);
     w.mockForgeFails = true;
     try {

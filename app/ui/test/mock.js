@@ -722,7 +722,7 @@ window.mockContainers = [
   window.mockPackages = pk;
   window.mockGlobals = [
     { name: "composer", version: "2.10.3", latest: "2.11.3", yours: false },
-    { name: "laravel/installer", version: "5.11.2", latest: "5.12.0", yours: false },
+    { name: "Laravel CLI", version: "0.5.3", latest: "0.5.5", yours: false },
     { name: "laravel/forge-cli", version: null, latest: null, yours: false },
   ];
   window.mockUpdates = updates;

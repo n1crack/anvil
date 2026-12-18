@@ -7,6 +7,10 @@ contain breaking changes.
 
 ## [Unreleased]
 
+### Changed
+
+- Settings › PHP's Composer section is now Command-line tools: it holds the Laravel CLI too.
+
 ## [0.5.5] - 2026-12-18
 
 ### Added
