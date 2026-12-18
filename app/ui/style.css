@@ -612,12 +612,21 @@ button, select, input { font: inherit; color: inherit; }
   position: absolute;
   top: 0;
   left: 0;
-  border-radius: var(--radius-m);
-  background: var(--sel-fill);
-  box-shadow: var(--sel-ring);
   pointer-events: none;
   transition: transform 0.4s cubic-bezier(0.3, 1.25, 0.5, 1);
 }
+/* Inset from the card's edges, so its ring never doubles the card's. */
+.sel-hl::before {
+  content: "";
+  position: absolute;
+  inset: 3px 4px;
+  border-radius: var(--radius-s);
+  background: var(--sel-fill);
+  box-shadow: var(--sel-ring);
+}
+/* No hairline runs into the highlight. */
+.item:not(.child)[aria-current="true"]::before,
+.item[aria-current="true"] + .item:not(.child)::before { visibility: hidden; }
 .sel-hl[hidden] { display: none; }
 /* The selected row keeps its look under the pointer: no hover fill on the highlight. */
 .item[aria-current="true"]:hover { background: none; }
