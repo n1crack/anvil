@@ -194,6 +194,9 @@ pub struct SiteConfig {
     /// Start the app together with Anvil.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub autostart: bool,
+    /// Its folder was renamed and the user kept the app's name: not offered again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_name: bool,
     /// Language version for apps with their own server, e.g. Node "24".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
@@ -772,6 +775,7 @@ fn worktree_settings(cfg: &Config, main: &str, name: &str) -> SiteConfig {
             .or_else(|| m.and_then(|s| s.ext.clone())),
         port: o.and_then(|s| s.port),
         autostart: false,
+        keep_name: false,
         processes: BTreeMap::new(),
         // The app's, read through `worktree_of` (`worktrees::hooks`).
         worktree: worktrees::Hooks::default(),
@@ -908,6 +912,70 @@ pub fn link(cfg: &mut Config, name: &str, path: PathBuf) -> Result<String> {
     cfg.links.insert(name.clone(), path);
     save(cfg)?;
     Ok(name)
+}
+
+/// Apps whose parked folder was renamed and which kept their name (`moves`): the
+/// folder's name, by app, to offer it. Not where the user kept theirs, nor a name another
+/// app has (a link by that name to the same folder is this app at one more address).
+pub fn folder_renames(cfg: &Config, sites: &[Site]) -> BTreeMap<String, String> {
+    let real = |p: &Path| crate::platform::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    cfg.folder_names
+        .iter()
+        .filter_map(|(path, name)| {
+            let folder = site_name(&path.file_name()?.to_string_lossy());
+            let kept = cfg.sites.get(name).is_some_and(|s| s.keep_name);
+            let other = sites
+                .iter()
+                .any(|s| s.name == folder && real(&s.path) != real(path));
+            let shown = sites.iter().any(|s| &s.name == name);
+            (folder != *name && !kept && !other && shown).then(|| (name.clone(), folder))
+        })
+        .collect()
+}
+
+/// The app takes its renamed folder's name (`folder_renames`), and that address.
+pub fn use_folder_name(cfg: &mut Config, name: &str) -> Result<String> {
+    let folder = folder_renames(cfg, &sites(cfg))
+        .remove(name)
+        .with_context(|| format!("{name}'s folder has no new name it can take"))?;
+    cfg.folder_names.retain(|_, n| n != name);
+    // A link by that name can only be this app's folder (`folder_renames`).
+    cfg.links.remove(&folder);
+    rename_app(cfg, name, &folder);
+    moves::move_files(name, &folder);
+    save(cfg)?;
+    Ok(folder)
+}
+
+/// The app keeps its name after its folder was renamed: not offered again.
+pub fn keep_name(cfg: &mut Config, name: &str) -> Result<()> {
+    cfg.sites.entry(name.into()).or_default().keep_name = true;
+    save(cfg)
+}
+
+/// The app `old` is called `new` now: its settings, place in groups and hidden list,
+/// services and worktrees' settings come along.
+fn rename_app(cfg: &mut Config, old: &str, new: &str) {
+    if let Some(mut s) = cfg.sites.remove(old) {
+        s.keep_name = false;
+        cfg.sites.insert(new.into(), s);
+    }
+    let names = cfg
+        .hidden
+        .iter_mut()
+        .chain(cfg.groups.values_mut().flatten())
+        .chain(cfg.services.values_mut().flat_map(|s| s.apps.iter_mut()));
+    for n in names.filter(|n| *n == old) {
+        *n = new.into();
+    }
+    let prefix = format!("{old}--");
+    cfg.worktrees = std::mem::take(&mut cfg.worktrees)
+        .into_iter()
+        .map(|(k, v)| match k.strip_prefix(&prefix) {
+            Some(rest) => (format!("{new}--{rest}"), v),
+            None => (k, v),
+        })
+        .collect();
 }
 
 /// Remove a site from Anvil: linked names are unlinked, parked folders are hidden.
@@ -4856,6 +4924,59 @@ mod tests {
         ] {
             assert!(web_root(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_renamed_folder_offers_its_name_and_the_app_takes_it_or_keeps_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = crate::lock(&ENV_LOCK);
+        // SAFETY: every test that sets ANVIL_HOME holds ENV_LOCK.
+        unsafe { std::env::set_var("ANVIL_HOME", dir.path().join("home")) };
+        let parked = dir.path().join("Sites");
+        let (shop, blog) = (parked.join("shop"), parked.join("blog"));
+        for d in [&shop, &blog] {
+            fs::create_dir_all(d).unwrap();
+        }
+        let mut cfg = Config {
+            paths: vec![parked.clone()],
+            ..Config::default()
+        };
+        // `shop` was `shop-new`; `blog` was `notes`, and `anvil link shop` added an alias.
+        cfg.folder_names.insert(shop.clone(), "shop-new".into());
+        cfg.folder_names.insert(blog.clone(), "notes".into());
+        cfg.links.insert("shop".into(), shop.clone());
+        cfg.sites.insert(
+            "shop-new".into(),
+            SiteConfig {
+                php: Some("8.4".into()),
+                ..Default::default()
+            },
+        );
+        cfg.groups
+            .insert("Favorites".into(), vec!["shop-new".into()]);
+        let inbox = mail::root().join("shop-new");
+        fs::create_dir_all(&inbox).unwrap();
+        let offers = folder_renames(&cfg, &sites(&cfg));
+        assert_eq!(offers.get("shop-new").map(String::as_str), Some("shop"));
+        assert_eq!(offers.get("notes").map(String::as_str), Some("blog"));
+
+        assert_eq!(use_folder_name(&mut cfg, "shop-new").unwrap(), "shop");
+        let names: Vec<String> = sites(&cfg).into_iter().map(|s| s.name).collect();
+        assert_eq!(names, ["notes", "shop"]);
+        assert_eq!(cfg.sites["shop"].php.as_deref(), Some("8.4"));
+        assert_eq!(cfg.groups["Favorites"], ["shop"]);
+        assert!(!inbox.exists() && mail::root().join("shop").is_dir());
+
+        keep_name(&mut cfg, "notes").unwrap();
+        assert!(folder_renames(&cfg, &sites(&cfg)).is_empty());
+        assert!(use_folder_name(&mut cfg, "notes").is_err());
+
+        // A name another app has isn't offered.
+        cfg.sites.remove("notes");
+        cfg.links
+            .insert("blog".into(), dir.path().join("elsewhere"));
+        fs::create_dir_all(dir.path().join("elsewhere")).unwrap();
+        assert!(folder_renames(&cfg, &sites(&cfg)).is_empty());
     }
 
     #[test]

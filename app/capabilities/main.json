@@ -120,6 +120,8 @@
     "allow-switch-to-pnpm",
     "allow-touched",
     "allow-unhide-site",
+    "allow-use-folder-name",
+    "allow-keep-app-name",
     "allow-update-install",
     "allow-update-state",
     "allow-worktree-add",

@@ -23,6 +23,8 @@ const COMMANDS: &[&str] = &[
     "park_folder",
     "remove_site",
     "unhide_site",
+    "use_folder_name",
+    "keep_app_name",
     "worktree_add",
     "worktree_new_db",
     "worktree_branches",

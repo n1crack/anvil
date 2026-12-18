@@ -12,6 +12,8 @@ contain breaking changes.
 - Settings › PHP's Composer section is now Command-line tools: it holds the Laravel CLI too.
 - `anvil app start`, `stop` and `restart` work on the app you're in when you don't name one.
 - Dev's server row says it serves the app's address, and its Stop says the site goes down.
+- An app whose folder was renamed asks, on its Overview, whether to take the folder's name and address; its settings, mail and logs come along.
+- Logs: the file picker no longer grows a scroll bar over its names, and its focus ring isn't cut off.
 
 ## [0.5.5] - 2026-12-18
 

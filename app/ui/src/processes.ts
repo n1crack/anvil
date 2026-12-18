@@ -4,12 +4,14 @@ import {
   actionDone,
   actionFailed,
   ago,
+  call,
   cardHead,
   el,
   invoke,
   mode,
   popAt,
   renderSite,
+  select,
   selected,
   showError,
   showTab,
@@ -409,17 +411,44 @@ type SetupRun = { steps: string[]; at: number; id?: string; error?: string };
 const setupRuns = new Map<string, SetupRun>();
 const and = (words: string[]) => (words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : words[0]);
 
+/** The app's folder was renamed and the app kept its name: a card above the facts offers
+ * the folder's name (and address), or keeping the app's. */
+function drawRename(name: string) {
+  const panel = $('#site [data-panel="overview"]');
+  if (!panel) return;
+  const folder = snap.folder_renames?.[name];
+  let card = $(".rename-card", panel);
+  if (!folder) return card?.remove();
+  if (!card) {
+    card = el("dl", "setup-card rename-card");
+    panel.prepend(card);
+  }
+  const use = el("button", "inline-action", `Use ${folder}.${snap.tld}`);
+  use.onclick = () => {
+    use.disabled = true;
+    void call("use_folder_name", { site: name }, { settled: () => select(folder) });
+  };
+  const keep = el("button", "text-act", `Keep ${name}`);
+  keep.onclick = () => call("keep_app_name", { site: name });
+  const dd = el("dd", null, `Its folder is now called ${folder}. `);
+  dd.append(use, " ", keep);
+  const row = el("div", "row");
+  row.append(el("dt", null, "Name"), dd);
+  card.replaceChildren(row);
+}
+
 /** The Overview's Setup card, above the facts: what is missing and Set up; while it runs a
  * line per step, done or failed how it ended. Gone once nothing is missing and that is read. */
 function drawSetup(name: string) {
   const panel = $('#site [data-panel="overview"]');
   if (!panel || name !== selected) return;
+  drawRename(name);
   const needed = procCache.get(name)?.setup ?? [];
   // Done or failed stays until another app is shown: a refresh can't take it before it's
   // read, even once nothing is missing (a migrate that failed halfway leaves a database).
   for (const [other, r] of setupRuns) if (other !== name && (r.at === r.steps.length || r.error)) setupRuns.delete(other);
   const run = setupRuns.get(name);
-  let card = $(".setup-card", panel);
+  let card = $(".setup-card:not(.rename-card)", panel);
   if (!run && !needed.length) return card?.remove();
   if (!card) {
     card = el("dl", "setup-card");
@@ -511,7 +540,7 @@ async function runSetup(name: string, steps: string[]) {
 /** The card's width in Dev's output characters, for COLUMNS as Packages' Install passes its
  * window's: Dev, where the output is, can't be measured while the Overview shows. */
 function setupColumns(): { columns?: number } {
-  const dd = $("#site .setup-card dd");
+  const dd = $("#site .setup-card:not(.rename-card) dd");
   if (!dd?.clientWidth) return {};
   const probe = el("span", null, "0".repeat(20));
   probe.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font:11px ui-monospace,"SF Mono",Menlo,monospace`;

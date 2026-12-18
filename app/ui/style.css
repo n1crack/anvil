@@ -198,6 +198,7 @@ button, select, input { font: inherit; color: inherit; }
 .group :focus-visible,
 .setup-card :focus-visible,
 .logs-list :focus-visible,
+.logs-files :focus-visible,
 .tabs :focus-visible { outline-offset: -2px; }
 
 .visually-hidden {
@@ -3440,7 +3441,10 @@ a.pkg-adv-title:hover { text-decoration: underline; }
 /* Which log: one line of segments, or a menu when there are many. */
 .logs-files { display: flex; margin-bottom: 10px; }
 .logs-files[hidden] { display: none; }
-.logs-files .seg { max-width: 100%; overflow-x: auto; }
+/* Never a scroller: the knob's spring past the last item made it one, with a bar over the
+ * labels. A label that doesn't fit ends in "…" (its path is the tooltip). */
+.logs-files .seg { max-width: 100%; overflow: clip; }
+.logs-files .seg button { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .logs-files .seg button.large { color: var(--danger); }
 
 .logs-source {

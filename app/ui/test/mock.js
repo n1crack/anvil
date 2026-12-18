@@ -1219,6 +1219,15 @@ const mockHandle = (cmd, a) => {
         remote: null,
         ...window.mockGit,
       };
+    case "use_folder_name": {
+      const to = mockSnap.folder_renames[a.site];
+      mockSnap.sites.find((x) => x.name === a.site).name = to;
+      delete mockSnap.folder_renames[a.site];
+      return mockSnap;
+    }
+    case "keep_app_name":
+      delete mockSnap.folder_renames[a.site];
+      return mockSnap;
     case "unhide_site": {
       const h = mockSnap.hidden.find((x) => x.name === a.site);
       mockSnap.hidden = mockSnap.hidden.filter((x) => x !== h);

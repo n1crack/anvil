@@ -5856,6 +5856,44 @@ describe("debug", () => {
   });
 });
 
+describe("a renamed folder", () => {
+  const card = () => $("#site .rename-card");
+  const state = async () => {
+    await (await import("../src/app")).call("state");
+    await wait(60);
+  };
+  const offer = async () => {
+    w.mockSnap.folder_renames = { shop: "store" };
+    await select("shop");
+    await state();
+  };
+  afterEach(async () => {
+    delete w.mockSnap.folder_renames;
+    const s = w.mockSnap.sites.find((x: any) => x.name === "store");
+    if (s) s.name = "shop";
+    await state();
+    await select("shop");
+  });
+
+  test("offers the folder's name; Use renames the app and keeps it selected", async () => {
+    await offer();
+    expect(card()!.textContent).toBe("NameIts folder is now called store. Use store.test Keep shop");
+    $("#site .rename-card .inline-action").click();
+    await wait(80);
+    expect(calls("use_folder_name").at(-1)![1]).toEqual({ site: "shop" });
+    expect($("#site .site-name").textContent).toBe("store");
+    expect(card()).toBeNull();
+  });
+
+  test("Keep drops the offer", async () => {
+    await offer();
+    $$("#site .rename-card button")[1].click();
+    await wait(80);
+    expect(calls("keep_app_name").at(-1)![1]).toEqual({ site: "shop" });
+    expect(card()).toBeNull();
+  });
+});
+
 describe("set up", () => {
   const card = () => $("#site .setup-card");
   const text = () => $("#site .setup-card dd").firstChild!.textContent;

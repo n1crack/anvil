@@ -166,6 +166,23 @@ fn repair_worktrees(old: &Path, new: &Path) {
     });
 }
 
+/// An app renamed (`use_folder_name`): its inbox and logs, by name, go with it (best
+/// effort: one already at the new name stays).
+pub(crate) fn move_files(old: &str, new: &str) {
+    let mail = crate::mail::root();
+    let pairs = [
+        (mail.join(old), mail.join(new)),
+        (crate::requests::file(old), crate::requests::file(new)),
+        (crate::dumps::file(old), crate::dumps::file(new)),
+        (crate::browser::file(old), crate::browser::file(new)),
+    ];
+    for (from, to) in pairs {
+        if from.exists() && !to.exists() {
+            let _ = std::fs::rename(from, to);
+        }
+    }
+}
+
 /// `follow`'s moves applied to `cfg` again (the config as it is under the lock).
 pub fn apply_all(cfg: &mut Config, moves: &[Move]) {
     for (old, new, name) in moves {

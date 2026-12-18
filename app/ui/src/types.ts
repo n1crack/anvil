@@ -49,6 +49,8 @@ export interface Snapshot {
   sites: Site[];
   /** Parked apps hidden from Anvil. */
   hidden: { name: string; path: string; kind: string }[];
+  /** Apps whose folder was renamed: the folder's name, offered (`anvil::folder_renames`). */
+  folder_renames?: Record<string, string>;
   tld: string;
   https_port: number;
   http_port: number;

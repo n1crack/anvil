@@ -92,6 +92,8 @@ struct Snapshot {
     sites: Vec<Site>,
     /// Parked folders hidden from Anvil, for the list's "Show Hidden Applications".
     hidden: Vec<anvil::HiddenSite>,
+    /// Apps whose folder was renamed: the folder's name, to offer it (`anvil::folder_renames`).
+    folder_renames: std::collections::BTreeMap<String, String>,
     tld: String,
     https_port: u16,
     /// Port for addresses of sites without HTTPS.
@@ -480,6 +482,7 @@ fn snapshot(app: &App) -> Res<Snapshot> {
     // Always a new scan: the app list shows a folder added or removed at once.
     let sites: Vec<Site> = scan_sites(&cfg).to_vec();
     Ok(Snapshot {
+        folder_renames: anvil::folder_renames(&cfg, &sites),
         app_states: states_of(app, &sites),
         app_errors: anvil::lock(&app.app_errors).clone(),
         kinds: anvil::apps::KINDS
@@ -3610,6 +3613,30 @@ fn setup_fix(
     setup_status()
 }
 
+/// The app takes its renamed folder's name; its processes stop under the old name and
+/// start again under the new one.
+#[tauri::command(async)]
+fn use_folder_name(handle: AppHandle, app: State<App>, site: String) -> Res<Snapshot> {
+    let was = anvil::lock(&app.apps).running(&site);
+    if was {
+        stop_for(&app, &site, "stop");
+    }
+    let (cfg, new) = edit(|c| anvil::use_folder_name(c, &site))?;
+    sites_changed(&handle, &app, &cfg);
+    if was {
+        start_app(&app, &cfg, &new);
+    }
+    snapshot(&app)
+}
+
+/// The app keeps its name after its folder was renamed.
+#[tauri::command(async)]
+fn keep_app_name(handle: AppHandle, app: State<App>, site: String) -> Res<Snapshot> {
+    edit(|c| anvil::keep_name(c, &site))?;
+    changed(&handle);
+    snapshot(&app)
+}
+
 #[tauri::command(async)]
 fn unhide_site(handle: AppHandle, app: State<App>, site: String) -> Res<Snapshot> {
     let (cfg, ()) = edit(|c| anvil::unhide(c, &site))?;
@@ -6076,6 +6103,8 @@ fn main() {
             park_folder,
             remove_site,
             unhide_site,
+            use_folder_name,
+            keep_app_name,
             worktree_add,
             worktree_new_db,
             worktree_branches,
