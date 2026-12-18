@@ -7,11 +7,11 @@ contain breaking changes.
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-18
+
 ### Added
 
 - Settings › PHP and each language's Versions have Check for Updates, so a new release shows without waiting for Anvil's own check.
-
-## [0.5.4] - 2026-12-18
 
 ### Changed
 
