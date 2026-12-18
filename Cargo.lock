@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "anvil"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "anyhow",
  "clap",
@@ -124,7 +124,7 @@ dependencies = [
 
 [[package]]
 name = "anvil-app"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "anvil",
  "anyhow",

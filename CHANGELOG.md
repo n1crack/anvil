@@ -7,6 +7,13 @@ contain breaking changes.
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-18
+
+### Changed
+
+- The sidebar keeps its violet over a light desktop.
+- The selected app's highlight sits inside its card, with no lines running into it.
+
 ## [0.5.3] - 2026-12-17
 
 ### Changed
@@ -468,7 +475,8 @@ The first public release, a beta for macOS: a desktop app that carries the `anvi
 - Everything listens on 127.0.0.1 only; dotfiles are never served.
 - Downloads are checked against their published checksums.
 
-[Unreleased]: https://github.com/n1crack/anvil/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/n1crack/anvil/compare/v0.5.4...HEAD
+[0.5.4]: https://github.com/n1crack/anvil/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/n1crack/anvil/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/n1crack/anvil/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/n1crack/anvil/compare/v0.5.0...v0.5.1
