@@ -2,7 +2,7 @@ use anvil::style::{bold, commands, cyan, dim, green, red, yellow};
 use anvil::*;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 /// `--help` colors: khaki headings, commands and flags in a soft green,
@@ -713,25 +713,25 @@ enum AppCmd {
     ///
     /// Start the app's processes, or one of them, in the running Anvil
     Start {
-        /// The application, by its name in `anvil apps` (e.g. blog)
+        /// The application, by its name in `anvil apps` (default: the one you're in)
         #[arg(value_name = "APP")]
-        site: String,
+        site: Option<String>,
         /// One process, by its name in the app's Processes (default: all)
         process: Option<String>,
     },
     /// Stop the app's processes, or one of them
     Stop {
-        /// The application, by its name in `anvil apps` (e.g. blog)
+        /// The application, by its name in `anvil apps` (default: the one you're in)
         #[arg(value_name = "APP")]
-        site: String,
+        site: Option<String>,
         /// One process, by its name in the app's Processes (default: all)
         process: Option<String>,
     },
     /// Restart the app's processes, or one of them
     Restart {
-        /// The application, by its name in `anvil apps` (e.g. blog)
+        /// The application, by its name in `anvil apps` (default: the one you're in)
         #[arg(value_name = "APP")]
-        site: String,
+        site: Option<String>,
         /// One process, by its name in the app's Processes (default: all)
         process: Option<String>,
     },
@@ -1620,7 +1620,16 @@ fn share(cfg: &Config, site: &str) -> Result<()> {
     }
 }
 
-fn run_in_app(site: String, process: Option<String>, action: &str) -> Result<()> {
+fn run_in_app(
+    cfg: &Config,
+    site: Option<String>,
+    process: Option<String>,
+    action: &str,
+) -> Result<()> {
+    let (site, process) = app_and_process(cfg, site, process, &std::env::current_dir()?)
+        .with_context(|| {
+            format!("This folder isn't an app in Anvil; name one: `anvil app {action} <app>`")
+        })?;
     let mut params = serde_json::json!({"site": site, "action": action});
     if let Some(p) = &process {
         params["process"] = p.as_str().into();
@@ -1630,6 +1639,26 @@ fn run_in_app(site: String, process: Option<String>, action: &str) -> Result<()>
         process.as_ref().is_none_or(|p| r["id"] == p.as_str())
     });
     Ok(())
+}
+
+/// `anvil app start [APP] [PROCESS]`: no app, or a first word that is no app's name, means
+/// the app the folder `cwd` is in (`anvil app start vite` in it starts its vite).
+fn app_and_process(
+    cfg: &Config,
+    site: Option<String>,
+    process: Option<String>,
+    cwd: &Path,
+) -> Option<(String, Option<String>)> {
+    let all = sites(cfg);
+    let here = || shims::site_for(&all, cwd).map(|s| s.name.clone());
+    match site {
+        Some(s) if process.is_some() || all.iter().any(|a| a.name == site_name(&s)) => {
+            Some((s, process))
+        }
+        // Neither an app nor in one: the app says there's no such app.
+        Some(s) => Some(here().map_or((s.clone(), None), |h| (h, Some(s)))),
+        None => Some((here()?, process)),
+    }
 }
 
 /// `anvil service start|stop <id>`, done by the app.
@@ -2484,9 +2513,9 @@ fn run() -> Result<()> {
                     "automatic",
                 );
             }
-            AppCmd::Start { site, process } => run_in_app(site, process, "start")?,
-            AppCmd::Stop { site, process } => run_in_app(site, process, "stop")?,
-            AppCmd::Restart { site, process } => run_in_app(site, process, "restart")?,
+            AppCmd::Start { site, process } => run_in_app(&cfg, site, process, "start")?,
+            AppCmd::Stop { site, process } => run_in_app(&cfg, site, process, "stop")?,
+            AppCmd::Restart { site, process } => run_in_app(&cfg, site, process, "restart")?,
             AppCmd::Share { site } => share(&cfg, &site)?,
             AppCmd::Mail { site, open, n } => {
                 let s = find_site(&cfg, &site)?;
@@ -3137,6 +3166,32 @@ mod tests {
             installed_list(&info(Some(own(None)))),
             "system (your own), stable (1.92.0)"
         );
+    }
+
+    #[test]
+    fn app_start_finds_the_app_its_folder_is_in() {
+        let d = tempfile::tempdir().unwrap();
+        let shop = d.path().join("shop");
+        std::fs::create_dir_all(shop.join("src")).unwrap();
+        let mut cfg = Config::default();
+        cfg.links.insert("shop".into(), shop.clone());
+        let at = |site: Option<&str>, p: Option<&str>, cwd: &Path| {
+            app_and_process(&cfg, site.map(Into::into), p.map(Into::into), cwd)
+        };
+        let shop_ = |p: Option<&str>| Some(("shop".to_string(), p.map(String::from)));
+        assert_eq!(at(None, None, &shop.join("src")), shop_(None));
+        assert_eq!(at(Some("vite"), None, &shop), shop_(Some("vite")));
+        assert_eq!(at(Some("shop"), None, d.path()), shop_(None));
+        assert_eq!(
+            at(Some("shop"), Some("vite"), d.path()),
+            shop_(Some("vite"))
+        );
+        // Outside every app: a name is passed on (the app says it has none), none is an error.
+        assert_eq!(
+            at(Some("blog"), None, d.path()),
+            Some(("blog".into(), None))
+        );
+        assert_eq!(at(None, None, d.path()), None);
     }
 
     #[test]

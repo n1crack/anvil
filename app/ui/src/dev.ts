@@ -283,7 +283,10 @@ function entry(name: string, x: Item) {
   }
   // Two runs of one name (package.json's and Cargo's `test`) show what each ran.
   const label = x.run && runItems(name).some((y) => y.key !== x.key && y.name === x.name) ? scriptLabel(x.run) : x.name;
-  const parts = [status, el("span", `dev-name ${x.color}`.trim(), label)];
+  const nameEl = el("span", `dev-name ${x.color}`.trim(), label);
+  const web = servesAt(x);
+  if (web) nameEl.title = `Serves ${web}`;
+  const parts = [status, nameEl];
   // All starts or stops everything; each process has its own ▶ or ■. A click on either
   // acts without picking the row.
   const act = x.key === "all" ? devButton(name) : x.row ? procAct(name, x) : null;
@@ -306,6 +309,10 @@ function entry(name: string, x: Item) {
   return pane.entry(name, x.key, parts, x.key === "all" ? undefined : (it) => itemMenu(name, x, it));
 }
 
+/** The address the app's own server answers at: it, not a Laravel Rust app's Vite (which
+ * only gives the pages their assets), keeps the site up. */
+const servesAt = (x: Item) => (x.row?.main && x.row.kind === "server" ? x.row.web?.replace(/^https?:\/\//, "") : null);
+
 /** A process's own button in its row: ▶ starts it, ■ stops it. */
 function procAct(name: string, x: Item) {
   const running = !!x.row?.running;
@@ -313,6 +320,8 @@ function procAct(name: string, x: Item) {
   b.append(icon(running ? "stop" : "start"));
   b.title = running ? `Stop ${x.name}` : `Start ${x.name}`;
   b.setAttribute("aria-label", b.title);
+  const web = servesAt(x);
+  if (running && web) b.title += `: ${web} stops answering`;
   b.onclick = () => runProc(name, x, running ? "stop" : "start");
   return b;
 }

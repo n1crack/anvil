@@ -10,6 +10,8 @@ contain breaking changes.
 ### Changed
 
 - Settings › PHP's Composer section is now Command-line tools: it holds the Laravel CLI too.
+- `anvil app start`, `stop` and `restart` work on the app you're in when you don't name one.
+- Dev's server row says it serves the app's address, and its Stop says the site goes down.
 
 ## [0.5.5] - 2026-12-18
 
