@@ -12,6 +12,7 @@ pub mod dbviewer;
 pub mod dns;
 pub mod dumps;
 pub mod git;
+pub mod laravel_cli;
 pub mod logs;
 pub mod mail;
 pub mod mcp;

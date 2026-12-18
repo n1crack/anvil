@@ -1611,7 +1611,8 @@ pub fn run_command(cfg: &crate::Config, site: &crate::Site, id: &str) -> anyhow:
 
 /// What Settings › PHP offers to install into Anvil's own Composer home besides what is
 /// there already; their commands (`laravel`, `forge`) are shims.
-pub const GLOBAL_OFFERED: [&str; 2] = ["laravel/installer", "laravel/forge-cli"];
+/// laravel/installer isn't: the Laravel CLI replaces it (one installed stays listed).
+pub const GLOBAL_OFFERED: [&str; 1] = ["laravel/forge-cli"];
 
 /// A global package: its installed version (`None` for an offered one not installed), a
 /// newer one from Packagist once asked (`global_updates`), and whether it is in the user's
@@ -1737,9 +1738,16 @@ fn composer_row(phar: &Path) -> Option<Global> {
     })
 }
 
-/// `globals` with Anvil's Composer first.
+/// `globals` with Anvil's Composer first, then the Laravel CLI (not a Composer package: it
+/// makes Rust and Go apps too, and replaces laravel/installer).
 pub fn listed(anvil_home: &Path, your_home: Option<&Path>) -> Vec<Global> {
     let mut list: Vec<Global> = composer_row(&composer_phar()).into_iter().collect();
+    list.push(Global {
+        name: crate::laravel_cli::NAME.into(),
+        version: crate::laravel_cli::version(),
+        latest: None,
+        yours: false,
+    });
     list.extend(globals(anvil_home, your_home));
     list
 }
@@ -1800,7 +1808,11 @@ pub fn global_updates(anvil_home: &Path, your_home: Option<&Path>) -> Vec<Global
         for g in list.iter_mut().filter(|g| g.version.is_some()) {
             s.spawn(|| {
                 let current = g.version.as_deref().unwrap_or_default();
-                g.latest = if g.name == "composer" {
+                g.latest = if g.name == crate::laravel_cli::NAME {
+                    crate::laravel_cli::latest()
+                        .ok()
+                        .filter(|l| level(current, l).is_some())
+                } else if g.name == "composer" {
                     composer_latest(current)
                         .ok()
                         .filter(|l| composer_newer(current, l))
@@ -1817,6 +1829,9 @@ pub fn global_updates(anvil_home: &Path, your_home: Option<&Path>) -> Vec<Global
 /// else Anvil's: `composer global require`, so it moves to the newest release Packagist
 /// has, as the list says.
 pub fn global_require(cfg: &crate::Config, name: &str, yours: bool) -> anyhow::Result<()> {
+    if name == crate::laravel_cli::NAME {
+        return crate::laravel_cli::install().map(drop);
+    }
     global_run(
         cfg,
         name,
@@ -1827,6 +1842,9 @@ pub fn global_require(cfg: &crate::Config, name: &str, yours: bool) -> anyhow::R
 
 /// Remove one of Anvil's own global packages (never the user's): `composer global remove`.
 pub fn global_remove(cfg: &crate::Config, name: &str) -> anyhow::Result<()> {
+    if name == crate::laravel_cli::NAME {
+        return crate::laravel_cli::remove();
+    }
     global_run(cfg, name, false, &["remove", name])
 }
 
@@ -2724,7 +2742,6 @@ renamed = { package = "real-name", version = "0.3" }
             [
                 ("laravel/forge-cli".into(), Some("2.0.1".into()), true),
                 ("laravel/forge-cli".into(), Some("2.0.4".into()), false),
-                ("laravel/installer".into(), None, false),
             ]
         );
         fs::remove_dir_all(&root).unwrap();
@@ -2734,7 +2751,8 @@ renamed = { package = "real-name", version = "0.3" }
     fn globals_are_the_required_packages_then_the_offered_ones() {
         let dir = std::env::temp_dir().join(format!("anvil-pkg-globals-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        assert_eq!(globals(&dir, None).len(), 2);
+        // laravel/installer isn't offered (the Laravel CLI replaces it), but one installed is listed.
+        assert_eq!(globals(&dir, None).len(), 1);
         fs::create_dir_all(dir.join("vendor/composer")).unwrap();
         fs::write(
             dir.join("composer.json"),

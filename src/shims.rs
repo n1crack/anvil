@@ -350,10 +350,13 @@ fn resolve_for(
             // The user's own Laravel installer or Forge CLI, past these shims: the Laravel CLI
             // (~/.laravel/bin) or their Composer's.
             let own = || runtimes::which(tool, &runtimes::without_shims(&crate::env_path()));
+            // Anvil's Laravel CLI (Settings › PHP), after the user's own.
+            let ours =
+                || Some(crate::laravel_cli::bin()).filter(|b| tool == "laravel" && b.is_file());
             let v = match php_version(pinned, cfg, &installed) {
                 Ok(v) => v,
                 // The Laravel CLI also makes and runs Rust and Go apps: no PHP of Anvil's needed.
-                Err(e) => match own().filter(|_| tool == "laravel") {
+                Err(e) => match own().filter(|_| tool == "laravel").or_else(ours) {
                     Some(own) => return Ok((own, vec![], vec![])),
                     None => return Err(e),
                 },
@@ -380,7 +383,7 @@ fn resolve_for(
             // The Laravel installer and Forge's CLI: the user's own when they have one, run
             // with the app's PHP; else the one Settings › PHP installs.
             // Never installed behind the user's back: one they removed stays removed.
-            if let Some(own) = own() {
+            if let Some(own) = own().or_else(ours) {
                 return Ok((own, vec![], env));
             }
             let program = composer_home.join("vendor/bin").join(tool);
@@ -388,7 +391,7 @@ fn resolve_for(
                 let package = if tool == "forge" {
                     "Laravel Forge CLI"
                 } else {
-                    "Laravel installer"
+                    "Laravel CLI"
                 };
                 bail!("The {package} isn't installed: install it in Settings › PHP");
             }
@@ -793,6 +796,27 @@ mod tests {
         assert_eq!(laravel.unwrap().0, bin.join("laravel"));
         // Forge's CLI is PHP: it still needs one.
         assert!(format!("{:#}", forge.unwrap_err()).contains("No PHP installed"));
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn anvils_laravel_cli_comes_after_the_users_own() {
+        let _env = crate::lock(&crate::ENV_LOCK);
+        let d = tmp("anvils-laravel-cli");
+        let ours = d.join("laravel-cli/laravel");
+        fs::create_dir_all(ours.parent().unwrap()).unwrap();
+        fs::write(&ours, "#!/bin/sh\n").unwrap();
+        let old = crate::env_path();
+        // SAFETY: every test that sets ANVIL_HOME or PATH holds ENV_LOCK.
+        unsafe {
+            std::env::set_var("ANVIL_HOME", &d);
+            std::env::set_var("PATH", "/usr/bin:/bin");
+        }
+        // No PHP and no laravel of the user's: Anvil's.
+        let laravel = resolve_with("laravel", &d, &Config::default(), false);
+        unsafe { std::env::set_var("PATH", old) };
+        assert_eq!(laravel.unwrap().0, ours);
         fs::remove_dir_all(d).unwrap();
     }
 

@@ -7,6 +7,10 @@ contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- Settings › PHP installs the Laravel CLI, which makes PHP, Rust and Go apps (`laravel new app --rust`); `laravel` runs it, after a Laravel CLI of your own. It replaces the Composer installer, which stays listed if you have it.
+
 ## [0.5.4] - 2026-12-18
 
 ### Added
