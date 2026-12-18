@@ -1822,26 +1822,37 @@ static PHP_UPDATING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// background, otherwise Settings › PHP offers them. Offline, nothing changes.
 fn php_check(handle: &AppHandle) {
     let handle = handle.clone();
-    std::thread::spawn(move || {
-        let Ok(releases) = anvil::php_releases() else {
-            return;
-        };
-        let found: std::collections::BTreeMap<_, _> = anvil::php_updates(&releases)
-            .into_iter()
-            .map(|(minor, have, new)| (minor, (have, new)))
-            .collect();
-        let minors: Vec<String> = found.keys().cloned().collect();
-        let differs = *anvil::lock(&PHP_AVAILABLE) != found
-            || anvil::lock(&PHP_RELEASES).as_ref() != Some(&releases);
-        *anvil::lock(&PHP_AVAILABLE) = found;
-        *anvil::lock(&PHP_RELEASES) = Some(releases);
-        if differs {
-            changed(&handle);
-        }
-        if !minors.is_empty() && anvil::load().is_ok_and(|c| c.php_auto_update) {
-            let _ = update_php(&handle, &minors);
-        }
-    });
+    std::thread::spawn(move || php_look(&handle));
+}
+
+/// One look for newer PHP patches (`php_check`); with Keep PHP up to date on, what it
+/// found installs on a thread of its own.
+fn php_look(handle: &AppHandle) -> anyhow::Result<()> {
+    let releases = anvil::php_releases()?;
+    let found: std::collections::BTreeMap<_, _> = anvil::php_updates(&releases)
+        .into_iter()
+        .map(|(minor, have, new)| (minor, (have, new)))
+        .collect();
+    let minors: Vec<String> = found.keys().cloned().collect();
+    let differs = *anvil::lock(&PHP_AVAILABLE) != found
+        || anvil::lock(&PHP_RELEASES).as_ref() != Some(&releases);
+    *anvil::lock(&PHP_AVAILABLE) = found;
+    *anvil::lock(&PHP_RELEASES) = Some(releases);
+    if differs {
+        changed(handle);
+    }
+    if !minors.is_empty() && anvil::load().is_ok_and(|c| c.php_auto_update) {
+        let handle = handle.clone();
+        std::thread::spawn(move || update_php(&handle, &minors));
+    }
+    Ok(())
+}
+
+/// Settings › PHP › Check for Updates: a look now, not at the next update check.
+#[tauri::command(async)]
+fn php_check_now(handle: AppHandle) -> Res<Settings> {
+    php_look(&handle).map_err(err)?;
+    settings(handle)
 }
 
 /// Install the newest patch of each of `minors` (php.ini kept, OPcache and extensions
@@ -6105,6 +6116,7 @@ fn main() {
             php_install,
             php_update,
             set_php_auto_update,
+            php_check_now,
             php_opcache,
             php_mysqli,
             php_opcache_remove,

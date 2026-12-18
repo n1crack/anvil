@@ -63,6 +63,7 @@ const COMMANDS: &[&str] = &[
     "php_install",
     "php_update",
     "set_php_auto_update",
+    "php_check_now",
     "php_opcache",
     "php_mysqli",
     "php_opcache_remove",

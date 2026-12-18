@@ -66,13 +66,17 @@ for (const [id, name, note] of LANGS) {
   page.id = id;
   page.className = "page";
   page.hidden = true;
-  page.innerHTML = `<h1></h1><p class="hint"></p><h2>Versions</h2><div class="group versions"><div class="row"><span class="muted">Loading versions…</span></div></div><p class="hint note"></p>`;
+  page.innerHTML = `<h1></h1><p class="hint"></p><h2 class="versions-head">Versions<button class="text-act">Check for Updates</button></h2><div class="group versions"><div class="row"><span class="muted">Loading versions…</span></div></div><p class="hint note"></p>`;
   $("h1", page).textContent = name;
   $(".hint", page).textContent =
     id === "go" || id === "rust"
       ? `Your own ${name} is used when you have one; Anvil installs one only if you don't. It is never changed.`
       : `Used only by your applications in Anvil. A ${name} you installed yourself is left alone.`;
   $(".note", page).textContent = note;
+  checkButton($(".versions-head button", page), async () => {
+    runtimesFull = false;
+    return (await loadRuntimes()) ? "Checked" : "Couldn't check";
+  });
   if (id === "node") {
     // Rarely needed: npm comes with Node.js, and the others arrive when an app needs them.
     page.insertAdjacentHTML(
@@ -223,12 +227,28 @@ async function phpAct(version: string, cmd: string) {
   render();
 }
 
+/** A Versions heading's Check for Updates: "Checking…" while `check` runs, then what it
+ * says for a few seconds. Errors show where the page shows them. */
+function checkButton(btn: HTMLButtonElement, check: () => Promise<string>) {
+  btn.onclick = async () => {
+    const label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Checking…";
+    btn.textContent = await check();
+    setTimeout(() => {
+      btn.textContent = label;
+      btn.disabled = false;
+    }, 2500);
+  };
+}
+
 /** Whether `runtimes` has the versions to install too (from the network). */
 let runtimesFull = false;
 
 /** What is installed at once (a folder read), then what can be (the network, which
  * can take a while). */
 async function loadRuntimes() {
+  let ok = true;
   try {
     if (!runtimes) {
       runtimes = await invoke("runtimes", { available: false });
@@ -238,9 +258,11 @@ async function loadRuntimes() {
     showError(null, "runtimes");
   } catch (e) {
     showError(String(e), "runtimes");
+    ok = false;
   }
   runtimesFull = true;
   renderLanguages();
+  return ok;
 }
 
 function renderLanguages() {
@@ -1325,6 +1347,17 @@ $("#login").onchange = (e) => call("set_login", { on: e.target.checked });
 $("#dock").onchange = (e) => call("set_dock_icon", { on: e.target.checked });
 $("#trim-logs").onchange = (e) => call("set_trim_app_logs", { on: e.target.checked });
 $("#clean-rust").onchange = (e) => call("set_clean_rust_builds", { on: e.target.checked });
+checkButton($("#php-check"), async () => {
+  try {
+    s = await invoke("php_check_now");
+    showError(null, "php_check_now");
+    render();
+  } catch (e) {
+    showError(String(e), "php_check_now");
+    return "Couldn't check";
+  }
+  return s.php.some((v) => v.available) ? "Updates below" : "Up to date";
+});
 $("#php-auto-update").onchange = (e) => call("set_php_auto_update", { on: e.target.checked });
 $("#notifications").onchange = (e) => call("set_notifications", { on: e.target.checked });
 $("#https-default").onchange = (e) => call("set_https_default", { on: e.target.checked });

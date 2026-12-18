@@ -1768,6 +1768,7 @@ input[type="checkbox"][role="switch"]:checked::after { transform: translateX(14p
 
 /* PHP: Versions, with Update automatically at its right. */
 .page h2.versions-head { display: flex; align-items: center; justify-content: space-between; max-width: 600px; }
+.versions-head .head-acts { display: inline-flex; align-items: center; gap: 14px; }
 .versions-head label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 500; }
 .versions-head input[type="checkbox"][role="switch"] { transform: scale(0.8); transform-origin: right center; }
 
