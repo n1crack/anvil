@@ -7,6 +7,10 @@ contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- Every app answers at its subdomains too (`demo.shop.test`), over HTTPS when it has it, for apps with a tenant per host. A folder named like one (`api.shop`) keeps its own address.
+
 ### Changed
 
 - Settings › PHP's Composer section is now Command-line tools: it holds the Laravel CLI too.

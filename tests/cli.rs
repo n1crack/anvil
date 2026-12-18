@@ -765,19 +765,19 @@ fn caddyfile_for_a_few_sites() {
         "\tdefault_bind 127.0.0.1 [::1]\n".into(),
         "\tadmin off\n".into(),
         format!(
-            "\nhttp://shop.test {{\n{}\troot * \"{sites}/shop/public\"\n\tencode\n\t@hidden path */.*\n\tphp_fastcgi unix/{home}/run/site-shop.sock\n\tfile_server @hidden {{\n\t\thide *\n\t}}\n\tfile_server\n}}\n",
+            "\nhttp://shop.test, http://*.shop.test {{\n{}\troot * \"{sites}/shop/public\"\n\tencode\n\t@hidden path */.*\n\tphp_fastcgi unix/{home}/run/site-shop.sock\n\tfile_server @hidden {{\n\t\thide *\n\t}}\n\tfile_server\n}}\n",
             log("shop")
         ),
         format!(
-            "\nplain.test {{\n{}\troot * \"{sites}/plain\"\n\tencode\n\t@hidden path */.*\n\tphp_fastcgi unix/{home}/run/php-8.4.sock\n",
+            "\nplain.test, *.plain.test {{\n{}\troot * \"{sites}/plain\"\n\tencode\n\t@hidden path */.*\n\tphp_fastcgi unix/{home}/run/php-8.4.sock\n",
             log("plain")
         ),
         format!(
-            "\nhttp://plain.test {{\n{}\tredir https://{{host}}",
+            "\nhttp://plain.test, http://*.plain.test {{\n{}\tredir https://{{host}}",
             log("plain")
         ),
         format!(
-            "\nhttp://front.test, http://front.localhost {{\n{}\treverse_proxy 127.0.0.1:45123\n",
+            "\nhttp://front.test, http://*.front.test, http://front.localhost {{\n{}\treverse_proxy 127.0.0.1:45123\n",
             log("front")
         ),
         // Its docs server has an address of its own, and logs to the app's file.

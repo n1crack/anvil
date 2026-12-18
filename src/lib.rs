@@ -2484,7 +2484,12 @@ fn caddyfile_for(cfg: &Config, sites: &[Site], proxy: bool, tunnels: bool) -> St
             if !apps::serves(&site.kind) {
                 return vec![];
             }
-            let mut names = vec![format!("{}.{}", site.name, cfg.tld)];
+            // Its subdomains too (a tenant per host): the same app, Host kept. A site named
+            // like one (`admin.shop`) still has its own, Caddy taking the exact host first.
+            let mut names = vec![
+                format!("{}.{}", site.name, cfg.tld),
+                format!("*.{}.{}", site.name, cfg.tld),
+            ];
             names.extend(site.aliases.iter().cloned());
             // Dev servers that only trust localhost (Next.js) work at <name>.localhost too.
             if apps::runs_process(&site.kind) && site.port.is_some() && cfg.tld != "localhost" {
@@ -5648,7 +5653,7 @@ mod tests {
         assert_eq!(wts.len(), 1, "an alias isn't another app");
         assert_eq!(wts[0].name, "shop--x");
         assert_eq!(wts[0].aliases, ["admin--x.test"]);
-        assert!(caddyfile(&cfg, &all).contains("\nshop--x.test, admin--x.test {"));
+        assert!(caddyfile(&cfg, &all).contains("\nshop--x.test, *.shop--x.test, admin--x.test {"));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -6515,7 +6520,7 @@ mod tests {
         let out = caddyfile(&cfg, std::slice::from_ref(&app));
         let sock = fpm_socket(&app).unwrap();
         let block = format!(
-            "\nshop.test {{\n\troot * \"{path}\"\n\tencode\n\t@hidden path */.*\n\treverse_proxy 127.0.0.1:{port}\n\thandle_errors 502 {{\n\t\tphp_fastcgi unix/{}\n\t\tfile_server @hidden {{\n\t\t\thide *\n\t\t}}\n\t\tfile_server {{\n\t\t\tstatus 200\n\t\t}}\n\t}}\n}}\n",
+            "\nshop.test, *.shop.test {{\n\troot * \"{path}\"\n\tencode\n\t@hidden path */.*\n\treverse_proxy 127.0.0.1:{port}\n\thandle_errors 502 {{\n\t\tphp_fastcgi unix/{}\n\t\tfile_server @hidden {{\n\t\t\thide *\n\t\t}}\n\t\tfile_server {{\n\t\t\tstatus 200\n\t\t}}\n\t}}\n}}\n",
             sock.display()
         );
         assert!(out.contains(&block), "{out}");
@@ -6566,7 +6571,7 @@ mod tests {
         // Its PHP master runs though no app uses that version.
         assert!(php_masters(&cfg, std::slice::from_ref(&shop)).contains("PHP 8.4: "));
         let out = caddyfile(&cfg, &[shop, site("db", "/s/db", Some("8.4"))]);
-        assert!(out.contains("\ndb.test {\n"), "{out}");
+        assert!(out.contains("\ndb.test, *.db.test {\n"), "{out}");
         assert!(!out.contains("http://db.test, https://db.test"));
     }
 
@@ -7027,9 +7032,9 @@ mod tests {
             !out.contains("hide .*"),
             "a dot in the root's own path hid every file"
         );
-        assert!(out.contains("\nshop.test {\n\troot * \"/s/shop/public\""));
+        assert!(out.contains("\nshop.test, *.shop.test {\n\troot * \"/s/shop/public\""));
         // HTTPS sites send their HTTP address on with a redirect the browser doesn't keep.
-        assert!(out.contains("\nhttp://shop.test {\n\tredir https://{host}"));
+        assert!(out.contains("\nhttp://shop.test, http://*.shop.test {\n\tredir https://{host}"));
         assert!(!out.contains("permanent"));
         assert!(out.contains("php-8.3.sock"));
         assert_eq!(out.matches("php_fastcgi").count(), 1);
@@ -7044,18 +7049,29 @@ mod tests {
         app.kind = "next".into();
         app.port = Some(41000);
         let out = caddyfile(&cfg, &[app.clone()]);
-        assert!(out.contains("\nweb.test, web.localhost {\n\treverse_proxy 127.0.0.1:41000"));
-        assert!(out.contains("\nhttp://web.test, http://web.localhost {\n\tredir "));
+        assert!(
+            out.contains(
+                "\nweb.test, *.web.test, web.localhost {\n\treverse_proxy 127.0.0.1:41000"
+            )
+        );
+        assert!(
+            out.contains("\nhttp://web.test, http://*.web.test, http://web.localhost {\n\tredir ")
+        );
         // Without HTTPS only the http:// addresses exist: no certificate, no redirect.
         app.secure = false;
         let out = caddyfile(&cfg, &[app.clone()]);
-        assert!(out.contains("\nhttp://web.test, http://web.localhost {\n\treverse_proxy"));
+        assert!(out.contains(
+            "\nhttp://web.test, http://*.web.test, http://web.localhost {\n\treverse_proxy"
+        ));
         assert!(!out.contains("\tredir "));
         let local = Config {
             tld: "localhost".into(),
             ..Config::default()
         };
-        assert!(caddyfile(&local, &[app]).contains("\nhttp://web.localhost {\n\treverse_proxy"));
+        assert!(
+            caddyfile(&local, &[app])
+                .contains("\nhttp://web.localhost, http://*.web.localhost {\n\treverse_proxy")
+        );
 
         // A vite app's extra dev server gets its own address, honouring HTTPS.
         let dir = std::env::temp_dir().join(format!("anvil-caddy-rows-{}", std::process::id()));
@@ -7275,6 +7291,22 @@ mod tests {
             .filter(|l| l.ends_with(" {") && !l.starts_with(['\t', ' ']))
             .flat_map(|l| l.trim_end_matches(" {").split(", ").map(String::from))
             .collect()
+    }
+
+    #[test]
+    fn an_app_answers_at_its_subdomains_and_a_site_named_like_one_keeps_its_own() {
+        let cfg = Config::default();
+        let out = caddyfile(
+            &cfg,
+            &[
+                site("shop", "/s/shop", None),
+                site("api.shop", "/s/api", None),
+            ],
+        );
+        let hosts = addresses_of(&out);
+        assert!(hosts.contains(&"*.shop.test".to_string()), "{out}");
+        // Caddy serves the exact host before the wildcard (checked against Caddy itself).
+        assert!(out.contains("\napi.shop.test, *.api.shop.test {"), "{out}");
     }
 
     #[test]
