@@ -7,6 +7,8 @@ contain breaking changes.
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-18
+
 ### Added
 
 - Every app answers at its subdomains too (`demo.shop.test`), over HTTPS when it has it, for apps with a tenant per host. A folder named like one (`api.shop`) keeps its own address.
@@ -502,7 +504,8 @@ The first public release, a beta for macOS: a desktop app that carries the `anvi
 - Everything listens on 127.0.0.1 only; dotfiles are never served.
 - Downloads are checked against their published checksums.
 
-[Unreleased]: https://github.com/n1crack/anvil/compare/v0.5.5...HEAD
+[Unreleased]: https://github.com/n1crack/anvil/compare/v0.5.6...HEAD
+[0.5.6]: https://github.com/n1crack/anvil/compare/v0.5.5...v0.5.6
 [0.5.5]: https://github.com/n1crack/anvil/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/n1crack/anvil/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/n1crack/anvil/compare/v0.5.2...v0.5.3
