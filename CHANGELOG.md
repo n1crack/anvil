@@ -12,6 +12,11 @@ contain breaking changes.
 ### Added
 
 - Settings › PHP installs the Laravel CLI, which makes PHP, Rust and Go apps (`laravel new app --rust`); `laravel` runs it, after a Laravel CLI of your own. It replaces the Composer installer, which stays listed if you have it.
+- `anvil laravel-cli install`, `update`, `remove` and `status`, for the same from a terminal or an agent.
+
+### Fixed
+
+- "No PHP installed" messages suggest PHP 8.6, not 8.4.
 
 ## [0.5.4] - 2026-12-18
 

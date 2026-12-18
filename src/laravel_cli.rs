@@ -89,6 +89,13 @@ pub fn install() -> Result<String> {
     Ok(v)
 }
 
+/// The newest release when it is newer than Anvil's (none installed: Install, not this).
+pub fn newer() -> Result<Option<String>> {
+    let current = version().context("The Laravel CLI isn't installed")?;
+    let latest = latest()?;
+    Ok(crate::packages::level(&current, &latest).map(|_| latest))
+}
+
 pub fn remove() -> Result<()> {
     fs::remove_dir_all(dir()).context("The Laravel CLI isn't installed")
 }

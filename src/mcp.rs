@@ -353,7 +353,12 @@ fn php_version(cfg: &Config, args: &Value) -> Result<String> {
         .as_str()
         .map(String::from)
         .or_else(|| cfg.php.clone())
-        .context("No PHP version yet: the person installs one (anvil php install 8.4)")
+        .with_context(|| {
+            format!(
+                "No PHP version yet: the person installs one (anvil php install {})",
+                crate::PHP_FIRST
+            )
+        })
 }
 
 /// The `php_extensions` tool: what a PHP version has in it, Anvil's list with what's on,

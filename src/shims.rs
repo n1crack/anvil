@@ -188,10 +188,12 @@ fn php_version(pinned: Option<String>, cfg: &Config, installed: &[String]) -> Re
     match pinned.or_else(|| cfg.php.clone()) {
         Some(v) if installed.contains(&v) => Ok(v),
         Some(v) => bail!("PHP {v} isn't installed in Anvil: run `anvil php install {v}`"),
-        None => installed
-            .last()
-            .cloned()
-            .context("No PHP installed in Anvil: run `anvil php install 8.4`"),
+        None => installed.last().cloned().with_context(|| {
+            format!(
+                "No PHP installed in Anvil: run `anvil php install {}`",
+                crate::PHP_FIRST
+            )
+        }),
     }
 }
 

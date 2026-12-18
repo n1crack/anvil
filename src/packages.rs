@@ -757,7 +757,7 @@ fn nums(v: &str) -> [u64; 3] {
 }
 
 /// How far `latest` is ahead of `current`, if at all. Below 1.0 a minor bump counts as major.
-fn level(current: &str, latest: &str) -> Option<&'static str> {
+pub(crate) fn level(current: &str, latest: &str) -> Option<&'static str> {
     let (c, l) = (nums(current), nums(latest));
     if l <= c {
         None

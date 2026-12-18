@@ -28,7 +28,7 @@ const HELP_STYLES: clap::builder::Styles = {
     about = "Anvil — your tools, your rules.",
     styles = HELP_STYLES,
     after_help = "Examples:
-  anvil php install 8.4     Install PHP 8.4
+  anvil php install 8.6     Install PHP 8.6
   anvil park ~/Sites        Serve every folder in ~/Sites as <folder>.test
   anvil apps                List the applications and their addresses
   anvil service add mysql   Add a MySQL service
@@ -94,6 +94,14 @@ enum Cmd {
     Runtime {
         #[command(subcommand)]
         cmd: RuntimeCmd,
+    },
+    /// The Laravel CLI: `laravel new` for PHP, Rust and Go apps
+    ///
+    /// Anvil's Laravel CLI (github.com/laravel/cli-releases), which the `laravel` command runs
+    /// unless you have one of your own
+    LaravelCli {
+        #[command(subcommand)]
+        cmd: LaravelCliCmd,
     },
     /// Settings and processes of one app
     App {
@@ -567,6 +575,18 @@ enum ServiceCmd {
         #[arg(long, num_args = 0..=1)]
         web: Option<Option<u16>>,
     },
+}
+
+#[derive(Subcommand)]
+enum LaravelCliCmd {
+    /// Install the newest release, checked against its published checksum
+    Install,
+    /// Install the newest release if it is newer than Anvil's
+    Update,
+    /// Remove Anvil's Laravel CLI
+    Remove,
+    /// Which one `laravel` runs, and the newest release
+    Status,
 }
 
 #[derive(Subcommand)]
@@ -1907,10 +1927,12 @@ fn run() -> Result<()> {
             | ExtCmd::Remove { php, .. }
             | ExtCmd::Build { php, .. }
             | ExtCmd::List { php }) = &cmd;
-            let v = php
-                .clone()
-                .or_else(|| cfg.php.clone())
-                .context("No PHP version yet — run `anvil php install 8.4`")?;
+            let v = php.clone().or_else(|| cfg.php.clone()).with_context(|| {
+                format!(
+                    "No PHP version yet — run `anvil php install {}`",
+                    anvil::PHP_FIRST
+                )
+            })?;
             match &cmd {
                 ExtCmd::Add { name, .. } => {
                     drop(phpext::add(&v, name)?);
@@ -2049,7 +2071,10 @@ fn run() -> Result<()> {
             if all.is_empty() {
                 eprintln!(
                     "{}",
-                    style::note("No PHP yet: `anvil php install 8.4` installs one.")
+                    style::note(format!(
+                        "No PHP yet: `anvil php install {}` installs one.",
+                        anvil::PHP_FIRST
+                    ))
                 );
             }
             // Offline, the list goes without them.
@@ -2305,6 +2330,38 @@ fn run() -> Result<()> {
                         port.map(|p| p.to_string()).as_deref(),
                         "default",
                     );
+                }
+            }
+        },
+        Cmd::LaravelCli { cmd } => match cmd {
+            LaravelCliCmd::Install => {
+                let v = anvil::laravel_cli::install()?;
+                println!("Laravel CLI {v} installed: `laravel new my-app --rust` (or --php, --go)");
+            }
+            LaravelCliCmd::Update => match anvil::laravel_cli::newer()? {
+                Some(_) => println!("Laravel CLI {} installed", anvil::laravel_cli::install()?),
+                None => println!("The Laravel CLI is up to date"),
+            },
+            LaravelCliCmd::Remove => {
+                anvil::laravel_cli::remove()?;
+                println!("Anvil's Laravel CLI removed");
+            }
+            LaravelCliCmd::Status => {
+                let cfg = anvil::load()?;
+                match anvil::shims::resolve_with("laravel", &std::env::current_dir()?, &cfg, false)
+                {
+                    Ok((bin, ..)) => println!("laravel runs {}", bin.display()),
+                    Err(e) => println!("laravel: {e:#}"),
+                }
+                match anvil::laravel_cli::version() {
+                    Some(v) => println!("Anvil's Laravel CLI: {v}"),
+                    None => {
+                        println!("Anvil's Laravel CLI: not installed (`anvil laravel-cli install`)")
+                    }
+                }
+                match anvil::laravel_cli::latest() {
+                    Ok(v) => println!("Newest release: {v}"),
+                    Err(e) => println!("Newest release: couldn't check ({e:#})"),
                 }
             }
         },
