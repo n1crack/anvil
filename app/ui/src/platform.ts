@@ -34,6 +34,16 @@ export const say = (s: string) =>
         .replace(/\bFinder\b/g, fileManager)
         .replace(/\bthis Mac\b/g, "this computer");
 
+/** The administrator step as this platform asks for it: macOS and Linux for the password,
+ * Windows with its permission prompt (UAC), which asks only a standard user for an
+ * administrator's password. */
+export const sayAdmin = (s: string) =>
+  windows
+    ? s
+        .replace(/Asks for your (administrator )?password/g, "Windows asks for permission")
+        .replace(/Needs your password once/g, "Needs Windows' permission once")
+    : s;
+
 const macWords = /[⌘⌥]|Finder|this Mac/;
 
 /** The page's own markup says ⌘ and Finder; elsewhere its text and tooltips are reworded. */

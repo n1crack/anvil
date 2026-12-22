@@ -7,6 +7,10 @@ contain breaking changes.
 
 ## [Unreleased]
 
+### Changed
+
+- Windows: setting up says Windows asks for permission, not for your password, on the welcome screen, in its popover and in Settings' address note.
+
 ### Fixed
 
 - `anvil service start`, `stop`, `enable` and `port` refuse a service that was never added (`mysql` before any `anvil service add`), instead of recording one with no version that then held its port.
