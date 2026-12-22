@@ -1653,6 +1653,11 @@ pub(crate) mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn linux_builds_nothing_its_php_cant_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = crate::lock(&ENV_LOCK);
+        // SAFETY: every test that sets ANVIL_HOME holds ENV_LOCK. This one's own, or it runs
+        // another test's PHP.
+        unsafe { std::env::set_var("ANVIL_HOME", dir.path()) };
         let e = build("8.4", "xdebug").unwrap_err();
         assert!(e.to_string().contains("can't load extensions"), "{e}");
         let e = crate::opcache::build("8.4").unwrap_err();
