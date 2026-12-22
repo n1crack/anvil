@@ -2762,12 +2762,9 @@ mod tests {
     #[test]
     fn write_env_sets_the_connect_keys_and_keeps_the_rest() {
         let mut cfg = Config::default();
-        // A port the system just found free: 5433 is often a real PostgreSQL's (or Docker's).
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .and_then(|l| l.local_addr())
-            .unwrap()
-            .port();
-        let id = insert(&mut cfg, "postgres", Some("pg"), Some(port), None).unwrap();
+        // The port insert finds free: one picked here can be taken by another test by then.
+        let id = insert(&mut cfg, "postgres", Some("pg"), None, None).unwrap();
+        let port = port(&cfg, &id);
         let dir = tempfile::tempdir().unwrap();
         let env = dir.path().join(".env");
         fs::write(&env, "APP_KEY=x\nDB_CONNECTION=sqlite\n# DB_HOST=db\n").unwrap();
