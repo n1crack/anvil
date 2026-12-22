@@ -9,6 +9,8 @@ contain breaking changes.
 
 ### Changed
 
+- Clicking the menu bar or tray icon shows Anvil's window, or hides it when it's in front; right-click opens the menu. On Linux the icon still opens the menu.
+- Settings, Software Update and Processes open on the app's own colour, not the system's grey.
 - Windows: setting up says Windows asks for permission, not for your password, on the welcome screen, in its popover and in Settings' address note.
 
 ### Fixed

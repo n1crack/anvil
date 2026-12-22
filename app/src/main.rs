@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(target_os = "macos")]
 use tauri::TitleBarStyle;
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::tray::TrayIconBuilder;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
     Wry,
@@ -5616,6 +5616,37 @@ fn show(handle: &AppHandle) {
     show_main(handle, None);
 }
 
+/// A left click on the tray icon: hide the main window when it's in front, else bring
+/// it there (hidden, minimized or behind others). Linux's tray sends no clicks: its
+/// icon opens the menu.
+fn toggle_main(handle: &AppHandle) {
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    // A double click, Windows' habit, is one: it must not show and hide again.
+    if anvil::lock(&LAST)
+        .replace(std::time::Instant::now())
+        .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(500))
+    {
+        return;
+    }
+    match handle.get_webview_window("main") {
+        Some(w) if in_front(&w) => {
+            let _ = w.close(); // hides it, as its close button does
+        }
+        _ => show(handle),
+    }
+}
+
+/// Whether `w` is the window the user has in front.
+fn in_front(w: &tauri::WebviewWindow) -> bool {
+    // Windows: the click on the tray took the focus, so its place tells.
+    #[cfg(windows)]
+    return w
+        .hwnd()
+        .is_ok_and(|h| anvil::platform::above_other_apps(h.0));
+    #[cfg(not(windows))]
+    return w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false);
+}
+
 /// Show the main window. When it was freed (`free_main_later`) it is made anew from its
 /// tauri.conf.json definition and its page restores what it showed from localStorage;
 /// `menu`, the menu pick that opened it, then runs once the page is up, as the `menu`
@@ -5625,6 +5656,7 @@ fn show_main(handle: &AppHandle, menu: Option<&str>) -> bool {
     let made = match handle.get_webview_window("main") {
         Some(w) => {
             let _ = w.show();
+            let _ = w.unminimize(); // a minimized one takes no focus
             let _ = w.set_focus();
             false
         }
@@ -6421,7 +6453,18 @@ fn main() {
                 .icon_as_template(cfg!(target_os = "macos"))
                 .tooltip("Anvil")
                 .menu(&menu(app.handle())?)
+                .show_menu_on_left_click(false)
                 .on_menu_event(|handle, e| on_menu(handle, e.id.as_ref()))
+                .on_tray_icon_event(|tray, e| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = e
+                    {
+                        toggle_main(tray.app_handle());
+                    }
+                })
                 .build(app)?;
             #[cfg(windows)]
             watch_taskbar_theme(app.handle().clone());

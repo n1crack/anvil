@@ -1455,6 +1455,32 @@ pub fn tcp_listening(port: u16) -> Option<bool> {
     Some(v4.contains(&wanted) || v6.contains(&wanted))
 }
 
+/// Whether no other app's window lies over `hwnd`, which shows: the first one from the
+/// top, past the always-on-top ones (the taskbar, its flyout of hidden icons).
+#[cfg(windows)]
+pub fn above_other_apps(hwnd: *mut std::ffi::c_void) -> bool {
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GW_HWNDNEXT, GWL_EXSTYLE, GetTopWindow, GetWindow, GetWindowLongW, IsIconic,
+        IsWindowVisible, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    };
+    // SAFETY: window handles are only asked about; one closed meanwhile answers 0.
+    unsafe {
+        let mut w = GetTopWindow(std::ptr::null_mut());
+        while !w.is_null() {
+            // Store apps in the background are "visible" but cloaked.
+            let mut cloaked = 0u32;
+            DwmGetWindowAttribute(w, DWMWA_CLOAKED as u32, (&raw mut cloaked).cast(), 4);
+            let skip = GetWindowLongW(w, GWL_EXSTYLE) as u32 & (WS_EX_TOPMOST | WS_EX_TOOLWINDOW);
+            if IsWindowVisible(w) != 0 && IsIconic(w) == 0 && cloaked == 0 && skip == 0 {
+                return w == hwnd;
+            }
+            w = GetWindow(w, GW_HWNDNEXT);
+        }
+    }
+    false
+}
+
 /// Whether this process already has administrator rights (Windows: an elevated token),
 /// so a step that needs them can run without asking.
 #[cfg(windows)]
