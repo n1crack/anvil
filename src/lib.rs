@@ -3,6 +3,7 @@
 
 pub mod apps;
 pub mod browser;
+pub mod cacerts;
 pub mod check;
 pub mod compose;
 pub mod control;
@@ -1942,6 +1943,13 @@ fn php_install_windows(cfg: &mut Config, minor: &str, list: &serde_json::Value) 
     let full = rel["version"].as_str().unwrap_or(minor).to_string();
     let dir = php_dir(minor);
     println!("Installing PHP {full}…");
+    // Its certificate list (`cacerts`), which the app writes when it starts, for a PHP the
+    // CLI installs before the app ever ran.
+    if !cacerts::bundle().exists()
+        && let Err(e) = cacerts::refresh()
+    {
+        eprintln!("No certificate list for PHP yet: {e:#}");
+    }
     replace_dir(&dir, |new| {
         fetch_tgz(&format!("{PHP_WINDOWS}{file}"), new, false, Some(sum))?;
         vc_runtime_beside(new)?;
@@ -2901,11 +2909,16 @@ pub fn trust() -> Result<()> {
     }
     if cfg!(windows) {
         // The user's own Root store: no administrator, Windows asks in a dialog.
-        return run_said(
+        run_said(
             platform::command("certutil")
                 .args(["-user", "-addstore", "Root"])
                 .arg(root),
-        );
+        )?;
+        // PHP's list (`cacerts`) holds what the store trusts now.
+        if let Err(e) = cacerts::refresh() {
+            eprintln!("PHP's certificate list wasn't updated: {e:#}");
+        }
+        return Ok(());
     }
     // ponytail: Linux (update-ca-certificates / NSS) comes with the Linux port.
     if !cfg!(target_os = "macos") {

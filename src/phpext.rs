@@ -737,6 +737,12 @@ pub fn php_args_with(cfg: &Config, minor: &str, site: Option<&crate::Site>) -> V
     if cfg!(target_os = "macos") && !ini.contains_key("extension_dir") && !own(minor).is_empty() {
         args.extend(["-d".into(), format!("extension_dir={}", dir.display())]);
     }
+    // Windows' PHP has no certificate authorities of its own: Anvil's file, unless the
+    // user named one.
+    args.extend(crate::cacerts::php_args(
+        &ini,
+        &crate::php_dir(minor).join("php.ini"),
+    ));
     args
 }
 

@@ -721,6 +721,19 @@ pub fn env(id: &str, version: &str) -> Vec<(String, String)> {
             // Their telemetry keeps consent and ids in the user's home folder.
             e.push(("NEXT_TELEMETRY_DISABLED".into(), "1".into()));
             e.push(("NUXT_TELEMETRY_DISABLED".into(), "1".into()));
+            // Windows: Node trusts its own list, not Windows' Root store, which holds
+            // Anvil's certificate authority: it reads that store with NODE_USE_SYSTEM_CA
+            // (Node 22.15, 23.8 and later), and Anvil's CA alone, before those, from
+            // NODE_EXTRA_CA_CERTS. The user's own settings stand.
+            if cfg!(windows) {
+                if std::env::var_os("NODE_USE_SYSTEM_CA").is_none() {
+                    e.push(("NODE_USE_SYSTEM_CA".into(), "1".into()));
+                }
+                let ca = crate::root_cert();
+                if std::env::var_os("NODE_EXTRA_CA_CERTS").is_none() && ca.exists() {
+                    e.push(("NODE_EXTRA_CA_CERTS".into(), d(ca)));
+                }
+            }
             node_bin(version)
         }
         "go" => {
