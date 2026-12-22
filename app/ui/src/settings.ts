@@ -1,4 +1,4 @@
-import "./platform"; // the platform classes and wording, before anything reads them
+import { sayAdmin } from "./platform"; // the platform classes and wording, before anything reads them
 import type { Settings } from "./types";
 import { ownError } from "./live";
 import { bubbleKeys, confirmInRow, textAct } from "./confirm";
@@ -864,7 +864,7 @@ export function render() {
   tld.replaceChildren(new Option(".test", "test"), new Option(".localhost (no password needed)", "localhost"));
   if (!["test", "localhost"].includes(s.tld)) tld.add(new Option(`.${s.tld}`, s.tld));
   tld.value = s.tld;
-  $("#tld-note").textContent = s.tld === "localhost" ? "Works without any setup." : "Needs your password once, to set it up.";
+  $("#tld-note").textContent = s.tld === "localhost" ? "Works without any setup." : sayAdmin("Needs your password once, to set it up.");
   tld.onchange = () => call("set_tld", { tld: tld.value });
   $("#ports").textContent = `HTTP ${s.http_port}${s.tld === "localhost" ? "" : `, DNS ${s.dns_port}`}`;
   $("#config-dir").textContent = tilde(s.config_dir);

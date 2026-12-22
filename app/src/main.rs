@@ -3809,7 +3809,9 @@ fn service_run(
     action: String,
 ) -> Res<Vec<ServiceRow>> {
     let (cfg, ()) = if action == "restart" {
-        (anvil::load().map_err(err)?, ())
+        let cfg = anvil::load().map_err(err)?;
+        anvil::services::require_added(&cfg, &id).map_err(err)?;
+        (cfg, ())
     } else {
         edit(|c| anvil::services::set_enabled(c, &id, action == "start"))?
     };
@@ -6321,6 +6323,20 @@ fn main() {
                     // later. `start` sets it again.
                     drop(launching);
                     start(&state, &cfg);
+                    // Windows' PHP verifies HTTPS with Anvil's file (`cacerts`): written
+                    // after the start, which makes Caddy's certificate authority on a first
+                    // run; a first one restarts PHP on it.
+                    #[cfg(windows)]
+                    {
+                        let h = handle.clone();
+                        std::thread::spawn(move || match anvil::cacerts::refresh() {
+                            Ok(true) => {
+                                let _ = reload(&h.state::<App>());
+                            }
+                            Ok(false) => {}
+                            Err(e) => eprintln!("Anvil: no certificate list for PHP: {e:#}"),
+                        });
+                    }
                     // The CLI and agents reach Anvil here; without it the app still works.
                     match anvil::control::bind() {
                         Ok(l) => {

@@ -1272,12 +1272,17 @@ fn add_service(
         return Err(e);
     }
     edit(cfg, |c| services::set_enabled(c, &id, true))?;
-    println!(
-        "Added {} on port {}; it starts with {}.",
-        bold(&id),
-        services::port(cfg, &id),
-        cyan("`anvil start`")
-    );
+    println!("Added {} on port {}.", bold(&id), services::port(cfg, &id));
+    start_added(&id)
+}
+
+/// A service just added starts now when the app runs (a config change doesn't start
+/// it, and `anvil start` refuses while the app serves); else with `anvil start`.
+fn start_added(id: &str) -> Result<()> {
+    if control::app_running() {
+        return service_in_app(id.into(), "start");
+    }
+    println!("It starts with {}.", cyan("`anvil start`"));
     Ok(())
 }
 
@@ -1326,11 +1331,8 @@ fn add_docker(
             return Err(e);
         }
         edit(cfg, |c| services::set_enabled(c, &id, true))?;
-        println!(
-            "Added {}; it starts with {}.",
-            bold(&id),
-            cyan("`anvil start`")
-        );
+        println!("Added {}.", bold(&id));
+        start_added(&id)?;
     } else {
         println!(
             "Added {}; Anvil starts and stops it but never deletes it.",
@@ -1664,6 +1666,19 @@ fn app_and_process(
 /// `anvil service start|stop <id>`, done by the app.
 fn service_in_app(id: String, action: &str) -> Result<()> {
     let rows = ask_app("service", serde_json::json!({"id": id, "action": action}))?;
+    // A start that failed is a stopped row with the app's reason: say that, and fail.
+    let row = rows
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|r| r["id"] == id.as_str());
+    if action != "stop"
+        && let Some(e) = row.and_then(|r| r["error"].as_str())
+    {
+        // The app's reason often names the service first ("redis: port 6379 is…").
+        let e = e.strip_prefix(&format!("{id}: ")).unwrap_or(e);
+        bail!("{id} didn't start: {e}");
+    }
     print_states(&rows, "id", |r| r["id"] == id.as_str());
     Ok(())
 }

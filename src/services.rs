@@ -2055,7 +2055,18 @@ pub fn write_env(cfg: &Config, id: &str, dir: &Path, database: Option<&str>) -> 
     })
 }
 
+/// An added service, by name: settings never add one (`add` does), so a kind's bare
+/// name that was never added (`mysql`) is refused instead of becoming a service with
+/// no version.
+pub fn require_added(cfg: &Config, id: &str) -> Result<()> {
+    if !cfg.services.contains_key(id) {
+        bail!("No service named {id}: add it with `anvil service add`");
+    }
+    Ok(())
+}
+
 pub fn set_enabled(cfg: &mut Config, id: &str, enabled: bool) -> Result<()> {
+    require_added(cfg, id)?;
     if kind_of(cfg, id)? == EXTERNAL {
         bail!("Anvil doesn't run {id}: it is a server elsewhere");
     }
@@ -2064,6 +2075,7 @@ pub fn set_enabled(cfg: &mut Config, id: &str, enabled: bool) -> Result<()> {
 }
 
 pub fn set_port(cfg: &mut Config, id: &str, port: Option<u16>) -> Result<()> {
+    require_added(cfg, id)?;
     let kind = kind_of(cfg, id)?;
     if matches!(kind, DOCKER | EXTERNAL) {
         bail!("{id}'s port is set where it runs; add it again for another one");
@@ -2087,6 +2099,7 @@ fn check_port(cfg: &Config, id: &str, port: u16) -> Result<()> {
 }
 
 pub fn set_web_port(cfg: &mut Config, id: &str, port: Option<u16>) -> Result<()> {
+    require_added(cfg, id)?;
     let usual =
         default_web_port(kind_of(cfg, id)?).with_context(|| format!("{id} has no web port"))?;
     check_port(cfg, id, port.unwrap_or(usual))?;
@@ -3318,6 +3331,17 @@ mod tests {
             volume_name("anvil-m", "/data/configdb/"),
             "anvil-m-data-configdb"
         );
+    }
+
+    #[test]
+    fn settings_refuse_a_kind_that_was_never_added() {
+        // `anvil service start mysql` before any add once wrote a bare
+        // `[services.mysql]`: a service with no version, holding port 3306.
+        let mut cfg = Config::default();
+        assert!(set_enabled(&mut cfg, "mysql", true).is_err());
+        assert!(set_port(&mut cfg, "mysql", Some(3310)).is_err());
+        assert!(set_web_port(&mut cfg, "mailpit", Some(18025)).is_err());
+        assert!(cfg.services.is_empty());
     }
 
     #[test]

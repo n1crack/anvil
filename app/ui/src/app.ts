@@ -7,7 +7,7 @@ import { NAMES, editor, summary } from "./hooksform";
 import { bubbleKeys, confirmInRow } from "./confirm";
 import { icon, kindGlyph } from "./icons";
 import { knob } from "./knob";
-import { fileManager, keys, mac, mod, windows } from "./platform";
+import { fileManager, keys, mac, mod, sayAdmin, windows } from "./platform";
 
 export const { invoke } = window.__TAURI__.core;
 
@@ -276,7 +276,9 @@ async function loadSetup() {
       "all",
       "Set up Anvil",
       "Setting up…",
-      "Local .test domains, ports 80 and 443, the HTTPS certificate, and php, composer, laravel and node in your terminal. Asks for your administrator password.",
+      sayAdmin(
+        "Local .test domains, ports 80 and 443, the HTTPS certificate, and php, composer, laravel and node in your terminal. Asks for your administrator password.",
+      ),
     ]);
   if (!st.php) steps.push(["php", "Install PHP", "Installing PHP…", `PHP ${PHP_FIRST}, for PHP applications. No password needed.`]);
   // Only when an app needs it: a Node.js app, or a package.json (a Laravel app's Vite).
@@ -803,7 +805,7 @@ export function welcome(root) {
     1,
     !machine,
     "Set up Anvil",
-    `.${snap.tld} addresses, ports 80 and 443, HTTPS, and php, composer and node in your terminal. Asks for your password.`,
+    sayAdmin(`.${snap.tld} addresses, ports 80 and 443, HTTPS, and php, composer and node in your terminal. Asks for your password.`),
     go,
   );
   for (const c of (machine && st?.conflicts) || []) steps.append(el("p", "setup-conflict", c));

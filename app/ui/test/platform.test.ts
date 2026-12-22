@@ -43,6 +43,16 @@ describe("platform", () => {
     expect(p.mod(key("n", { metaKey: true }))).toBe(false);
   });
 
+  test("the administrator step: a password on macOS and Linux, Windows' permission prompt", async () => {
+    const setup = "HTTPS and php in your terminal. Asks for your administrator password.";
+    expect((await as(MAC)).sayAdmin(setup)).toBe(setup);
+    expect((await as(LINUX)).sayAdmin("Needs your password once, to set it up.")).toBe("Needs your password once, to set it up.");
+    const win = await as(WIN);
+    expect(win.sayAdmin(setup)).toBe("HTTPS and php in your terminal. Windows asks for permission.");
+    expect(win.sayAdmin("Asks for your password.")).toBe("Windows asks for permission.");
+    expect(win.sayAdmin("Needs your password once, to set it up.")).toBe("Needs Windows' permission once, to set it up.");
+  });
+
   test("Linux: Ctrl, not Super (the window manager's), and the file manager", async () => {
     const p = await as(LINUX);
     expect(p.windows).toBe(false);

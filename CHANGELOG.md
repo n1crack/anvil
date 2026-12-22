@@ -7,6 +7,17 @@ contain breaking changes.
 
 ## [Unreleased]
 
+### Changed
+
+- Windows: setting up says Windows asks for permission, not for your password, on the welcome screen, in its popover and in Settings' address note.
+
+### Fixed
+
+- `anvil service start`, `stop`, `enable` and `port` refuse a service that was never added (`mysql` before any `anvil service add`), instead of recording one with no version that then held its port.
+- `anvil service start` says why a service didn't start, and fails, instead of reporting it stopped.
+- A service added with `anvil service add` while the app runs starts right away; "it starts with `anvil start`" shows only when the app isn't running.
+- Windows: PHP reaches HTTPS sites with curl (Guzzle, Laravel's `Http`), and PHP and Node.js reach `.test` sites over HTTPS. PHP verifies with Mozilla's certificate list, refreshed monthly, Anvil's certificate authority and what Windows trusts; Node.js with Windows' store. A CA file of your own in php.ini, or your own `NODE_USE_SYSTEM_CA` or `NODE_EXTRA_CA_CERTS`, still wins.
+
 ## [0.5.6] - 2026-12-18
 
 ### Added
