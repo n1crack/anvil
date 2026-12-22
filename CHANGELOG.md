@@ -7,6 +7,8 @@ contain breaking changes.
 
 ## [Unreleased]
 
+## [0.5.7] - 2026-12-23
+
 ### Changed
 
 - Clicking the menu bar or tray icon shows Anvil's window, or hides it when it's in front; right-click opens the menu. On Linux the icon still opens the menu.
@@ -517,7 +519,8 @@ The first public release, a beta for macOS: a desktop app that carries the `anvi
 - Everything listens on 127.0.0.1 only; dotfiles are never served.
 - Downloads are checked against their published checksums.
 
-[Unreleased]: https://github.com/n1crack/anvil/compare/v0.5.6...HEAD
+[Unreleased]: https://github.com/n1crack/anvil/compare/v0.5.7...HEAD
+[0.5.7]: https://github.com/n1crack/anvil/compare/v0.5.6...v0.5.7
 [0.5.6]: https://github.com/n1crack/anvil/compare/v0.5.5...v0.5.6
 [0.5.5]: https://github.com/n1crack/anvil/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/n1crack/anvil/compare/v0.5.3...v0.5.4
