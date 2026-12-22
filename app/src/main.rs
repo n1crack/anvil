@@ -3809,7 +3809,9 @@ fn service_run(
     action: String,
 ) -> Res<Vec<ServiceRow>> {
     let (cfg, ()) = if action == "restart" {
-        (anvil::load().map_err(err)?, ())
+        let cfg = anvil::load().map_err(err)?;
+        anvil::services::require_added(&cfg, &id).map_err(err)?;
+        (cfg, ())
     } else {
         edit(|c| anvil::services::set_enabled(c, &id, action == "start"))?
     };

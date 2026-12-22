@@ -7,6 +7,12 @@ contain breaking changes.
 
 ## [Unreleased]
 
+### Fixed
+
+- `anvil service start`, `stop`, `enable` and `port` refuse a service that was never added (`mysql` before any `anvil service add`), instead of recording one with no version that then held its port.
+- `anvil service start` says why a service didn't start, and fails, instead of reporting it stopped.
+- A service added with `anvil service add` while the app runs starts right away; "it starts with `anvil start`" shows only when the app isn't running.
+
 ## [0.5.6] - 2026-12-18
 
 ### Added
