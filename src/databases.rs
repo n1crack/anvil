@@ -474,7 +474,8 @@ pub fn empty(cfg: &Config, id: &str) -> Result<()> {
     }
 }
 
-/// Database apps installed on this Mac that can open a service by URL.
+/// Database apps installed on this Mac that open a service by its URL: those that say so
+/// in their Info.plist. DataGrip, for one, doesn't, and would only come to the front.
 pub fn clients(kind: &str) -> Vec<&'static str> {
     let apps: &[&str] = match kind {
         "mysql" => &[
@@ -494,14 +495,37 @@ pub fn clients(kind: &str) -> Vec<&'static str> {
         "redis" => &["TablePlus", "RedisInsight", "Another Redis Desktop Manager"],
         _ => &[],
     };
-    let home = crate::user_home();
+    // As `url` writes it.
+    let scheme = if kind == "postgres" {
+        "postgresql"
+    } else {
+        kind
+    };
+    let dirs = [
+        std::path::PathBuf::from("/Applications"),
+        crate::user_home().join("Applications"),
+    ];
     apps.iter()
         .copied()
         .filter(|a| {
-            std::path::Path::new(&format!("/Applications/{a}.app")).exists()
-                || home.join(format!("Applications/{a}.app")).exists()
+            dirs.iter().any(|d| {
+                std::fs::read(d.join(format!("{a}.app/Contents/Info.plist")))
+                    .is_ok_and(|p| names_scheme(&p, scheme))
+            })
         })
         .collect()
+}
+
+/// Whether an Info.plist, as XML or binary, has `scheme` as a whole string.
+// ponytail: any string counts, not only one under CFBundleURLSchemes; a plist parser if an app names one elsewhere
+fn names_scheme(plist: &[u8], scheme: &str) -> bool {
+    let xml = format!("<string>{scheme}</string>").into_bytes();
+    // A binary plist's ASCII string under 15 bytes: 0x50 + its length, then its text.
+    let mut binary = vec![0x50 + scheme.len() as u8];
+    binary.extend(scheme.as_bytes());
+    [xml, binary]
+        .iter()
+        .any(|s| plist.windows(s.len()).any(|w| w == s))
 }
 
 /// A connection URL database apps understand.
@@ -606,6 +630,18 @@ mod tests {
             );
         }
         assert!(clone_steps("redis", bin, 1, "a", "b", false).is_err());
+    }
+
+    #[test]
+    fn a_database_app_counts_when_its_plist_names_the_scheme() {
+        let xml = b"<array><string>postgresql</string><string>mysql</string></array>";
+        assert!(names_scheme(xml, "mysql") && names_scheme(xml, "postgresql"));
+        assert!(!names_scheme(xml, "redis"));
+        let binary = b"bplist00\xa2\x01\x02\x5apostgresql\x55mysql";
+        assert!(names_scheme(binary, "mysql") && names_scheme(binary, "postgresql"));
+        // Part of another string isn't it.
+        assert!(!names_scheme(b"<string>com.x.mysql</string>", "mysql"));
+        assert!(!names_scheme(b"bplist00\x5bcom.x.mysql", "mysql"));
     }
 
     #[test]

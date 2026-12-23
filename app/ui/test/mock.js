@@ -1127,12 +1127,7 @@ const mockHandle = (cmd, a) => {
     case "service_contents":
     case "service_data":
       return {
-        databases: [
-          ["shop", 52428800],
-          ["blog", 1048576],
-          ["mysql", 2621440],
-          ["sys", 40960],
-        ],
+        databases: [["shop", 52428800], ["blog", 1048576], ["mysql", 2621440], ["sys", 40960], ...(window.mockDatabases ?? [])],
         keys: [["db0", 12]],
         memory: "911.12K",
         messages: 3,

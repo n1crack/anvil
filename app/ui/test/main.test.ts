@@ -1609,9 +1609,43 @@ describe("service page", () => {
     await show("mysql");
     expect($('[data-svc-open="client"]').hidden).toBe(true);
     expect($$(".svc-clients button").map((b) => b.textContent)).toEqual(["TablePlus", "Sequel Ace"]);
+    // On a database: Open With… asks which, and opens that database there.
+    const openWith = $$(".svc-contents .svc-row")
+      .find((r) => r.querySelector(".proc-name")?.textContent === "blog")!
+      .querySelector<HTMLElement>("button:last-child")!;
+    expect(openWith.textContent).toBe("Open With…");
+    openWith.click();
+    await wait();
+    expect((w.mockMenu as any[]).map((i) => i.text)).toEqual(["TablePlus", "Sequel Ace"]);
+    (w.mockMenu as any[])[1].action();
+    await wait();
+    expect(calls("open_in_client").at(-1)![1]).toEqual({ id: "mysql", client: "Sequel Ace", database: "blog" });
     svc.clients = ["TablePlus"];
     w.loadServices();
     expect($(".svc-remove").textContent).toBe("Remove Service…");
+    $('.modes [data-mode="apps"]').click();
+    await wait(40);
+  });
+
+  test("Databases are read again on refresh and on coming back; a name being typed stays", async () => {
+    const names = () => $$(".svc-contents .proc-name").map((n) => n.textContent);
+    await show("mysql");
+    expect(names()).not.toContain("made_outside");
+    w.mockDatabases = [["made_outside", 1024]];
+    try {
+      ($(".svc-new input") as HTMLInputElement).value = "half";
+      $(".svc-reload").click();
+      await wait();
+      expect(names()).toContain("made_outside");
+      expect(($(".svc-new input") as HTMLInputElement).value).toBe("half");
+      expect($(".svc-reload").classList.contains("spinning")).toBe(false);
+      w.mockDatabases = [["made_later", 1024]];
+      w.dispatchEvent(new Event("focus"));
+      await wait();
+      expect(names()).toContain("made_later");
+    } finally {
+      delete w.mockDatabases;
+    }
     $('.modes [data-mode="apps"]').click();
     await wait(40);
   });
@@ -1735,6 +1769,19 @@ describe("logs", () => {
   });
 
   test("with app frames, vendor frames fold and app frames open in the editor", async () => {
+    // Closed, a row names the app's own line; one with only packages in its trace doesn't.
+    const where = $$(".logs-list .log")[2].querySelector<HTMLElement>("button.log-where")!;
+    expect(where.textContent).toBe("CheckoutController.php:42");
+    expect(where.title).toContain("app/Http/Controllers/CheckoutController.php");
+    where.click();
+    expect(calls("open_in_editor").at(-1)![1]).toEqual({ site: "shop", path: "app/Http/Controllers/CheckoutController.php", line: 42 });
+    expect($$(".logs-list .log")[0].querySelector(".log-where")).toBeNull();
+    const { ownPlace } = await import("../src/logs");
+    const at = (e) => ownPlace("/s/shop", { message: "", context: null, trace: [], ...e });
+    expect(at({ message: "PHP Warning: x in /s/shop/app/A.php on line 7" })).toEqual({ file: "/s/shop/app/A.php", line: 7 });
+    const thrown = JSON.stringify({ exception: "[object] (E(code: 0): no at /s/shop/app/B.php:9)" });
+    expect(at({ context: thrown, trace: ["#0 /s/shop/app/A.php(1): f()"] })).toEqual({ file: "/s/shop/app/B.php", line: 9 });
+    expect(at({ message: "x in /s/shop/vendor/a/A.php:3" })).toBeNull();
     const row = $$(".logs-list .log")[2];
     expect(row.querySelector(".log-count")?.textContent).toBe("×4");
     expect(row.querySelector(".log-level")?.textContent).toBe("error");

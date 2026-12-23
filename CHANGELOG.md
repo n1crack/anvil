@@ -7,6 +7,16 @@ contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- A service's Databases list has a refresh button, and reads itself again when you come back to Anvil.
+- Open With… on a database asks which database app, when you have several.
+- An error in Logs shows its file and line in your code, and opens it in your editor.
+
+### Fixed
+
+- Open on a database is offered only for apps that can open it by its address, which DataGrip can't.
+
 ## [0.5.7] - 2026-12-23
 
 ### Changed

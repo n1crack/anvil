@@ -1103,6 +1103,8 @@ button, select, input { font: inherit; color: inherit; }
 .procs-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .procs-head .res-sub { margin: 0; }
 .procs-head:not(:first-child) { margin-top: 20px; }
+.svc-contents-head { gap: 8px; }
+.svc-contents-head .res-sub { margin-right: auto; }
 .proc-actions { display: flex; align-items: center; gap: 6px; }
 .proc-actions button:disabled { opacity: 0.4; }
 .proc-actions button {
@@ -3020,7 +3022,7 @@ div.proc.svc-summary { grid-template-columns: 1fr; }
   border-top: 1px solid var(--line);
 }
 
-.log { border-bottom: 1px solid var(--line); }
+.log { position: relative; border-bottom: 1px solid var(--line); }
 
 .log-head {
   display: flex;
@@ -4133,12 +4135,11 @@ body.dropping:not(:has(.welcome))::after { content: "Drop to add it to Anvil"; p
 
 /* ---------- Debug: dumps and browser errors, in the Logs tab's rows ---------- */
 
-.dbg-list .log { position: relative; }
 .dbg-list .log-level { width: 100px; }
 .dbg-req { flex: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
 /* The file sits in the row's right edge, outside the head button (a link can't be inside one). */
-.dbg-where,
-button.dbg-where {
+.log-where,
+button.log-where {
   position: absolute;
   top: 6px;
   right: 8px;
@@ -4149,8 +4150,8 @@ button.dbg-where {
   font: 400 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace;
   color: var(--muted);
 }
-button.dbg-where { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 2px; }
-button.dbg-where:hover { color: var(--text); text-decoration-color: currentColor; }
+button.log-where { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 2px; }
+button.log-where:hover { color: var(--text); text-decoration-color: currentColor; }
 .dbg-none { padding: 10px 8px; font-size: 12px; }
 .lv-dump .log-dot { background: var(--pc0); }
 .dbg-live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }

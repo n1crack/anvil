@@ -1,5 +1,5 @@
 import { $, ago, dumpsOn, el, invoke, seg, selected, shared, showTab, snap, tab, whenSettled } from "./app";
-import { appFile, fileLabel } from "./logs";
+import { appFile, fileLabel, placeWhere } from "./logs";
 import { copy } from "./services";
 import { shown } from "./live";
 
@@ -32,7 +32,6 @@ type View = {
 };
 
 const SHOWN = 500; // rows drawn; the rest are older
-const WHERE = 36; // characters of a file label before it is cut
 const LINES = 200; // DOM lines of a dump before a fold or "more lines" is opened
 const BLOCK = 40; // lines in a block that starts open
 
@@ -231,15 +230,8 @@ function row(i: Item, s, v: View) {
     where = el("span", "log-file", (g.source ?? "").replace(/^https?:\/\/[^/]+/, ""));
     where.title = g.source ?? "";
   }
-  where.classList.add("dbg-where");
-  // Cut from the start, so the file's name and line stay: "…/CheckoutController.php:42".
-  const full = where.textContent!;
-  if (full.length > WHERE) where.textContent = `…${full.slice(-(WHERE - 1))}`;
-  if (full) {
-    where.title ||= full;
-    head.style.paddingRight = `${Math.ceil(Math.min(full.length, WHERE) * 7.3) + 28}px`;
-  }
-  li.append(head, where);
+  li.append(head);
+  placeWhere(li, head, where);
   const detail = () => {
     $(".log-detail", li)?.remove();
     if (v.open.has(i.key)) li.append(i.dump ? dumpDetail(i.dump, s) : groupDetail(i.group!));

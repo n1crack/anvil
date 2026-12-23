@@ -496,7 +496,13 @@ export function renderService() {
     }
   }
   renderContents(svc, root);
-  if (browsable() && (svc.kind === "mysql" || svc.kind === "postgres")) $(".svc-contents-head", root).append(browseButton(svc.id));
+  if (browsable() && (svc.kind === "mysql" || svc.kind === "postgres")) $(".svc-reload", root).before(browseButton(svc.id));
+  $(".svc-reload", root).onclick = async (e) => {
+    const btn = e.currentTarget as HTMLElement;
+    btn.classList.add("spinning");
+    await reloadContents(true);
+    btn.classList.remove("spinning");
+  };
   $(".svc-remove", root).onclick = (e) => removeService(svc, e.currentTarget as HTMLElement);
 }
 
@@ -993,6 +999,14 @@ function openClient(svc, client, database) {
   invoke("open_in_client", { id: svc.id, client, database: database ?? null }).catch((e) => showError(String(e)));
 }
 
+/** Open With…: the database apps, under the button. */
+async function clientMenu(svc, database: string, at: HTMLElement) {
+  const items = await Promise.all(svc.clients.map((c) => M.MenuItem.new({ text: c, action: () => openClient(svc, c, database) })));
+  const r = at.getBoundingClientRect();
+  const dpi = (window as any).__TAURI__.dpi;
+  (await M.Menu.new({ items })).popup(dpi ? new dpi.LogicalPosition(r.left, r.bottom + 4) : undefined);
+}
+
 /** The .env lines, pointed at the chosen database. */
 function envFor(svc) {
   const db = chosenDb[svc.id];
@@ -1045,6 +1059,36 @@ async function renderContents(svc, root, action?) {
   }
 }
 
+/** What's inside, read again: an app's migration or a terminal changes it without Anvil
+ * knowing. Redrawn only when it differs; a name being typed stays. `asked`: say a failure. */
+async function reloadContents(asked = false) {
+  const root = $("#site");
+  const svc = services.find((x) => x.id === root.dataset.service);
+  if (!svc?.running || outside(svc)) return;
+  const before = contents.get(svc.id);
+  // The first read failed or isn't back: asked again from the start.
+  if (!before) return asked ? renderContents(svc, root) : undefined;
+  try {
+    const c = await invoke("service_contents", { id: svc.id });
+    // Another service, a Create or Drop answered meanwhile, or a question open over a row.
+    if (root.dataset.service !== svc.id || contents.get(svc.id) !== before || $(".pop-confirm")) return;
+    if (JSON.stringify(c) === JSON.stringify(before)) return;
+    contents.set(svc.id, c);
+    const old = $(".svc-new input", root) as HTMLInputElement | null;
+    const focused = !!old && old === document.activeElement;
+    drawContents(svc, root, c);
+    const input = $(".svc-new input", root) as HTMLInputElement | null;
+    if (old && input) input.value = old.value;
+    if (focused) input?.focus();
+  } catch (e) {
+    if (asked && root.dataset.service === svc.id) $(".svc-contents", root).replaceChildren(el("p", "procs-note error", String(e)));
+  }
+}
+// Back from a terminal or an editor: the list may have changed there.
+addEventListener("focus", () => {
+  if (mode === "services") reloadContents();
+});
+
 function drawContents(svc, root, c) {
   const box = $(".svc-contents", root);
   const list = el("div", "group procs-list svc-list");
@@ -1087,7 +1131,14 @@ function drawContents(svc, root, c) {
         ),
       ];
       if (browsable()) buttons.push(browseButton(svc.id, name, ""));
-      if (svc.clients[0]) buttons.push(act("Open", () => openClient(svc, svc.clients[0], name)));
+      // One database app: Open; several: Open With… asks which.
+      if (svc.clients.length === 1) {
+        const open = act("Open", () => openClient(svc, svc.clients[0], name));
+        open.title = `Open in ${svc.clients[0]}`;
+        buttons.push(open);
+      } else if (svc.clients.length) {
+        buttons.push(act("Open With…", (b) => clientMenu(svc, name, b)));
+      }
       line(name, bytes(size), ...buttons);
     }
     // The server's own databases: one quiet line instead of a row each.

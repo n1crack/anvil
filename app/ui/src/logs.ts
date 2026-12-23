@@ -537,11 +537,46 @@ function entryRow(v, group) {
     head.append(n);
   }
   li.append(head);
+  const at = snap.editor && ownPlace(v.path, e);
+  if (at) {
+    // The name alone (its path is in the tooltip): the message needs the room.
+    const where = fileLabel(v, at.file, at.line);
+    where.textContent = where.textContent!.split("/").pop()!;
+    placeWhere(li, head, where);
+  }
   return li;
 }
 
 // A frame's file and line: Laravel's "/x/Foo.php(42)", Node's "/x/foo.js:42:7".
 const FRAME = /(\/[^\s():'"]+\.[A-Za-z0-9]+)(?:\((\d+)\)|:(\d+))/;
+// PHP's own: "… in /x/Foo.php on line 42".
+const ON_LINE = /(\/[^\s():'"]+\.[A-Za-z0-9]+) on line (\d+)/;
+
+/** Where in the app's own code an entry comes from: where its exception was thrown, else its
+ * message's file, else its trace's first frame of the app's. Null when only packages are in it. */
+export function ownPlace(root: string, e): { file: string; line: number } | null {
+  for (const text of [e.context?.match(/ at \/[^"]+?:\d+\)/)?.[0], e.message, ...e.trace]) {
+    const m = text?.match(FRAME) ?? text?.match(ON_LINE);
+    if (m && appFile(root, m[1])) return { file: m[1], line: Number(m[2] ?? m[3]) };
+  }
+  return null;
+}
+
+const WHERE = 36; // characters of a file label before it is cut
+
+/** A file label at a row's right edge, outside its head button (a link can't be inside one). */
+export function placeWhere(li: HTMLElement, head: HTMLElement, where: HTMLElement) {
+  where.classList.add("log-where");
+  // Cut from the start, so the file's name and line stay: "…/CheckoutController.php:42".
+  const full = where.textContent!;
+  if (full.length > WHERE) where.textContent = `…${full.slice(-(WHERE - 1))}`;
+  if (full) {
+    where.title ||= full;
+    head.style.paddingRight = `${Math.ceil(Math.min(full.length, WHERE) * 7.3) + 28}px`;
+  }
+  li.append(where);
+}
+
 const VENDOR = /\/(vendor|node_modules)\//;
 
 /** The frame's file relative to the app, or null when it isn't the app's. A path from a
